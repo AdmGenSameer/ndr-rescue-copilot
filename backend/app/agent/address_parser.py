@@ -15,18 +15,19 @@ _CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _ISO_DATE_RE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
 _SLASH_DATE_RE = re.compile(r"\b\d{1,2}[/\-]\d{1,2}[/\-]\d{2,4}\b")
 _CURRENCY_RE = re.compile(r"(?i)(?:₹|\brs\.?\s*|\binr\s*|\brupees?\s*)\d+(?:[.,]\d+)?")
-_LONG_DIGITS_RE = re.compile(r"(?<!\d)\d{9,}(?!\d)")
+_LONG_DIGITS_RE = re.compile(r"(?<![A-Za-z0-9])[0-9]{9,}(?![A-Za-z0-9])")
 
 _LABELED_PINCODE_RE = re.compile(
     rf"(?i){_WORD_START}"
     r"(?:pincode|pin\s*code|postal\s*code|zip(?:\s*code)?|pin|पिन\s*कोड|पिन|பின்\s*கோடு|பின்)"
-    r"\s*[:=\-#]?\s*(\d{3}\s\d{3}|\d{3,10})(?!\d)"
+    r"(?:\s+is\s+|\s*[:=\-#]\s*|\s+)([0-9]{3}\s[0-9]{3}|[0-9]{3,10})(?![A-Za-z0-9])"
 )
-_BARE_PIN_6_RE = re.compile(r"(?<!\d)(\d{6})(?!\d)")
-_BARE_PIN_BAD_RE = re.compile(r"(?<!\d)(\d{4,5}|\d{7,8})(?!\d)")
+_BARE_PIN_6_RE = re.compile(r"(?<![A-Za-z0-9])([0-9]{6})(?![A-Za-z0-9])")
+_BARE_PIN_BAD_RE = re.compile(r"(?<![A-Za-z0-9])([0-9]{4,5}|[0-9]{7,8})(?![A-Za-z0-9])")
 _HOUSE_BEFORE_NUM_RE = re.compile(
     r"(?i)(?:flat|house|h\.?\s*no\.?|plot|door|d\.?\s*no\.?|room|unit|apt|apartment|"
-    r"block|blk|sector|sec|lane|phase|floor|ward|no\.?|number|order|awb|₹|rs\.?|inr)"
+    r"block|blk|sector|sec|lane|phase|floor|ward|no\.?|number|order|awb|tracking|"
+    r"shipment|invoice|ticket|code|ref|id|₹|rs\.?|inr)"
     r"[\s#:\-.]*$"
 )
 _CURRENCY_AFTER_NUM_RE = re.compile(r"(?i)^\s*(?:rs\.?|inr|rupees?|₹|/-)\b")
@@ -50,25 +51,31 @@ _ADDRESS_INTENT_RE = re.compile(
 
 _ADDRESS_STRUCT_RE = re.compile(
     rf"(?i){_WORD_START}(?:"
-    r"flat\s*(?:no\.?|#)?\s*\d|house\s*(?:no\.?|#)?\s*\d|h\.?\s*no\.?\s*[:#\-]?\s*\d|"
-    r"plot\s*(?:no\.?|#)?\s*\d|door\s*(?:no\.?|#)?\s*\d|d\.?\s*no\.?\s*[:#\-]?\s*\d|"
-    r"sector\s*\d|lane\s*\d|phase\s*\d|ward\s*\d|\d+(?:st|nd|rd|th)\s+(?:cross|main|floor)|"
-    r"\d+[A-Za-z]?(?:/\d+[A-Za-z]?)?\s+(?:[A-Za-z]+\s+){0,2}(?:street|st\.?|road|rd\.?|marg|gali|avenue|ave|salai|theru|veedhi)\b|"
-    r"[A-Z]{1,2}-\d{1,4}[A-Z]?(?=[,\s]|$)|"
-    r"apartments?|colony|nagar|extension|extn|enclave|residency|heights|layout|vihar|society|"
+    r"flat\s*(?:no\.?|#)?\s*[0-9]|house\s*(?:no\.?|#)?\s*[0-9]|h\.?\s*no\.?\s*[:#\-]?\s*[0-9]|"
+    r"plot\s*(?:no\.?|#)?\s*[0-9]|door\s*(?:no\.?|#)?\s*[0-9]|d\.?\s*no\.?\s*[:#\-]?\s*[0-9]|"
+    r"sector\s*[0-9]|lane\s*[0-9]|phase\s*[0-9]|ward\s*[0-9]|block\s*[0-9]|"
+    r"[0-9]+(?:st|nd|rd|th)\s+(?:cross|main|floor|block|stage|phase|sector|lane)\b|"
+    r"[0-9]{1,5}[A-Za-z]?(?:/[0-9]+[A-Za-z]?)?\s+(?:[A-Za-z]+\s+){0,2}(?:street|st\.?|road|rd\.?|marg|gali|avenue|ave|salai|theru|veedhi)\b|"
+    r"[0-9]{1,5}[A-Za-z]?(?:/[0-9]+[A-Za-z]?)?\s*,\s*[\u0900-\u097F\u0B80-\u0BFFa-zA-Z]|"
+    r"[A-Z]{1,2}-[0-9]{1,4}[A-Z]?(?=[,\s]|$)|"
+    r"[A-Za-z]*(?:apartments?|colony|nagar|extension|extn|enclave|residency|heights|layout|vihar|society|puram)|"
+    r"(?:road|street|salai|theru|veedhi)|"
     r"नगर|कॉलोनी|गली|रोड|मार्ग|நகர்|தெரு|சாலை|காலனி|வீதி"
     r")"
 )
 
 _STREET_NOUN_RE = re.compile(
-    rf"(?i){_WORD_START}(?:"
+    rf"(?i)(?:"
+    rf"{_WORD_START}(?:"
     r"flat|house|h\.?\s*no\.?|plot|door|d\.?\s*no\.?|room|unit|apt|apartments?|block|"
     r"sector|sec|lane|street|st\.?|road|rd\.?|marg|gali|mohalla|cross|main|floor|"
-    r"phase|ward|colony|nagar|vihar|enclave|layout|puram|bagh|park|garden|bazaar|"
+    r"phase|stage|ward|colony|nagar|vihar|enclave|layout|puram|bagh|park|garden|bazaar|"
     r"chowk|society|residency|heights|tower|villa|building|bldg|bhawan|extension|"
     r"extn|avenue|ave|plaza|complex|chawl|kothi|salai|theru|veedhi|kudiyiruppu|"
     r"नगर|कॉलोनी|गली|रोड|मार्ग|मकान|நகர்|தெரு|சாலை|காலனி|வீதி"
-    rf"){_WORD_END}"
+    rf"){_WORD_END}|"
+    r"[A-Za-z]+(?:nagar|puram|vihar|colony|enclave|layout|extension|extn|residency|heights|apartments?|society)\b"
+    r")"
 )
 
 _LANDMARK_PREFIX_RE = re.compile(
@@ -132,7 +139,12 @@ _CITY_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 _PIN_CLAUSE_STRIP_RE = re.compile(
     rf"(?i)(?:[,\s]*){_WORD_START}"
     r"(?:pincode|pin\s*code|postal\s*code|zip(?:\s*code)?|pin|पिन\s*कोड|पिन|பின்\s*கோடு|பின்)"
-    r"\s*[:=\-#]?\s*(?:\d{3}\s\d{3}|\d{3,10})"
+    r"(?:\s+is\s+|\s*[:=\-#]\s*|\s+)(?:[0-9]{3}\s[0-9]{3}|[0-9]{3,10})(?![A-Za-z0-9])"
+)
+
+_NEW_ADDR_LABEL_RE = re.compile(
+    r"(?i)(?:new|full|correct|updated|naya|poora|pura|sahi|नया|पूरा|सही|புதிய|முழு|சரியான)"
+    r"\s*(?:address|pata|पता|முகவரி)\s*[:\-]\s*"
 )
 
 _CORRECTION_LEAD_RE = re.compile(
@@ -183,17 +195,25 @@ _DEFENSE_LANDMARK_SUFFIX_RE = re.compile(
 )
 _DEFENSE_NUMBERED_UNIT_RE = re.compile(
     r"(?i)(?<![A-Za-z0-9\[])(?:"
-    r"(?:flat|house|h\.?\s*no\.?|plot|door|d\.?\s*no\.?|room|unit|apt\.?|block|blk|sector|sec|lane|phase|floor|ward)\s*(?:no\.?|#)?\s*[:\-]?\s*[A-Za-z0-9/\-]{1,10}|"
-    r"\d+(?:st|nd|rd|th)\s+(?:cross|main|floor)(?:\s+road)?|"
-    r"[A-Z]{1,2}-\d{1,4}[A-Z]?(?=[,\s]|$)"
+    r"(?:flat|house|h\.?\s*no\.?|plot|door|d\.?\s*no\.?|room|unit|apt\.?|block|blk|sector|sec|lane|phase|stage|floor|ward)\s*(?:no\.?|#)?\s*[:\-]?\s*(?=[A-Za-z0-9/\-]*[0-9])[A-Za-z0-9/\-]{1,10}|"
+    r"(?:(?:(?!(?:to|at|in|is|my|the|on|of|deliver|please)\b)[A-Za-z]+\s+))?[0-9]+(?:st|nd|rd|th)\s+(?:cross|main|floor|block|stage|phase|sector|lane)(?:\s+road)?|"
+    r"[A-Z]{1,2}-[0-9]{1,4}[A-Z]?(?=[,\s]|$)"
     r")"
 )
+_DEFENSE_HOUSE_COMMA_CLAUSE_RE = re.compile(
+    r"(?i)(^|:\s+|deliver\s+(?:it\s+)?(?:to|at)\s+|address\s+is\s+)"
+    r"[0-9]{1,5}[A-Za-z]?(?:/[0-9]+[A-Za-z]?)?\s*,\s*"
+    r"(?!(?:yes|no|ok|okay|tomorrow|today|kal|parso|morning|afternoon|evening|please|pls|sorry|hi|hello|thank|thanks|i|it|we|you|haan|nahi|hai|\[)\b)"
+    r"[^,।\n;]+"
+)
 _DEFENSE_STREET_CLAUSE_RE = re.compile(
-    r"(?i)(?<![A-Za-z0-9\[])(?:[A-Za-z0-9.\-]+\s+){1,4}"
-    r"(?:apartments?|apartment|colony|nagar|vihar|enclave|layout|puram|society|"
-    r"residency|heights|tower|villa|building|bldg|bhawan|extension|extn|"
-    r"road|rd\.?|street|st\.?|marg|gali|salai|theru|veedhi)"
-    r"(?![A-Za-z0-9])"
+    r"(?i)(?<![A-Za-z0-9\[])(?:"
+    r"(?:(?:(?!(?:the|my|at|in|to|is|was|no|a|an|on|of|and|or|from|for|by|near|deliver|please|new|old|full|correct|address|wrong|update|change)\b)[A-Za-z0-9.\-]+\s+){0,2}"
+    r"[A-Za-z0-9.\-]*(?:apartments?|apartment|colony|nagar|vihar|enclave|layout|puram|society|"
+    r"residency|heights|tower|villa|building|bldg|bhawan|extension|extn|salai|theru|veedhi))|"
+    r"(?:(?:(?!(?:the|my|at|in|to|is|was|no|a|an|on|of|and|or|from|for|by|near|deliver|please|new|old|full|correct|address|wrong|update|change)\b)[A-Za-z0-9.\-]+\s+){1,2}"
+    r"(?:road|rd\.?|street|st\.?|marg|gali))"
+    r")(?![A-Za-z0-9])"
 )
 _REPEATED_NEW_ADDR_RE = re.compile(r"\[NEW_ADDRESS\](?:\s*,\s*\[NEW_ADDRESS\])+")
 
@@ -250,8 +270,12 @@ def _extract_pincode(
         return None, None
 
     bare_6 = list(_BARE_PIN_6_RE.finditer(sanitized_text))
-    if bare_6:
-        return bare_6[-1].group(1), None
+    for match in reversed(bare_6):
+        prefix = sanitized_text[max(0, match.start() - 24) : match.start()]
+        suffix = sanitized_text[match.end() : match.end() + 16]
+        if _HOUSE_BEFORE_NUM_RE.search(prefix) or _CURRENCY_AFTER_NUM_RE.search(suffix):
+            continue
+        return match.group(1), None
 
     if allow_unlabeled_malformed:
         candidates = list(_BARE_PIN_BAD_RE.finditer(sanitized_text))
@@ -312,11 +336,11 @@ def _clean_line1_candidate(
         start, end = landmark_span
         working = f"{working[:start]} , {working[end:]}"
 
-    # Strip labeled pincode clause.
+    # Strip labeled pincode clause (never match alphanumeric suffixes like "560038a").
     working = re.sub(
         rf"(?i),?\s*{_WORD_START}"
         r"(?:pincode|pin\s*code|postal\s*code|zip(?:\s*code)?|pin|पिन\s*कोड|पिन|பின்\s*கோடு|பின்)"
-        r"\s*[:=\-#]?\s*(?:\d{3}\s\d{3}|\d{3,10})(?!\d)",
+        r"(?:\s+is\s+|\s*[:=\-#]\s*|\s+)(?:[0-9]{3}\s[0-9]{3}|[0-9]{3,10})(?![A-Za-z0-9])",
         "",
         working,
     )
@@ -324,17 +348,11 @@ def _clean_line1_candidate(
     # Strip extracted bare pincode (valid or malformed) when it appears as a standalone token.
     pin_token = extracted_pin or invalid_pin
     if pin_token:
-        working = re.sub(rf"(?<!\d){re.escape(pin_token)}(?!\d)", "", working)
+        working = re.sub(rf"(?<![A-Za-z0-9]){re.escape(pin_token)}(?![A-Za-z0-9])", "", working)
 
     # If an explicit "new/full/correct address:" label exists, start from after the last such label
     # so prior sentences (like "Hi I am ..., my old address ... is wrong.") never bleed into line1.
-    label_matches = list(
-        re.finditer(
-            r"(?i)(?:new|full|correct|updated|naya|poora|pura|sahi|नया|पूरा|सही|புதிய|முழு|சரியான)"
-            r"\s*(?:address|pata|पता|முகவரி)\s*[:\-]\s*",
-            working,
-        )
-    )
+    label_matches = list(_NEW_ADDR_LABEL_RE.finditer(working))
     if label_matches:
         working = working[label_matches[-1].end() :]
 
@@ -383,12 +401,18 @@ def _clean_line1_candidate(
     if len(working) < 4:
         return None
     if not (
-        re.search(r"\d", working)
+        re.search(r"[0-9]", working)
         or "," in working
         or _STREET_NOUN_RE.search(working)
     ):
         return None
-    # Guard against bare apology/correction words combined with leftovers (Unicode-safe for Hindi/Tamil).
+    # Guard against bare apology/correction words or meta "address is wrong / order ID" sentences.
+    if not _STREET_NOUN_RE.search(working) and not _ADDRESS_STRUCT_RE.search(working):
+        if re.search(
+            r"(?i)\b(?:address\s+is\s+wrong|wrong\s+address|please\s+update|order\s+[A-Za-z0-9]+|awb\s+[A-Za-z0-9]+)\b",
+            working,
+        ):
+            return None
     if not _STREET_NOUN_RE.search(working) and not re.search(
         r"[\u0900-\u097F\u0B80-\u0BFFa-zA-Z0-9]{2,}\s*,\s*[\u0900-\u097F\u0B80-\u0BFFa-zA-Z0-9]{2,}",
         working,
@@ -430,12 +454,13 @@ def parse_address_locally(text: str, existing_partial: dict[str, Any] | None = N
     has_labeled_pin = bool(_LABELED_PINCODE_RE.search(sanitized))
     comma_count = sanitized.count(",")
 
-    is_bare_pin_reply = bool(re.fullmatch(r"\s*\d{4,8}\s*[.!।]*\s*", sanitized))
+    is_bare_pin_reply = bool(re.fullmatch(r"\s*[0-9]{4,8}\s*[.!।]*\s*", sanitized))
     is_correction_reply = bool(_CORRECTION_LEAD_RE.search(raw) and (_BARE_PIN_6_RE.search(sanitized) or _BARE_PIN_BAD_RE.search(sanitized)))
 
     address_intent = (
         explicit_intent
         or has_existing
+        or has_labeled_pin
         or (has_struct and (has_landmark_marker or has_labeled_pin or comma_count >= 1))
         or (has_labeled_pin and comma_count >= 2)
     )
@@ -461,17 +486,32 @@ def parse_address_locally(text: str, existing_partial: dict[str, Any] | None = N
     city_hint = _extract_city_hint(sanitized) if address_intent else None
     landmark: str | None = None
     line1: str | None = None
+    has_explicit_label = False
 
     if address_intent:
         # Clean phone/email out before extracting line1/landmark so raw phones never persist in state.
         pii_scrubbed = scrub_pii(raw)
+        has_explicit_label = bool(_NEW_ADDR_LABEL_RE.search(pii_scrubbed))
         landmark, landmark_span = _extract_landmark(pii_scrubbed)
         # Do not let a pure pincode correction turn pollute line1.
         if not is_bare_pin_reply:
             line1 = _clean_line1_candidate(pii_scrubbed, landmark_span, pincode, invalid_pincode)
 
-    # Merge with existing_partial without losing previously extracted fields on follow-up turns.
-    merged_line1 = line1 or existing.get("line1")
+    # Merge with existing_partial without overwriting an existing street line on follow-up replies
+    # like "No, it's 411021", "नहीं, गलत है, 800012", or "இல்லை, தவறு, 641012".
+    existing_line1 = existing.get("line1")
+    if existing_line1:
+        can_replace_line1 = bool(
+            line1
+            and (
+                has_explicit_label
+                or _ADDRESS_STRUCT_RE.search(line1)
+                or _STREET_NOUN_RE.search(line1)
+            )
+        )
+        merged_line1 = line1 if can_replace_line1 else existing_line1
+    else:
+        merged_line1 = line1
     merged_landmark = landmark or existing.get("landmark")
     merged_city = city_hint or existing.get("city_hint")
 
@@ -585,8 +625,32 @@ def redact_for_llm(
 
     redacted = _DEFENSE_LANDMARK_PREFIX_RE.sub(_scrub_prefix_landmark, redacted)
     redacted = _DEFENSE_LANDMARK_SUFFIX_RE.sub(_scrub_suffix_landmark, redacted)
+    redacted = _DEFENSE_HOUSE_COMMA_CLAUSE_RE.sub(r"\1[NEW_ADDRESS]", redacted)
     redacted = _DEFENSE_NUMBERED_UNIT_RE.sub("[NEW_ADDRESS]", redacted)
     redacted = _DEFENSE_STREET_CLAUSE_RE.sub("[NEW_ADDRESS]", redacted)
+
+    # Fail-closed masking for explicit "new/full/correct address:" labels when line1 wasn't extracted.
+    label_matches = list(_NEW_ADDR_LABEL_RE.finditer(redacted))
+    if label_matches and (parsed_addr is None or not parsed_addr.line1):
+        prefix = redacted[: label_matches[-1].end()]
+        body = redacted[label_matches[-1].end() :]
+        masked_parts: list[str] = []
+        for seg in body.split(","):
+            seg_clean = seg.strip()
+            if not seg_clean:
+                continue
+            if (
+                seg_clean in ("[NEW_ADDRESS]", "[LANDMARK]", "[CURRENT_ADDRESS]", "[PHONE]", "[EMAIL]")
+                or is_valid_pincode_format(seg_clean)
+                or _PIN_CLAUSE_STRIP_RE.fullmatch(seg_clean)
+                or any(pat.fullmatch(seg_clean) for _, pat in _CITY_PATTERNS)
+            ):
+                masked_parts.append(seg_clean)
+            elif re.search(rf"(?i)^{_WORD_START}(?:near|opposite|opp\.?|behind|beside|landmark)\b", seg_clean):
+                masked_parts.append(seg_clean)
+            else:
+                masked_parts.append("[NEW_ADDRESS]")
+        redacted = f"{prefix}{', '.join(masked_parts)}"
 
     redacted = _REPEATED_NEW_ADDR_RE.sub("[NEW_ADDRESS]", redacted)
     redacted = re.sub(r"\[CURRENT_ADDRESS\](?:\s*,\s*\[CURRENT_ADDRESS\])+", "[CURRENT_ADDRESS]", redacted)

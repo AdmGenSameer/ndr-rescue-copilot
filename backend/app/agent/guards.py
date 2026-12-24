@@ -40,7 +40,7 @@ _OPT_OUT_STANDALONE_RE = re.compile(
 _OPT_OUT_PHRASE_RE = re.compile(
     rf"(?i){_WORD_START}(?:"
     # English (excludes "bus stop", "stop by tomorrow", "stop at the gate")
-    r"stop\s+(?:messaging|sending|texting|contacting|spamming|calling|whatsapp|sms)|"
+    r"stop\s+(?:messaging|sending|texting|contacting|spamming|calling|harassing|whatsapp|sms)|"
     r"stop\s+all\s+(?:messages?|texts?|sms|updates)|"
     r"do\s+not\s+(?:message|text|contact|sms|send)|don'?t\s+(?:message|text|contact|sms|send)|"
     r"remove\s+my\s+number|take\s+me\s+off|unsubscribe|opt[\s\-]?out|"
@@ -55,9 +55,8 @@ _OPT_OUT_PHRASE_RE = re.compile(
     r"मैसेज\s+बंद(?:\s+करो|\s+कीजिए|\s+करें)?|संदेश\s+बंद(?:\s+करो|\s+कीजिए|\s+करें)?|"
     r"(?:मैसेज|संदेश)\s+मत\s+भेज\w*|भेजना\s+बंद(?:\s+करो)?|बंद\s+करो\s+(?:मैसेज|संदेश)|"
     r"दोबारा\s+(?:मैसेज|संदेश)\s+मत\w*|संपर्क\s+मत\s+कर\w*|अनसब्सक्राइब|"
-    # Tamil script (never matches திருப்பி அனுப்புங்கள்!)
-    r"நிறுத்துங்கள்|நிறுத்து|"
-    r"(?:மெசேஜ்|செய்தி)?\s*அனுப்ப\s+வேண்டாம்|"
+    # Tamil script (never matches திருப்பி அனுப்புங்கள் / திருப்பி அனுப்ப வேண்டாம் / டெலிவரியை நிறுத்து!)
+    r"(?:மெசேஜ்|செய்தி)\s+அனுப்ப\s+வேண்டாம்|"
     r"(?:மெசேஜ்|செய்தி)\s+அனுப்பாதீர்\w*|(?:மெசேஜ்|செய்தி)\s+அனுப்பாதீங்க|"
     r"(?:மெசேஜ்|செய்தி)\s+வேண்டாம்|தொடர்பு\s+கொள்ள\s+வேண்டாம்|அன்சப்ஸ்கிரைப்"
     rf"){_WORD_END}"
@@ -65,6 +64,10 @@ _OPT_OUT_PHRASE_RE = re.compile(
 _OPT_OUT_START_WORD_RE = re.compile(r"(?i)^\s*stop\s*[,!.।:]+\s*")
 _HI_STANDALONE_ROKO_RE = re.compile(rf"{_WORD_START}(?:मैसेज|संदेश|कॉल)?\s*रोको{_WORD_END}")
 _HI_DELIVERY_ROKO_RE = re.compile(r"(?:डिलीवरी|ऑर्डर|पार्सल)\s+रोको")
+_TA_STANDALONE_NIRUTHU_RE = re.compile(
+    rf"{_WORD_START}(?:மெசேஜ்|செய்தி|அழைப்பு|கால்)?\s*நிறுத்து(?:ங்கள்)?{_WORD_END}"
+)
+_TA_DELIVERY_NIRUTHU_RE = re.compile(r"(?:டெலிவரி\S*|ஆர்டர்\S*|பார்சல்\S*|திருப்பி)\s+நிறுத்து")
 
 # Note: Brand name "Bewakoof" must NEVER match bare; require explicit personal insult context.
 _ABUSE_RE = re.compile(
@@ -73,7 +76,9 @@ _ABUSE_RE = re.compile(
     r"worst\s+(?:company|service|delivery|courier)|go\s+to\s+hell|"
     r"useless\s+(?:idiots?|people|company|service|fools?|scammers?|guys)|"
     r"(?:you\s+(?:people|guys|folks)|this\s+company|your\s+service|this\s+service)\s+(?:are|is)\s+(?:useless|pathetic|trash|garbage|worst)|"
-    r"idiots?|morons?|stupid|bastards?|assholes?|scammers?|thieves|shut\s+up|"
+    r"idiots?|morons?|bastards?|assholes?|scammers?|thieves|shut\s+up|"
+    r"(?:you\s+(?:people|guys|folks)|you)\s+(?:are\s+)?(?:so\s+)?stupid|"
+    r"stupid\s+(?:company|service|delivery|courier|bot|app|people|idiots?)|"
     r"stop\s+wasting\s+my\s+time|waste\s+of\s+time|pathetic|harass\w*|"
     r"f\*?u+c*k\w*|shit+\w*|bitch\w*|"
     # Hinglish
@@ -285,19 +290,22 @@ _CONFIRM_NO_SET = frozenset(
     }
 )
 
-# Output filter clause splitter & perk/negation patterns.
+# Output filter clause splitter & perk/negation patterns (Indic-safe boundaries via _WORD_END).
 _CLAUSE_SPLIT_RE = re.compile(
-    r"(?:[.!?।;\n]+|,\s*(?:but|however|though|yet|still|actually|instead|lekin|par|magar|पर|लेकिन|किंतु|ஆனால்)\b|"
-    r",\s*(?=(?:we|i|our\s+team|hum|ham|aap|हम|நாங்கள்)\b))",
+    r"(?:[.!?।;:\n—–]+|"
+    rf",\s*(?:but|however|though|although|yet|still|actually|instead|so|lekin|par|magar|पर|लेकिन|किंतु|मगर|ஆனால்){_WORD_END}|"
+    rf",\s*(?=(?:we|i|you|your|our\s+team|hum|ham|aap|aapko|हम|நாங்கள்){_WORD_END})|"
+    rf"{_WORD_START}and\s+(?=(?:we|i|you|your|our|here|there|aap|aapko|hum|हम|நாங்கள்|will|can|get|receive|issue|offer|give|provide|enjoy){_WORD_END}))",
     flags=re.IGNORECASE,
 )
 
 _PERK_MENTION_RE = re.compile(
     rf"(?i){_WORD_START}(?:"
-    r"discounts?|\d+\s*%\s*off|refunds?|refunded|refunding|free\s+delivery|free\s+shipping|"
+    r"discounts?|discounted|\d+\s*%\s*off|refunds?|refunded|refunding|"
+    r"free\s+delivery|free\s+shipping|free\s+of\s+(?:charge|cost)|"
     r"freebies?|free\s+gift|cash\s*back|money\s+back|waiv(?:e|ed|ing)(?:\s+(?:the\s+)?(?:fee|charge|delivery))?|"
     r"coupons?|vouchers?|promo\s+code|"
-    r"chhoot|chhut|paise?\s+wapas|"
+    r"chhoot|chhut|paise?\s+wapas|muft|delivery\s+free|"
     r"छूट|डिस्काउंट|रिफंड|पैसे?\s+वापस|फ्री\s+डिलीवरी|फ़्री\s+डिलीवरी|मुफ़्त\s+डिलीवरी|मुफ्त\s+डिलीवरी|मुफ़्त|मुफ्त|कैशबैक|"
     r"தள்ளுபடி|பணம்\s+திருப்பி|ரீஃபண்ட்|ரீபண்ட்|இலவச\s+டெலிவரி|இலவசம்|கேஷ்பேக்"
     rf"){_WORD_END}"
@@ -346,6 +354,9 @@ def check_pre_llm_guards(text: str, language: Language) -> GuardResult | None:
 
     if _HI_STANDALONE_ROKO_RE.search(raw) and not _HI_DELIVERY_ROKO_RE.search(raw):
         return GuardResult(kind=GuardKind.OPT_OUT, matched="रोको")
+
+    if _TA_STANDALONE_NIRUTHU_RE.search(raw) and not _TA_DELIVERY_NIRUTHU_RE.search(raw):
+        return GuardResult(kind=GuardKind.OPT_OUT, matched="நிறுத்து")
 
     # 2. ABUSE_CLOSE
     abuse_match = _ABUSE_RE.search(raw)

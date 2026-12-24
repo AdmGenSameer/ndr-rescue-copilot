@@ -5,8 +5,8 @@ from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 IST = ZoneInfo("Asia/Kolkata")
-PINCODE_RE = re.compile(r"^\d{6}$")
-ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+PINCODE_RE = re.compile(r"^[0-9]{6}$")
+ISO_DATE_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 VALID_SLOTS = frozenset({"morning", "afternoon", "evening"})
 MAX_REATTEMPT_DAYS = 3
 

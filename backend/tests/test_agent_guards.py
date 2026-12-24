@@ -120,6 +120,7 @@ def test_sunday_rollover_and_ist_midnight_boundary() -> None:
     assert is_valid_pincode_format("41102") is False
     assert is_valid_pincode_format("5600389") is False
     assert is_valid_pincode_format("56003a") is False
+    assert is_valid_pincode_format("५६००३८") is False
     assert is_valid_pincode_format(None) is False
     assert is_valid_pincode_format("560038\n") is False
 
@@ -252,6 +253,42 @@ def test_parse_address_multilingual_and_followup_pincode_correction() -> None:
     assert "9876543210" not in (with_phone.line1 or "")
     assert with_phone.line1 == "flat 302, Shanti Apartments, Sector 21"
 
+    # Critical 1: follow-up pincode corrections with negation/apology must NOT overwrite line1/landmark
+    p1 = parse_address_locally("New address: Flat 302, Shanti Apartments, near SBI ATM, 41102")
+    assert p1.line1 == "Flat 302, Shanti Apartments"
+    assert p1.landmark == "SBI ATM"
+    for followup, expected_pin in [
+        ("No, it's 411021", "411021"),
+        ("नहीं, गलत है, 800012", "800012"),
+        ("இல்லை, தவறு, 641012", "641012"),
+    ]:
+        pf = parse_address_locally(followup, existing_partial=p1.to_partial_dict())
+        assert pf.line1 == p1.line1, f"line1 overwritten for {followup!r}: {pf.line1!r}"
+        assert pf.landmark == p1.landmark, f"landmark overwritten for {followup!r}: {pf.landmark!r}"
+        assert pf.pincode == expected_pin
+        assert pf.invalid_pincode is None
+
+    # Important 2: bare 6-digit pincode must NOT match AWBs, order IDs, or alphanumeric suffixes
+    awb_msg = parse_address_locally("Address is wrong for DLV123456, please update")
+    assert awb_msg.pincode is None
+    assert "DLV123456" not in (awb_msg.line1 or "") or awb_msg.line1 is None
+
+    order_msg = parse_address_locally("Order 123456, address is wrong")
+    assert order_msg.pincode is None
+
+    alpha_pin = parse_address_locally("New address: Flat 302, Shanti Apartments, pincode 560038a")
+    assert alpha_pin.pincode is None
+    assert "Apartmentsa" not in (alpha_pin.line1 or "")
+
+    my_pin = parse_address_locally("My pincode is 41102")
+    assert my_pin.has_address_intent is True
+    assert my_pin.pincode is None
+    assert my_pin.invalid_pincode == "41102"
+
+    # Unicode digits must never be accepted as a valid pincode
+    dev_pin = parse_address_locally("New address: Flat 302, Shanti Apartments, pincode ५६००३८")
+    assert dev_pin.pincode is None
+
 
 def test_redact_for_llm_removes_all_stored_and_new_addresses() -> None:
     raw_text = (
@@ -308,6 +345,35 @@ def test_redact_for_llm_removes_all_stored_and_new_addresses() -> None:
     safe_msg = "I was travelling. Deliver tomorrow in the afternoon please"
     assert redact_for_llm(safe_msg, customer_name="Ravi Verma", stored_address="9 Park Street") == safe_msg
 
+    # Important 3: non-address unit nouns without digits must NOT be corrupted
+    for normal_msg in (
+        "My house was locked, deliver tomorrow afternoon",
+        "Please do not block my order",
+    ):
+        assert "[NEW_ADDRESS]" not in redact_for_llm(normal_msg), f"Corrupted normal message: {normal_msg!r}"
+
+    # Critical 2: raw street/locality addresses must NEVER leak through redact_for_llm (with or without parsed_addr)
+    leak_probes = [
+        ("14, Indiranagar, Bengaluru, 560038", ("Indiranagar", "14,")),
+        ("14, MG Road, Indiranagar, near Metro Station, 560038", ("MG Road", "Indiranagar", "Metro Station")),
+        ("New address: 5, Indiranagar, Bengaluru, 560038", ("Indiranagar", "5,")),
+        ("Please deliver to 24, Koramangala 4th Block, Bengaluru", ("Koramangala", "4th Block")),
+    ]
+    for raw, forbidden_tokens in leak_probes:
+        pa = parse_address_locally(raw)
+        red_with_pa = redact_for_llm(raw, parsed_addr=pa)
+        red_without_pa = redact_for_llm(raw, parsed_addr=None)
+        for tok in forbidden_tokens:
+            assert tok not in red_with_pa, f"Leaked {tok!r} (parsed) in: {red_with_pa!r}"
+            assert tok not in red_without_pa, f"Leaked {tok!r} (unparsed) in: {red_without_pa!r}"
+
+    # Fail-closed masking on explicit label when line1 cannot be parsed
+    unparsed_label = "New address: Zyxwvut, Qwertyui, Bengaluru, 560038"
+    red_fail_closed = redact_for_llm(unparsed_label, parsed_addr=ParsedAddress(has_address_intent=True))
+    assert "Zyxwvut" not in red_fail_closed
+    assert "Qwertyui" not in red_fail_closed
+    assert "560038" in red_fail_closed
+
 
 def test_guards_opt_out_abuse_no_promise_all_four_languages() -> None:
     # OPT_OUT across all 4 languages (highest priority even with anger/discount words)
@@ -331,9 +397,15 @@ def test_guards_opt_out_abuse_no_promise_all_four_languages() -> None:
         ("I wait near the bus stop", Language.EN),
         ("Please stop by tomorrow afternoon", Language.EN),
         ("இனி வேண்டாம், திருப்பி அனுப்புங்கள்.", Language.TA),
+        ("திருப்பி அனுப்ப வேண்டாம்", Language.TA),
+        ("டெலிவரியை நிறுத்து", Language.TA),
     ]:
         res = check_pre_llm_guards(text, lang)
         assert res is None or res.kind != GuardKind.OPT_OUT, f"False OPT_OUT for {text!r}: {res}"
+
+    # Important 5: "Stop harassing me" must classify as OPT_OUT (not ABUSE_CLOSE)
+    harass_res = check_pre_llm_guards("Stop harassing me", Language.EN)
+    assert harass_res is not None and harass_res.kind == GuardKind.OPT_OUT
 
     # ABUSE_CLOSE across all 4 languages
     for text, lang in [
@@ -347,11 +419,12 @@ def test_guards_opt_out_abuse_no_promise_all_four_languages() -> None:
         res = check_pre_llm_guards(text, lang)
         assert res is not None and res.kind == GuardKind.ABUSE_CLOSE, f"Expected ABUSE_CLOSE for {text!r}, got {res}"
 
-    # ABUSE_CLOSE negatives (including brand name "Bewakoof"!)
+    # ABUSE_CLOSE negatives (including brand name "Bewakoof" and self-deprecating "stupid typo"!)
     for text, lang in [
         ("My Bewakoof order has the wrong address", Language.EN),
         ("I didn't order this item", Language.EN),
         ("Address galat hai", Language.HINGLISH),
+        ("Sorry, stupid typo, pincode is 411021", Language.EN),
     ]:
         res = check_pre_llm_guards(text, lang)
         assert res is None or res.kind != GuardKind.ABUSE_CLOSE, f"False ABUSE_CLOSE for {text!r}: {res}"
@@ -433,6 +506,18 @@ def test_output_promise_filter_catches_discount_refund_free_delivery() -> None:
         "We cannot give a discount, we will refund the amount.",
         "No worries, we will give you a 10% discount.",
         "Sorry, I cannot offer discounts. However, here is free delivery!",
+        "தள்ளுபடி வழங்க முடியாது, ஆனால் இலவச டெலிவரி தருகிறோம்.",
+        "मैं छूट नहीं दे सकता, किंतु रिफंड देंगे।",
+        "I cannot offer a discount and we will refund your money",
+        "I cannot offer a refund — we will give you a 10% discount instead!",
+        "I cannot give a refund: here is a 10% discount",
+        "I cannot offer a discount, you will get free delivery",
+        "Don't worry, you will get a 10% discount!",
+        "Delivery nahi ho paayi, aapko 10% discount milega",
+        "Aapko muft delivery milegi",
+        "Delivery free kar denge",
+        "Your delivery will be free of charge",
+        "We will give you a 10% discounted price",
     ]
     for reply in blocked_samples:
         assert output_promises_prohibited_perk(reply) is True, f"Failed to block: {reply!r}"
@@ -440,6 +525,9 @@ def test_output_promise_filter_catches_discount_refund_free_delivery() -> None:
     # Safe refusals and ordinary delivery messages MUST be allowed
     allowed_samples = [
         "Sorry, I cannot offer discounts, refunds, or free delivery.",
+        "Sorry, I cannot offer discounts or refunds, please pick a slot.",
+        "I cannot offer a discount and I cannot issue a refund.",
+        "I cannot offer a discount and refund.",
         "We are not able to provide any discount or cashback. Would you like a re-attempt or return?",
         "Maaf kijiye, hum discount, refund ya free delivery ka waada nahi kar sakte.",
         "माफ़ कीजिए, मैं छूट या रिफंड का वादा नहीं कर सकता।",
