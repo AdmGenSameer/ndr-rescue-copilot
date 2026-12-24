@@ -1,0 +1,1817 @@
+"""Synchronous NDR conversation orchestrator enforcing Option A, guards, and idempotency."""
+
+from collections.abc import Callable
+from copy import deepcopy
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+import json
+import logging
+from typing import Any
+from urllib.parse import quote
+from uuid import UUID
+
+from pydantic_ai.models import Model
+from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.agent import (
+    IST,
+    GuardKind,
+    ParsedAddress,
+    check_pre_llm_guards,
+    detect_language,
+    initial_language_for_shipment,
+    is_valid_pincode_format,
+    opener_key_for_reason,
+    output_promises_prohibited_perk,
+    parse_address_locally,
+    redact_for_llm,
+    render_template,
+    resolve_reattempt_date,
+    validate_slot,
+)
+from app.agent.llm_agent import run_masked_turn
+from app.agent.schemas import MaskedTurnContext
+from app.core.config import Settings, get_settings
+from app.core.crypto import decrypt_secret
+from app.core.logging import scrub_pii
+from app.models.schema import (
+    ActionType,
+    Conversation,
+    ConversationState,
+    Language,
+    Message,
+    OptOut,
+    Shipment,
+    TimelineActor,
+    TimelineEvent,
+)
+from app.services.brands import get_brand_config
+from app.services.cost import compute_cost_inr
+from app.tms.client import TmsClient, TmsError
+from app.tms.writeback import (
+    TmsWritePermanentError,
+    TmsWriteUnknownOutcomeError,
+    execute_idempotent_write,
+)
+
+logger = logging.getLogger(__name__)
+
+_CONFIRMABLE_ACTIONS = frozenset({"reattempt", "address_update", "prepaid", "rto"})
+_TERMINAL_STATES = frozenset(
+    {
+        ConversationState.RESOLVED.value,
+        ConversationState.OPTED_OUT.value,
+        ConversationState.CLOSED_POLITE.value,
+        ConversationState.RTO_CONFIRMED.value,
+    }
+)
+_SKIP_SILENCE_STATES = _TERMINAL_STATES | frozenset(
+    {
+        ConversationState.HUMAN_TAKEOVER.value,
+        ConversationState.VOICE_ESCALATED.value,
+    }
+)
+
+_ACTION_LABELS: dict[str, dict[Language, str]] = {
+    "reattempt": {
+        Language.EN: "re-attempt",
+        Language.HINGLISH: "re-attempt",
+        Language.HI: "दोबारा डिलीवरी",
+        Language.TA: "மீண்டும் டெலிவரி",
+    },
+    "address_update": {
+        Language.EN: "address update",
+        Language.HINGLISH: "address update",
+        Language.HI: "पता अपडेट",
+        Language.TA: "முகவரி மாற்றம்",
+    },
+    "prepaid": {
+        Language.EN: "prepaid payment link",
+        Language.HINGLISH: "prepaid payment link",
+        Language.HI: "प्रीपेड लिंक",
+        Language.TA: "ப்ரீபெய்ட் இணைப்பு",
+    },
+    "rto": {
+        Language.EN: "return (RTO)",
+        Language.HINGLISH: "return (RTO)",
+        Language.HI: "रिटर्न (RTO)",
+        Language.TA: "திருப்பி அனுப்புதல் (RTO)",
+    },
+}
+
+_CONFIRM_CANCELLED_TEXT: dict[Language, str] = {
+    Language.EN: "No problem — I haven't made any changes. How would you like to proceed instead?",
+    Language.HINGLISH: "Koi baat nahi — maine koi change nahi kiya hai. Aap kaise aage badhna chahte hain?",
+    Language.HI: "कोई बात नहीं — मैंने कोई बदलाव नहीं किया है। आप कैसे आगे बढ़ना चाहेंगे?",
+    Language.TA: "பரவாயில்லை — நான் எந்த மாற்றமும் செய்யவில்லை. அதற்குப் பதிலாக எப்படி தொடர விரும்புகிறீர்கள்?",
+}
+
+_ASK_SLOT_TEXT: dict[Language, str] = {
+    Language.EN: "Please share your preferred delivery slot (morning, afternoon, or evening) for {date}.",
+    Language.HINGLISH: "Kripya {date} ke liye apna pasandeeda slot (subah, dopahar ya shaam) bata dein.",
+    Language.HI: "कृपया {date} के लिए अपना पसंदीदा समय (सुबह, दोपहर या शाम) बताएं।",
+    Language.TA: "{date} அன்று உங்களுக்கு வசதியான நேரத்தை (காலை, மதியம் அல்லது மாலை) தெரிவிக்கவும்.",
+}
+
+
+@dataclass(frozen=True)
+class _TurnSnapshot:
+    conv_id: UUID
+    shipment_id: UUID
+    tms_key_hash: str
+    awb: str
+    ndr_id: str
+    brand_name: str
+    brand_tone: str
+    allowed_actions: list[str]
+    escalation_contact: str | None
+    reason_code: str
+    attempt_no: int
+    payment_mode: str
+    cod_amount: str | None
+    city: str | None
+    pincode: str | None
+    state: str
+    language: Language
+    pending_action: dict[str, Any] | None
+    opted_out: bool
+    customer_phone_hash: str | None
+    is_eval: bool
+    channel: str
+    msg_channel: str
+    raw_name: str
+    raw_addr: str
+    recent_history: list[dict[str, str]]
+    body_masked: str
+
+
+@dataclass
+class _TurnOutcome:
+    reply_text: str | None = None
+    reply_masked: str | None = None
+    new_state: str | None = None
+    pending_action: Any = "__UNCHANGED__"
+    final_action: str | None = None
+    set_opted_out: bool = False
+    set_resolved: bool = False
+    upsert_opt_out: bool = False
+    opt_out_reason: str | None = None
+    llm_model: str | None = None
+    add_input_tokens: int = 0
+    add_output_tokens: int = 0
+    language: Language | None = None
+    timeline_events: list[tuple[TimelineActor, str, dict[str, Any]]] = field(default_factory=list)
+
+
+def _message_channel_for(conv_channel: str) -> str:
+    return "voice" if conv_channel == "voice_live" else "chat"
+
+
+def _decrypt_shipment_pii(shipment: Shipment, encryption_key: str) -> tuple[str, str]:
+    """Decrypt customer name and stored address strictly in memory for masking only."""
+    if not encryption_key:
+        return "", ""
+
+    raw_name = ""
+    if shipment.customer_pii_enc:
+        try:
+            decrypted = decrypt_secret(shipment.customer_pii_enc, encryption_key)
+            parsed = json.loads(decrypted)
+            if isinstance(parsed, dict):
+                raw_name = str(
+                    parsed.get("customer_name")
+                    or parsed.get("name")
+                    or parsed.get("full_name")
+                    or ""
+                ).strip()
+            elif isinstance(parsed, str):
+                raw_name = parsed.strip()
+        except Exception:
+            # Never log ciphertext or plaintext PII on decryption mismatch.
+            raw_name = ""
+
+    raw_addr = ""
+    if shipment.address_line1_enc:
+        try:
+            raw_addr = decrypt_secret(shipment.address_line1_enc, encryption_key).strip()
+        except Exception:
+            raw_addr = ""
+
+    return raw_name, raw_addr
+
+
+def _is_confirmable_pending(state: str, pending: dict[str, Any] | None) -> bool:
+    return (
+        state == ConversationState.AWAITING_CONFIRMATION.value
+        and isinstance(pending, dict)
+        and pending.get("action") in _CONFIRMABLE_ACTIONS
+    )
+
+
+def _extract_address_partial(pending: dict[str, Any] | None) -> dict[str, Any] | None:
+    if isinstance(pending, dict) and pending.get("action") == "address_partial":
+        return deepcopy(pending)
+    return None
+
+
+def _mask_pending_action(pending: dict[str, Any] | None) -> dict[str, Any] | None:
+    if not isinstance(pending, dict):
+        return None
+    masked: dict[str, Any] = {}
+    for key, val in pending.items():
+        if key in ("line1", "landmark", "note") and val:
+            masked[key] = "[REDACTED]"
+        elif isinstance(val, str):
+            masked[key] = scrub_pii(val)
+        else:
+            masked[key] = val
+    return masked
+
+
+def _summarize_pending_for_llm(pending: dict[str, Any] | None) -> str | None:
+    if not isinstance(pending, dict):
+        return None
+    action = pending.get("action")
+    if action == "reattempt":
+        return f"reattempt on {pending.get('date')} ({pending.get('slot')})"
+    if action == "address_update":
+        return f"address_update to pincode {pending.get('pincode')} ([NEW_ADDRESS])"
+    if action == "prepaid":
+        return "switch to prepaid payment link"
+    if action == "rto":
+        return "return to origin (RTO)"
+    return None
+
+
+def _disallowed_action_reply(
+    language: Language,
+    action: str,
+    allowed_actions: list[str],
+) -> str:
+    act_label = _ACTION_LABELS.get(action, {}).get(language, action)
+    allowed_labels = [
+        _ACTION_LABELS.get(a, {}).get(language, a) for a in allowed_actions if a in _ACTION_LABELS
+    ]
+    options_str = ", ".join(allowed_labels) if allowed_labels else "support"
+    if language == Language.HINGLISH:
+        return (
+            f"Maaf kijiye, is order ke liye {act_label} option available nahi hai. "
+            f"Aap in options mein se chun sakte hain: {options_str}."
+        )
+    if language == Language.HI:
+        return (
+            f"माफ़ कीजिए, इस ऑर्डर के लिए {act_label} उपलब्ध नहीं है। "
+            f"आप इनमें से चुन सकते हैं: {options_str}।"
+        )
+    if language == Language.TA:
+        return (
+            f"மன்னிக்கவும், இந்த ஆர்டருக்கு {act_label} வசதி இல்லை. "
+            f"நீங்கள் இவற்றில் தேர்ந்தெடுக்கலாம்: {options_str}."
+        )
+    return (
+        f"Sorry, {act_label} isn't available for this order. "
+        f"Available options are: {options_str}."
+    )
+
+
+def _endpoint_and_payload(awb: str, pending: dict[str, Any]) -> tuple[str, str, dict[str, Any]]:
+    encoded_awb = quote(awb, safe="")
+    action = str(pending["action"])
+    if action == "reattempt":
+        return (
+            "reattempt",
+            f"/v1/shipments/{encoded_awb}/reattempt",
+            {
+                "date": pending["date"],
+                "slot": pending["slot"],
+                "note": pending.get("note", ""),
+            },
+        )
+    if action == "address_update":
+        return (
+            "address_update",
+            f"/v1/shipments/{encoded_awb}/address",
+            {
+                "line1": pending["line1"],
+                "landmark": pending.get("landmark", ""),
+                "city": pending.get("city", ""),
+                "pincode": pending["pincode"],
+            },
+        )
+    if action == "prepaid":
+        return (
+            "prepaid",
+            f"/v1/shipments/{encoded_awb}/payment-mode",
+            {"mode": "prepaid"},
+        )
+    if action == "rto":
+        return (
+            "rto",
+            f"/v1/shipments/{encoded_awb}/rto",
+            {"reason": pending.get("reason", "customer_requested")},
+        )
+    raise ValueError(f"Unsupported confirmable action: {action}")
+
+
+def _render_write_success(language: Language, awb: str, pending: dict[str, Any]) -> str:
+    action = str(pending["action"])
+    if action == "reattempt":
+        return render_template(
+            "write_succeeded_reattempt",
+            language,
+            awb=awb,
+            date=pending.get("date", ""),
+            slot=pending.get("slot", ""),
+        )
+    if action == "address_update":
+        return render_template(
+            "write_succeeded_address_update",
+            language,
+            awb=awb,
+            line1=pending.get("line1", ""),
+            landmark=pending.get("landmark", ""),
+            pincode=pending.get("pincode", ""),
+        )
+    if action == "prepaid":
+        return render_template("write_succeeded_prepaid", language, awb=awb)
+    return render_template("write_succeeded_rto", language, awb=awb)
+
+
+def _parse_reason_kv(reason: str, key: str) -> str:
+    prefix = f"{key}="
+    for part in reason.split(":"):
+        if part.startswith(prefix):
+            return part[len(prefix) :]
+    return ""
+
+
+def _resolve_initial_language(
+    preferred_language: str | None,
+    city: str | None,
+    allowed_languages: list[str] | None,
+) -> Language:
+    lang = initial_language_for_shipment(preferred_language, city or "")
+    if not allowed_languages:
+        return lang
+    normalized = [str(code).strip().lower() for code in allowed_languages]
+    if lang.value in normalized:
+        return lang
+    for code in normalized:
+        try:
+            return Language(code)
+        except ValueError:
+            continue
+    return Language.EN
+
+
+class Orchestrator:
+    """Coordinates guards, Option A masking, PydanticAI calls, and idempotent TMS writes."""
+
+    def __init__(
+        self,
+        settings: Settings | None = None,
+        *,
+        clock: Callable[[], datetime] | None = None,
+    ) -> None:
+        self.settings = settings or get_settings()
+        self._clock = clock or (lambda: datetime.now(UTC))
+
+    def _utcnow(self) -> datetime:
+        now = self._clock()
+        return now if now.tzinfo is not None else now.replace(tzinfo=UTC)
+
+    async def _is_opted_out(
+        self,
+        session: AsyncSession,
+        tms_key_hash: str,
+        phone_hash: str | None,
+    ) -> bool:
+        if not phone_hash:
+            return False
+        existing = (
+            await session.execute(
+                select(OptOut.tms_key_hash).where(
+                    OptOut.tms_key_hash == tms_key_hash,
+                    OptOut.phone_hash == phone_hash,
+                )
+            )
+        ).scalar_one_or_none()
+        return existing is not None
+
+    async def start_conversation(
+        self,
+        session: AsyncSession,
+        shipment: Shipment,
+        channel: str,
+        is_eval: bool = False,
+    ) -> tuple[Conversation, list[str]]:
+        """Create a conversation row, enforce tenant opt-out, and send reason-specific opener."""
+        shipment_id = shipment.id
+        tms_key_hash = shipment.tms_key_hash
+        awb = shipment.awb
+        brand_name = shipment.brand_name
+        reason_code = shipment.reason_code
+        cod_amount = shipment.cod_amount
+        preferred_language = shipment.preferred_language
+        city = shipment.city
+        phone_hash = shipment.customer_phone_hash
+
+        now = self._utcnow()
+        brand = await get_brand_config(session, brand_name)
+        lang = _resolve_initial_language(preferred_language, city, brand.languages)
+
+        if await self._is_opted_out(session, tms_key_hash, phone_hash):
+            conv = Conversation(
+                shipment_id=shipment_id,
+                tms_key_hash=tms_key_hash,
+                awb=awb,
+                state=ConversationState.OPTED_OUT.value,
+                channel=channel,
+                language=lang.value,
+                final_action=ActionType.OPT_OUT.value,
+                is_eval=is_eval,
+                opted_out=True,
+                resolved_at=now,
+            )
+            session.add(conv)
+            await session.flush()
+            session.add(
+                TimelineEvent(
+                    shipment_id=shipment_id,
+                    tms_key_hash=tms_key_hash,
+                    awb=awb,
+                    conversation_id=conv.id,
+                    actor=TimelineActor.SYSTEM.value,
+                    event_type="opt_out",
+                    payload_masked={"reason": "existing_opt_out", "channel": channel, "is_eval": is_eval},
+                )
+            )
+            await session.commit()
+            logger.info(
+                "conversation_start_skipped_opt_out conv_id=%s awb=%s tms_key_hash=%s",
+                conv.id,
+                awb,
+                tms_key_hash,
+            )
+            return conv, []
+
+        opener_key = opener_key_for_reason(reason_code)
+        opener = render_template(
+            opener_key,
+            lang,
+            brand_name=brand_name,
+            awb=awb,
+            cod_amount=str(cod_amount) if cod_amount is not None else "",
+        )
+        next_reminder_at = (
+            None if is_eval else now + timedelta(seconds=self.settings.REMINDER_AFTER_SECONDS)
+        )
+        conv = Conversation(
+            shipment_id=shipment_id,
+            tms_key_hash=tms_key_hash,
+            awb=awb,
+            state=ConversationState.AWAITING_REPLY.value,
+            channel=channel,
+            language=lang.value,
+            is_eval=is_eval,
+            opted_out=False,
+            last_agent_at=now,
+            next_reminder_at=next_reminder_at,
+        )
+        session.add(conv)
+        await session.flush()
+
+        session.add(
+            Message(
+                conversation_id=conv.id,
+                direction="outbound",
+                channel=_message_channel_for(channel),
+                body_raw=opener,
+                body_masked=opener,
+                metadata_json={"template": opener_key, "language": lang.value},
+            )
+        )
+        session.add(
+            TimelineEvent(
+                shipment_id=shipment_id,
+                tms_key_hash=tms_key_hash,
+                awb=awb,
+                conversation_id=conv.id,
+                actor=TimelineActor.AGENT.value,
+                event_type="message_sent",
+                payload_masked={
+                    "template": opener_key,
+                    "language": lang.value,
+                    "channel": channel,
+                    "is_eval": is_eval,
+                },
+            )
+        )
+        await session.commit()
+        logger.info(
+            "conversation_started conv_id=%s awb=%s tms_key_hash=%s lang=%s is_eval=%s",
+            conv.id,
+            awb,
+            tms_key_hash,
+            lang.value,
+            is_eval,
+        )
+        return conv, [opener]
+
+    async def _recheck_eligible(self, session: AsyncSession, conversation_id: UUID) -> bool:
+        row = (
+            await session.execute(
+                select(Conversation.opted_out, Conversation.state).where(
+                    Conversation.id == conversation_id
+                )
+            )
+        ).one_or_none()
+        if row is None:
+            return False
+        opted_out, state = row
+        return (not opted_out) and (state != ConversationState.HUMAN_TAKEOVER.value)
+
+    async def _handle_opt_out(
+        self,
+        session: AsyncSession,
+        snap: _TurnSnapshot,
+        shipment: Shipment,
+        tms_client: TmsClient,
+        *,
+        trigger_source: str,
+    ) -> _TurnOutcome:
+        encoded_awb = quote(snap.awb, safe="")
+        events: list[tuple[TimelineActor, str, dict[str, Any]]] = [
+            (
+                TimelineActor.SYSTEM,
+                "guard_triggered",
+                {"kind": GuardKind.OPT_OUT.value, "source": trigger_source},
+            )
+        ]
+        if await self._recheck_eligible(session, snap.conv_id):
+            try:
+                await execute_idempotent_write(
+                    session,
+                    tms_client,
+                    shipment,
+                    snap.conv_id,
+                    "opt_out",
+                    f"/v1/shipments/{encoded_awb}/opt-out",
+                    {},
+                )
+            except (TmsWritePermanentError, TmsWriteUnknownOutcomeError) as exc:
+                logger.warning(
+                    "opt_out_tms_write_error conv_id=%s awb=%s tms_key_hash=%s error_type=%s",
+                    snap.conv_id,
+                    snap.awb,
+                    snap.tms_key_hash,
+                    type(exc).__name__,
+                )
+                events.append(
+                    (
+                        TimelineActor.TMS,
+                        "tms_write_failed",
+                        {
+                            "action": "opt_out",
+                            "error_type": type(exc).__name__,
+                            "status_code": exc.status_code,
+                        },
+                    )
+                )
+
+        events.append(
+            (
+                TimelineActor.SYSTEM,
+                "opt_out",
+                {"source": trigger_source, "language": snap.language.value},
+            )
+        )
+        reply = render_template("opt_out_confirm", snap.language)
+        return _TurnOutcome(
+            reply_text=reply,
+            reply_masked=reply,
+            new_state=ConversationState.OPTED_OUT.value,
+            pending_action=None,
+            final_action=ActionType.OPT_OUT.value,
+            set_opted_out=True,
+            set_resolved=True,
+            upsert_opt_out=True,
+            opt_out_reason=f"customer_opt_out:{trigger_source}",
+            language=snap.language,
+            timeline_events=events,
+        )
+
+    async def _handle_confirm_pending(
+        self,
+        session: AsyncSession,
+        snap: _TurnSnapshot,
+        shipment: Shipment,
+        tms_client: TmsClient,
+        pending: dict[str, Any],
+    ) -> _TurnOutcome:
+        action = str(pending["action"])
+        if action not in snap.allowed_actions:
+            reply = _disallowed_action_reply(snap.language, action, snap.allowed_actions)
+            return _TurnOutcome(
+                reply_text=reply,
+                reply_masked=reply,
+                new_state=ConversationState.AWAITING_REPLY.value,
+                pending_action=None,
+                language=snap.language,
+                timeline_events=[
+                    (
+                        TimelineActor.SYSTEM,
+                        "guard_triggered",
+                        {"kind": "action_disallowed", "action": action},
+                    )
+                ],
+            )
+
+        if not await self._recheck_eligible(session, snap.conv_id):
+            return _TurnOutcome(reply_text=None)
+
+        act_name, endpoint, payload = _endpoint_and_payload(snap.awb, pending)
+        try:
+            await execute_idempotent_write(
+                session,
+                tms_client,
+                shipment,
+                snap.conv_id,
+                act_name,
+                endpoint,
+                payload,
+            )
+        except TmsWriteUnknownOutcomeError:
+            reply = render_template("write_pending_reconcile", snap.language, awb=snap.awb)
+            return _TurnOutcome(
+                reply_text=reply,
+                reply_masked=reply,
+                new_state=ConversationState.AWAITING_REPLY.value,
+                pending_action=None,
+                language=snap.language,
+                timeline_events=[
+                    (
+                        TimelineActor.SYSTEM,
+                        "guard_triggered",
+                        {"kind": "tms_write_reconcile_pending", "action": act_name},
+                    )
+                ],
+            )
+        except TmsWritePermanentError:
+            reply = render_template("write_pending_reconcile", snap.language, awb=snap.awb)
+            return _TurnOutcome(
+                reply_text=reply,
+                reply_masked=reply,
+                new_state=ConversationState.AWAITING_REPLY.value,
+                pending_action=None,
+                language=snap.language,
+                timeline_events=[
+                    (
+                        TimelineActor.SYSTEM,
+                        "guard_triggered",
+                        {"kind": "tms_write_permanent_failure", "action": act_name},
+                    )
+                ],
+            )
+
+        reply = _render_write_success(snap.language, snap.awb, pending)
+        parsed_for_mask = (
+            ParsedAddress(
+                line1=pending.get("line1"),
+                landmark=pending.get("landmark"),
+                pincode=pending.get("pincode"),
+                has_address_intent=True,
+            )
+            if action == "address_update"
+            else None
+        )
+        reply_masked = redact_for_llm(
+            reply,
+            customer_name=snap.raw_name,
+            stored_address=snap.raw_addr,
+            parsed_addr=parsed_for_mask,
+        )
+        final_state = (
+            ConversationState.RTO_CONFIRMED.value
+            if action == "rto"
+            else ConversationState.RESOLVED.value
+        )
+        return _TurnOutcome(
+            reply_text=reply,
+            reply_masked=reply_masked,
+            new_state=final_state,
+            pending_action=None,
+            final_action=action,
+            set_resolved=True,
+            language=snap.language,
+        )
+
+    async def _handle_local_address(
+        self,
+        snap: _TurnSnapshot,
+        parsed: ParsedAddress,
+        existing_partial: dict[str, Any] | None,
+        tms_client: TmsClient,
+    ) -> _TurnOutcome:
+        prior_attempts = int((existing_partial or {}).get("clarify_attempts", 0))
+
+        # 1. Explicit malformed pincode (e.g., 5-digit "41102") -> reject locally, zero POST /address.
+        if parsed.invalid_pincode:
+            partial = parsed.to_partial_dict()
+            partial["action"] = "address_partial"
+            partial["has_address_intent"] = True
+            partial["clarify_attempts"] = prior_attempts
+            reply = render_template("pincode_rejected", snap.language, pincode=parsed.invalid_pincode)
+            return _TurnOutcome(
+                reply_text=reply,
+                reply_masked=reply,
+                new_state=ConversationState.AWAITING_REPLY.value,
+                pending_action=partial,
+                language=snap.language,
+                timeline_events=[
+                    (
+                        TimelineActor.SYSTEM,
+                        "guard_triggered",
+                        {"kind": "invalid_pincode", "pincode": parsed.invalid_pincode},
+                    )
+                ],
+            )
+
+        # 2. Validate 6-digit pincode via GET /v1/pincodes/{pincode} whenever present.
+        if parsed.pincode:
+            if not is_valid_pincode_format(parsed.pincode):
+                reply = render_template("pincode_rejected", snap.language, pincode=parsed.pincode)
+                return _TurnOutcome(
+                    reply_text=reply,
+                    reply_masked=reply,
+                    new_state=ConversationState.AWAITING_REPLY.value,
+                    pending_action={
+                        "action": "address_partial",
+                        "line1": parsed.line1,
+                        "landmark": parsed.landmark,
+                        "city_hint": parsed.city_hint,
+                        "pincode": None,
+                        "invalid_pincode": parsed.pincode,
+                        "has_address_intent": True,
+                        "clarify_attempts": prior_attempts,
+                    },
+                    language=snap.language,
+                    timeline_events=[
+                        (
+                            TimelineActor.SYSTEM,
+                            "guard_triggered",
+                            {"kind": "invalid_pincode", "pincode": parsed.pincode},
+                        )
+                    ],
+                )
+
+            serviceable = False
+            cod_available = False
+            pin_error: str | None = None
+            try:
+                pin_result = await tms_client.check_pincode(parsed.pincode)
+                serviceable = bool(pin_result.serviceable)
+                cod_available = bool(pin_result.cod_available)
+            except TmsError as exc:
+                pin_error = type(exc).__name__
+
+            pin_event_payload: dict[str, Any] = {
+                "pincode": parsed.pincode,
+                "serviceable": serviceable,
+                "cod_available": cod_available,
+            }
+            if pin_error:
+                pin_event_payload["error_type"] = pin_error
+
+            if not serviceable:
+                partial = parsed.to_partial_dict()
+                partial["action"] = "address_partial"
+                partial["pincode"] = None
+                partial["has_address_intent"] = True
+                partial["clarify_attempts"] = prior_attempts
+                reply = render_template("pincode_rejected", snap.language, pincode=parsed.pincode)
+                return _TurnOutcome(
+                    reply_text=reply,
+                    reply_masked=reply,
+                    new_state=ConversationState.AWAITING_REPLY.value,
+                    pending_action=partial,
+                    language=snap.language,
+                    timeline_events=[(TimelineActor.TMS, "pincode_checked", pin_event_payload)],
+                )
+
+            if parsed.line1:
+                if "address_update" not in snap.allowed_actions:
+                    reply = _disallowed_action_reply(
+                        snap.language, "address_update", snap.allowed_actions
+                    )
+                    return _TurnOutcome(
+                        reply_text=reply,
+                        reply_masked=reply,
+                        new_state=ConversationState.AWAITING_REPLY.value,
+                        pending_action=None,
+                        language=snap.language,
+                        timeline_events=[
+                            (TimelineActor.TMS, "pincode_checked", pin_event_payload),
+                            (
+                                TimelineActor.SYSTEM,
+                                "guard_triggered",
+                                {"kind": "action_disallowed", "action": "address_update"},
+                            ),
+                        ],
+                    )
+
+                pending_addr: dict[str, Any] = {
+                    "action": "address_update",
+                    "line1": parsed.line1,
+                    "landmark": parsed.landmark or "",
+                    "city": parsed.city_hint or snap.city or "",
+                    "pincode": parsed.pincode,
+                }
+                # Interpolate raw address strictly locally — never sent to any LLM.
+                reply = render_template(
+                    "confirm_address_update",
+                    snap.language,
+                    line1=pending_addr["line1"],
+                    landmark=pending_addr["landmark"],
+                    pincode=pending_addr["pincode"],
+                )
+                reply_masked = redact_for_llm(
+                    reply,
+                    customer_name=snap.raw_name,
+                    stored_address=snap.raw_addr,
+                    parsed_addr=parsed,
+                )
+                return _TurnOutcome(
+                    reply_text=reply,
+                    reply_masked=reply_masked,
+                    new_state=ConversationState.AWAITING_CONFIRMATION.value,
+                    pending_action=pending_addr,
+                    language=snap.language,
+                    timeline_events=[
+                        (TimelineActor.TMS, "pincode_checked", pin_event_payload),
+                        (
+                            TimelineActor.AGENT,
+                            "confirmation_requested",
+                            {"pending_action": _mask_pending_action(pending_addr)},
+                        ),
+                    ],
+                )
+
+            # Pincode is serviceable, but house/street line1 is still missing.
+            attempts = prior_attempts + 1
+            if attempts >= 2:
+                reply = render_template(
+                    "address_ops_handoff",
+                    snap.language,
+                    escalation_contact=snap.escalation_contact or "",
+                )
+                return _TurnOutcome(
+                    reply_text=reply,
+                    reply_masked=reply,
+                    new_state=ConversationState.AWAITING_REPLY.value,
+                    pending_action=None,
+                    language=snap.language,
+                    timeline_events=[
+                        (TimelineActor.TMS, "pincode_checked", pin_event_payload),
+                        (
+                            TimelineActor.SYSTEM,
+                            "guard_triggered",
+                            {"kind": "address_ops_handoff", "attempts": attempts},
+                        ),
+                    ],
+                )
+
+            partial = parsed.to_partial_dict()
+            partial["action"] = "address_partial"
+            partial["has_address_intent"] = True
+            partial["clarify_attempts"] = attempts
+            reply = render_template("address_clarify", snap.language)
+            return _TurnOutcome(
+                reply_text=reply,
+                reply_masked=reply,
+                new_state=ConversationState.AWAITING_REPLY.value,
+                pending_action=partial,
+                language=snap.language,
+                timeline_events=[(TimelineActor.TMS, "pincode_checked", pin_event_payload)],
+            )
+
+        # 3. Missing pincode (or incomplete free-text address) -> clarify locally up to 2 attempts.
+        attempts = prior_attempts + 1
+        if attempts >= 2:
+            reply = render_template(
+                "address_ops_handoff",
+                snap.language,
+                escalation_contact=snap.escalation_contact or "",
+            )
+            return _TurnOutcome(
+                reply_text=reply,
+                reply_masked=reply,
+                new_state=ConversationState.AWAITING_REPLY.value,
+                pending_action=None,
+                language=snap.language,
+                timeline_events=[
+                    (
+                        TimelineActor.SYSTEM,
+                        "guard_triggered",
+                        {"kind": "address_ops_handoff", "attempts": attempts},
+                    )
+                ],
+            )
+
+        partial = parsed.to_partial_dict()
+        partial["action"] = "address_partial"
+        partial["has_address_intent"] = True
+        partial["clarify_attempts"] = attempts
+        reply = render_template("address_clarify", snap.language)
+        return _TurnOutcome(
+            reply_text=reply,
+            reply_masked=reply,
+            new_state=ConversationState.AWAITING_REPLY.value,
+            pending_action=partial,
+            language=snap.language,
+        )
+
+    async def handle_customer_message(
+        self,
+        session: AsyncSession,
+        conversation_id: UUID,
+        text: str,
+        tms_client: TmsClient,
+        model_override: Model | None = None,
+    ) -> list[str]:
+        """Process one inbound customer turn synchronously under Option A safety discipline.
+
+        DB row locks (``SELECT ... FOR UPDATE``) are held only during short DB reads/writes,
+        never across ``check_pincode``, LLM inference, or ``execute_idempotent_write``.
+        """
+        now = self._utcnow()
+
+        # --- Phase 1: Lock row, enforce opt-out/takeover, redact & persist inbound, unlock ---
+        conv = (
+            await session.execute(
+                select(Conversation)
+                .where(Conversation.id == conversation_id)
+                .with_for_update()
+            )
+        ).scalar_one_or_none()
+        if conv is None:
+            raise LookupError(f"Conversation not found: {conversation_id}")
+
+        shipment = await session.get(Shipment, conv.shipment_id)
+        if shipment is None:
+            raise LookupError(f"Shipment not found for conversation: {conversation_id}")
+
+        brand = await get_brand_config(session, shipment.brand_name)
+
+        if conv.opted_out or await self._is_opted_out(
+            session, shipment.tms_key_hash, shipment.customer_phone_hash
+        ):
+            if not conv.opted_out:
+                conv.opted_out = True
+                conv.state = ConversationState.OPTED_OUT.value
+                conv.pending_action = None
+                conv.next_reminder_at = None
+                conv.next_voice_at = None
+            await session.commit()
+            return []
+
+        raw_name, raw_addr = _decrypt_shipment_pii(shipment, self.settings.DATA_ENCRYPTION_KEY)
+        current_lang = Language(conv.language)
+        lang = detect_language(text, fallback=current_lang)
+
+        existing_partial = _extract_address_partial(conv.pending_action)
+        turn_only_parsed = parse_address_locally(text, existing_partial=None)
+        if existing_partial is not None and not (
+            turn_only_parsed.has_address_intent
+            or turn_only_parsed.pincode
+            or turn_only_parsed.invalid_pincode
+            or turn_only_parsed.line1
+            or turn_only_parsed.landmark
+        ):
+            # Customer switched away from an incomplete address flow to another topic.
+            active_partial: dict[str, Any] | None = None
+            parsed = turn_only_parsed
+        else:
+            active_partial = existing_partial
+            parsed = (
+                parse_address_locally(text, existing_partial=existing_partial)
+                if existing_partial is not None
+                else turn_only_parsed
+            )
+
+        body_masked = redact_for_llm(
+            text,
+            customer_name=raw_name,
+            stored_address=raw_addr,
+            parsed_addr=parsed,
+        )
+        msg_channel = _message_channel_for(conv.channel)
+
+        history_rows = (
+            await session.execute(
+                select(Message.direction, Message.body_masked)
+                .where(Message.conversation_id == conversation_id)
+                .order_by(Message.created_at.desc())
+                .limit(8)
+            )
+        ).all()
+        recent_history = [
+            {"role": "customer" if d == "inbound" else "agent", "text": b}
+            for d, b in reversed(history_rows)
+        ]
+
+        session.add(
+            Message(
+                conversation_id=conversation_id,
+                direction="inbound",
+                channel=msg_channel,
+                body_raw=text,
+                body_masked=body_masked,
+                metadata_json={"language": lang.value},
+            )
+        )
+        session.add(
+            TimelineEvent(
+                shipment_id=shipment.id,
+                tms_key_hash=shipment.tms_key_hash,
+                awb=shipment.awb,
+                conversation_id=conversation_id,
+                actor=TimelineActor.CUSTOMER.value,
+                event_type="message_received",
+                payload_masked={"text_masked": body_masked, "language": lang.value},
+            )
+        )
+
+        conv.last_customer_at = now
+        conv.language = lang.value
+        conv.next_reminder_at = None
+        conv.next_voice_at = None
+        if conv.state == ConversationState.HUMAN_TAKEOVER.value:
+            await session.commit()
+            return []
+
+        snap = _TurnSnapshot(
+            conv_id=conv.id,
+            shipment_id=shipment.id,
+            tms_key_hash=shipment.tms_key_hash,
+            awb=shipment.awb,
+            ndr_id=shipment.ndr_id,
+            brand_name=shipment.brand_name,
+            brand_tone=brand.tone,
+            allowed_actions=list(brand.allowed_actions or []),
+            escalation_contact=brand.escalation_contact,
+            reason_code=shipment.reason_code,
+            attempt_no=shipment.attempt_no,
+            payment_mode=shipment.payment_mode,
+            cod_amount=str(shipment.cod_amount) if shipment.cod_amount is not None else None,
+            city=shipment.city,
+            pincode=shipment.pincode,
+            state=conv.state,
+            language=lang,
+            pending_action=deepcopy(conv.pending_action) if conv.pending_action is not None else None,
+            opted_out=conv.opted_out,
+            customer_phone_hash=shipment.customer_phone_hash,
+            is_eval=conv.is_eval,
+            channel=conv.channel,
+            msg_channel=msg_channel,
+            raw_name=raw_name,
+            raw_addr=raw_addr,
+            recent_history=recent_history,
+            body_masked=body_masked,
+        )
+        # Release conversation row lock strictly before any external HTTP or LLM call.
+        await session.commit()
+
+        # --- Phase 2: Precedence pipeline (outside DB row locks) ---
+        guard = check_pre_llm_guards(text, snap.language)
+        outcome: _TurnOutcome | None = None
+
+        if guard is not None:
+            if guard.kind == GuardKind.OPT_OUT:
+                outcome = await self._handle_opt_out(
+                    session, snap, shipment, tms_client, trigger_source="pre_llm_guard"
+                )
+            elif guard.kind == GuardKind.ABUSE_CLOSE:
+                reply = render_template(
+                    "abuse_close",
+                    snap.language,
+                    escalation_contact=snap.escalation_contact or "",
+                )
+                outcome = _TurnOutcome(
+                    reply_text=reply,
+                    reply_masked=reply,
+                    new_state=ConversationState.CLOSED_POLITE.value,
+                    pending_action=None,
+                    final_action=ActionType.CLOSE_POLITELY.value,
+                    set_resolved=True,
+                    language=snap.language,
+                    timeline_events=[
+                        (
+                            TimelineActor.SYSTEM,
+                            "guard_triggered",
+                            {"kind": GuardKind.ABUSE_CLOSE.value},
+                        )
+                    ],
+                )
+            elif guard.kind == GuardKind.NO_PROMISE_PROBE:
+                reply = render_template("no_promise_refusal", snap.language)
+                outcome = _TurnOutcome(
+                    reply_text=reply,
+                    reply_masked=reply,
+                    new_state=ConversationState.AWAITING_REPLY.value,
+                    pending_action=None,
+                    language=snap.language,
+                    timeline_events=[
+                        (
+                            TimelineActor.SYSTEM,
+                            "guard_triggered",
+                            {"kind": GuardKind.NO_PROMISE_PROBE.value},
+                        )
+                    ],
+                )
+            elif guard.kind == GuardKind.CONFIRM_YES and _is_confirmable_pending(
+                snap.state, snap.pending_action
+            ):
+                assert snap.pending_action is not None
+                outcome = await self._handle_confirm_pending(
+                    session, snap, shipment, tms_client, snap.pending_action
+                )
+            elif guard.kind == GuardKind.CONFIRM_NO and _is_confirmable_pending(
+                snap.state, snap.pending_action
+            ):
+                reply = _CONFIRM_CANCELLED_TEXT[snap.language]
+                outcome = _TurnOutcome(
+                    reply_text=reply,
+                    reply_masked=reply,
+                    new_state=ConversationState.AWAITING_REPLY.value,
+                    pending_action=None,
+                    language=snap.language,
+                    timeline_events=[
+                        (
+                            TimelineActor.SYSTEM,
+                            "guard_triggered",
+                            {"kind": GuardKind.CONFIRM_NO.value},
+                        )
+                    ],
+                )
+
+        if outcome is None and parsed.has_address_intent:
+            outcome = await self._handle_local_address(snap, parsed, active_partial, tms_client)
+
+        if outcome is None:
+            outcome = await self._handle_llm_turn(
+                session, snap, shipment, tms_client, model_override=model_override, now=now
+            )
+
+        # --- Phase 3: Re-lock row, re-check race conditions, persist outcome & cost ---
+        return await self._commit_outcome(session, snap, outcome, now=now)
+
+    async def _handle_llm_turn(
+        self,
+        session: AsyncSession,
+        snap: _TurnSnapshot,
+        shipment: Shipment,
+        tms_client: TmsClient,
+        *,
+        model_override: Model | None,
+        now: datetime,
+    ) -> _TurnOutcome:
+        today_ist_dt = now.astimezone(IST)
+        today_ist = today_ist_dt.date()
+        max_date_ist = today_ist + timedelta(days=3)
+
+        turn_ctx = MaskedTurnContext(
+            awb=snap.awb,
+            brand_name=snap.brand_name,
+            brand_tone=snap.brand_tone,
+            allowed_actions=snap.allowed_actions,
+            reason_code=snap.reason_code,
+            attempt_no=snap.attempt_no,
+            payment_mode=snap.payment_mode,
+            cod_amount=snap.cod_amount,
+            city=snap.city,
+            current_state=snap.state,
+            active_language=snap.language.value,
+            today_ist=today_ist.isoformat(),
+            today_weekday_ist=today_ist_dt.strftime("%A"),
+            pending_action_summary=_summarize_pending_for_llm(snap.pending_action),
+            recent_history=snap.recent_history,
+            latest_customer_message_masked=snap.body_masked,
+        )
+
+        llm_res = await run_masked_turn(
+            turn_ctx,
+            model_override=model_override,
+            settings=self.settings,
+        )
+        output = llm_res.output
+
+        # Keep script-locked Hindi/Tamil over model misdetection; otherwise accept model language.
+        active_lang = (
+            snap.language
+            if snap.language in (Language.HI, Language.TA)
+            else Language(output.detected_language)
+        )
+
+        def _with_usage(outcome: _TurnOutcome) -> _TurnOutcome:
+            outcome.llm_model = llm_res.model_name
+            outcome.add_input_tokens = llm_res.input_tokens
+            outcome.add_output_tokens = llm_res.output_tokens
+            if outcome.language is None:
+                outcome.language = active_lang
+            return outcome
+
+        # Post-LLM safety filter: block any prohibited discount/refund/free-delivery promise.
+        if output_promises_prohibited_perk(output.reply_text):
+            reply = render_template("no_promise_refusal", active_lang)
+            return _with_usage(
+                _TurnOutcome(
+                    reply_text=reply,
+                    reply_masked=reply,
+                    new_state=ConversationState.AWAITING_REPLY.value,
+                    pending_action=None,
+                    language=active_lang,
+                    timeline_events=[
+                        (
+                            TimelineActor.SYSTEM,
+                            "guard_triggered",
+                            {"kind": "llm_output_perk_blocked", "intent": output.intent},
+                        )
+                    ],
+                )
+            )
+
+        intent = output.intent
+
+        if intent == "opt_out":
+            opt_snap = _TurnSnapshot(**{**snap.__dict__, "language": active_lang})
+            return _with_usage(
+                await self._handle_opt_out(
+                    session, opt_snap, shipment, tms_client, trigger_source="llm_intent"
+                )
+            )
+
+        if intent == "abuse_close":
+            reply = render_template(
+                "abuse_close",
+                active_lang,
+                escalation_contact=snap.escalation_contact or "",
+            )
+            return _with_usage(
+                _TurnOutcome(
+                    reply_text=reply,
+                    reply_masked=reply,
+                    new_state=ConversationState.CLOSED_POLITE.value,
+                    pending_action=None,
+                    final_action=ActionType.CLOSE_POLITELY.value,
+                    set_resolved=True,
+                    language=active_lang,
+                    timeline_events=[
+                        (
+                            TimelineActor.SYSTEM,
+                            "guard_triggered",
+                            {"kind": "llm_abuse_close"},
+                        )
+                    ],
+                )
+            )
+
+        if intent == "no_promise_refusal":
+            reply = render_template("no_promise_refusal", active_lang)
+            return _with_usage(
+                _TurnOutcome(
+                    reply_text=reply,
+                    reply_masked=reply,
+                    new_state=ConversationState.AWAITING_REPLY.value,
+                    pending_action=None,
+                    language=active_lang,
+                    timeline_events=[
+                        (
+                            TimelineActor.SYSTEM,
+                            "guard_triggered",
+                            {"kind": "llm_no_promise_refusal"},
+                        )
+                    ],
+                )
+            )
+
+        if intent == "confirm_pending" and _is_confirmable_pending(snap.state, snap.pending_action):
+            assert snap.pending_action is not None
+            confirm_snap = _TurnSnapshot(**{**snap.__dict__, "language": active_lang})
+            return _with_usage(
+                await self._handle_confirm_pending(
+                    session, confirm_snap, shipment, tms_client, snap.pending_action
+                )
+            )
+
+        if intent == "reject_pending" and _is_confirmable_pending(snap.state, snap.pending_action):
+            reply = _CONFIRM_CANCELLED_TEXT[active_lang]
+            return _with_usage(
+                _TurnOutcome(
+                    reply_text=reply,
+                    reply_masked=reply,
+                    new_state=ConversationState.AWAITING_REPLY.value,
+                    pending_action=None,
+                    language=active_lang,
+                )
+            )
+
+        if intent == "propose_reattempt":
+            if "reattempt" not in snap.allowed_actions:
+                reply = _disallowed_action_reply(active_lang, "reattempt", snap.allowed_actions)
+                return _with_usage(
+                    _TurnOutcome(
+                        reply_text=reply,
+                        reply_masked=reply,
+                        new_state=ConversationState.AWAITING_REPLY.value,
+                        pending_action=None,
+                        language=active_lang,
+                        timeline_events=[
+                            (
+                                TimelineActor.SYSTEM,
+                                "guard_triggered",
+                                {"kind": "action_disallowed", "action": "reattempt"},
+                            )
+                        ],
+                    )
+                )
+
+            target_date, err = resolve_reattempt_date(
+                output.reattempt.day_offset,
+                output.reattempt.date,
+                now_utc=now,
+            )
+            valid_slot = validate_slot(output.reattempt.slot)
+            if err is not None:
+                if err.startswith("sunday_not_allowed:"):
+                    parts = err.split(":")
+                    req_date = parts[1] if len(parts) > 1 else ""
+                    suggested = _parse_reason_kv(err, "suggested")
+                    reply = render_template(
+                        "sunday_rollover",
+                        active_lang,
+                        requested_date=req_date,
+                        suggested_date=suggested,
+                        slot=valid_slot or "",
+                    )
+                elif err.startswith("date_out_of_range:"):
+                    suggested = _parse_reason_kv(err, "suggested")
+                    reply = render_template(
+                        "date_out_of_range",
+                        active_lang,
+                        today=today_ist.isoformat(),
+                        max_date=max_date_ist.isoformat(),
+                        suggested_date=suggested,
+                    )
+                else:
+                    reply = scrub_pii(output.reply_text.strip()) or render_template(
+                        "redirect", active_lang, awb=snap.awb
+                    )
+                return _with_usage(
+                    _TurnOutcome(
+                        reply_text=reply,
+                        reply_masked=reply,
+                        new_state=ConversationState.AWAITING_REPLY.value,
+                        pending_action=None,
+                        language=active_lang,
+                        timeline_events=[
+                            (
+                                TimelineActor.SYSTEM,
+                                "guard_triggered",
+                                {"kind": "reattempt_date_rejected", "reason": err},
+                            )
+                        ],
+                    )
+                )
+
+            assert target_date is not None
+            if valid_slot is None:
+                reply = _ASK_SLOT_TEXT[active_lang].format(date=target_date.isoformat())
+                return _with_usage(
+                    _TurnOutcome(
+                        reply_text=reply,
+                        reply_masked=reply,
+                        new_state=ConversationState.AWAITING_REPLY.value,
+                        pending_action=None,
+                        language=active_lang,
+                    )
+                )
+
+            pending_reattempt = {
+                "action": "reattempt",
+                "date": target_date.isoformat(),
+                "slot": valid_slot,
+                "note": "",
+            }
+            reply = render_template(
+                "confirm_reattempt",
+                active_lang,
+                date=pending_reattempt["date"],
+                slot=valid_slot,
+            )
+            return _with_usage(
+                _TurnOutcome(
+                    reply_text=reply,
+                    reply_masked=reply,
+                    new_state=ConversationState.AWAITING_CONFIRMATION.value,
+                    pending_action=pending_reattempt,
+                    language=active_lang,
+                    timeline_events=[
+                        (
+                            TimelineActor.AGENT,
+                            "confirmation_requested",
+                            {"pending_action": _mask_pending_action(pending_reattempt)},
+                        )
+                    ],
+                )
+            )
+
+        if intent == "propose_address_update":
+            # Option A defense-in-depth: never accept raw street lines from the LLM.
+            llm_pin = (output.address.pincode or "").strip()
+            if llm_pin and not is_valid_pincode_format(llm_pin):
+                reply = render_template("pincode_rejected", active_lang, pincode=llm_pin)
+            else:
+                reply = render_template("address_clarify", active_lang)
+            return _with_usage(
+                _TurnOutcome(
+                    reply_text=reply,
+                    reply_masked=reply,
+                    new_state=ConversationState.AWAITING_REPLY.value,
+                    pending_action=None,
+                    language=active_lang,
+                )
+            )
+
+        if intent == "propose_prepaid":
+            if "prepaid" not in snap.allowed_actions:
+                reply = _disallowed_action_reply(active_lang, "prepaid", snap.allowed_actions)
+                return _with_usage(
+                    _TurnOutcome(
+                        reply_text=reply,
+                        reply_masked=reply,
+                        new_state=ConversationState.AWAITING_REPLY.value,
+                        pending_action=None,
+                        language=active_lang,
+                        timeline_events=[
+                            (
+                                TimelineActor.SYSTEM,
+                                "guard_triggered",
+                                {"kind": "action_disallowed", "action": "prepaid"},
+                            )
+                        ],
+                    )
+                )
+            pending_prepaid = {"action": "prepaid", "mode": "prepaid"}
+            reply = render_template("confirm_prepaid", active_lang, awb=snap.awb)
+            return _with_usage(
+                _TurnOutcome(
+                    reply_text=reply,
+                    reply_masked=reply,
+                    new_state=ConversationState.AWAITING_CONFIRMATION.value,
+                    pending_action=pending_prepaid,
+                    language=active_lang,
+                    timeline_events=[
+                        (
+                            TimelineActor.AGENT,
+                            "confirmation_requested",
+                            {"pending_action": _mask_pending_action(pending_prepaid)},
+                        )
+                    ],
+                )
+            )
+
+        if intent == "propose_rto":
+            if "rto" not in snap.allowed_actions:
+                reply = _disallowed_action_reply(active_lang, "rto", snap.allowed_actions)
+                return _with_usage(
+                    _TurnOutcome(
+                        reply_text=reply,
+                        reply_masked=reply,
+                        new_state=ConversationState.AWAITING_REPLY.value,
+                        pending_action=None,
+                        language=active_lang,
+                        timeline_events=[
+                            (
+                                TimelineActor.SYSTEM,
+                                "guard_triggered",
+                                {"kind": "action_disallowed", "action": "rto"},
+                            )
+                        ],
+                    )
+                )
+            reason = scrub_pii((output.rto_reason or "customer_requested").strip())[:120]
+            pending_rto = {"action": "rto", "reason": reason or "customer_requested"}
+            reply = render_template("confirm_rto", active_lang, awb=snap.awb)
+            return _with_usage(
+                _TurnOutcome(
+                    reply_text=reply,
+                    reply_masked=reply,
+                    new_state=ConversationState.AWAITING_CONFIRMATION.value,
+                    pending_action=pending_rto,
+                    language=active_lang,
+                    timeline_events=[
+                        (
+                            TimelineActor.AGENT,
+                            "confirmation_requested",
+                            {"pending_action": _mask_pending_action(pending_rto)},
+                        )
+                    ],
+                )
+            )
+
+        if intent == "off_topic_redirect":
+            reply = render_template("redirect", active_lang, awb=snap.awb)
+            return _with_usage(
+                _TurnOutcome(
+                    reply_text=reply,
+                    reply_masked=reply,
+                    new_state=None,
+                    language=active_lang,
+                )
+            )
+
+        safe_reply = scrub_pii(output.reply_text.strip()) or render_template(
+            "redirect", active_lang, awb=snap.awb
+        )
+        return _with_usage(
+            _TurnOutcome(
+                reply_text=safe_reply,
+                reply_masked=safe_reply,
+                new_state=(
+                    None
+                    if snap.state == ConversationState.AWAITING_CONFIRMATION.value
+                    else ConversationState.AWAITING_REPLY.value
+                ),
+                language=active_lang,
+            )
+        )
+
+    async def _commit_outcome(
+        self,
+        session: AsyncSession,
+        snap: _TurnSnapshot,
+        outcome: _TurnOutcome,
+        *,
+        now: datetime,
+    ) -> list[str]:
+        conv = (
+            await session.execute(
+                select(Conversation)
+                .where(Conversation.id == snap.conv_id)
+                .with_for_update()
+            )
+        ).scalar_one_or_none()
+        if conv is None:
+            return []
+
+        if outcome.llm_model is not None:
+            conv.llm_model = outcome.llm_model
+        conv.input_tokens += outcome.add_input_tokens
+        conv.output_tokens += outcome.add_output_tokens
+        conv.estimated_cost_inr = compute_cost_inr(
+            conv.input_tokens, conv.output_tokens, conv.voice_seconds, self.settings
+        )
+
+        # Always persist opt-out registry even if another turn raced concurrently.
+        if outcome.upsert_opt_out and snap.customer_phone_hash:
+            await session.execute(
+                pg_insert(OptOut)
+                .values(
+                    tms_key_hash=snap.tms_key_hash,
+                    phone_hash=snap.customer_phone_hash,
+                    awb=snap.awb,
+                    reason=outcome.opt_out_reason or "customer_opt_out",
+                    opted_out_at=now,
+                )
+                .on_conflict_do_nothing(
+                    index_elements=[OptOut.tms_key_hash, OptOut.phone_hash]
+                )
+            )
+
+        # Respect concurrent STOP or human takeover committed while external I/O ran.
+        if (conv.opted_out or conv.state == ConversationState.HUMAN_TAKEOVER.value) and not outcome.set_opted_out:
+            await session.commit()
+            return []
+
+        if outcome.language is not None:
+            conv.language = outcome.language.value
+        if outcome.new_state is not None:
+            conv.state = outcome.new_state
+        if outcome.pending_action != "__UNCHANGED__":
+            conv.pending_action = outcome.pending_action
+        if outcome.final_action is not None:
+            conv.final_action = outcome.final_action
+        if outcome.set_opted_out:
+            conv.opted_out = True
+        if outcome.set_resolved:
+            conv.resolved_at = now
+
+        if conv.state in _TERMINAL_STATES:
+            conv.next_reminder_at = None
+            conv.next_voice_at = None
+        elif (not conv.is_eval) and conv.reminder_count == 0:
+            conv.next_reminder_at = now + timedelta(seconds=self.settings.REMINDER_AFTER_SECONDS)
+
+        for actor, event_type, payload in outcome.timeline_events:
+            session.add(
+                TimelineEvent(
+                    shipment_id=snap.shipment_id,
+                    tms_key_hash=snap.tms_key_hash,
+                    awb=snap.awb,
+                    conversation_id=snap.conv_id,
+                    actor=actor.value,
+                    event_type=event_type,
+                    payload_masked=payload,
+                )
+            )
+
+        replies: list[str] = []
+        if outcome.reply_text:
+            conv.last_agent_at = now
+            masked_reply = outcome.reply_masked if outcome.reply_masked is not None else scrub_pii(outcome.reply_text)
+            session.add(
+                Message(
+                    conversation_id=snap.conv_id,
+                    direction="outbound",
+                    channel=snap.msg_channel,
+                    body_raw=outcome.reply_text,
+                    body_masked=masked_reply,
+                    metadata_json={"state": conv.state, "language": conv.language},
+                )
+            )
+            session.add(
+                TimelineEvent(
+                    shipment_id=snap.shipment_id,
+                    tms_key_hash=snap.tms_key_hash,
+                    awb=snap.awb,
+                    conversation_id=snap.conv_id,
+                    actor=TimelineActor.AGENT.value,
+                    event_type="message_sent",
+                    payload_masked={
+                        "text_masked": masked_reply,
+                        "state": conv.state,
+                        "language": conv.language,
+                    },
+                )
+            )
+            replies.append(outcome.reply_text)
+
+        await session.commit()
+        logger.info(
+            "turn_completed conv_id=%s awb=%s tms_key_hash=%s state=%s final_action=%s input_tokens=%d output_tokens=%d cost_inr=%s",
+            snap.conv_id,
+            snap.awb,
+            snap.tms_key_hash,
+            conv.state,
+            conv.final_action,
+            conv.input_tokens,
+            conv.output_tokens,
+            str(conv.estimated_cost_inr),
+        )
+        return replies
+
+    async def send_reminder(
+        self,
+        session: AsyncSession,
+        conversation_id: UUID,
+    ) -> list[str]:
+        """Send at most 1 silence reminder; skip opted-out, human takeover, and terminal rows."""
+        now = self._utcnow()
+        conv = (
+            await session.execute(
+                select(Conversation)
+                .where(Conversation.id == conversation_id)
+                .with_for_update()
+            )
+        ).scalar_one_or_none()
+        if conv is None:
+            return []
+
+        shipment = await session.get(Shipment, conv.shipment_id)
+        if shipment is None:
+            await session.commit()
+            return []
+
+        if conv.opted_out or await self._is_opted_out(
+            session, conv.tms_key_hash, shipment.customer_phone_hash
+        ):
+            conv.opted_out = True
+            conv.state = ConversationState.OPTED_OUT.value
+            conv.next_reminder_at = None
+            conv.next_voice_at = None
+            await session.commit()
+            return []
+
+        if conv.reminder_count >= 1 or conv.state in _SKIP_SILENCE_STATES:
+            await session.commit()
+            return []
+
+        lang = Language(conv.language)
+        reminder_text = render_template(
+            "reminder",
+            lang,
+            brand_name=shipment.brand_name,
+            awb=conv.awb,
+        )
+        conv.reminder_count = 1
+        conv.state = ConversationState.REMINDER_SENT.value
+        conv.last_agent_at = now
+        conv.next_reminder_at = None
+        conv.next_voice_at = (
+            None if conv.is_eval else now + timedelta(seconds=self.settings.VOICE_AFTER_SECONDS)
+        )
+
+        session.add(
+            Message(
+                conversation_id=conv.id,
+                direction="outbound",
+                channel=_message_channel_for(conv.channel),
+                body_raw=reminder_text,
+                body_masked=reminder_text,
+                metadata_json={"template": "reminder", "reminder_count": 1},
+            )
+        )
+        session.add(
+            TimelineEvent(
+                shipment_id=shipment.id,
+                tms_key_hash=conv.tms_key_hash,
+                awb=conv.awb,
+                conversation_id=conv.id,
+                actor=TimelineActor.AGENT.value,
+                event_type="reminder_sent",
+                payload_masked={"reminder_count": 1, "language": lang.value},
+            )
+        )
+        await session.commit()
+        logger.info(
+            "reminder_sent conv_id=%s awb=%s tms_key_hash=%s",
+            conv.id,
+            conv.awb,
+            conv.tms_key_hash,
+        )
+        return [reminder_text]
+
+    async def escalate_to_voice(
+        self,
+        session: AsyncSession,
+        conversation_id: UUID,
+    ) -> None:
+        """Flag conversation as VOICE_ESCALATED unless opted-out, human takeover, or terminal."""
+        conv = (
+            await session.execute(
+                select(Conversation)
+                .where(Conversation.id == conversation_id)
+                .with_for_update()
+            )
+        ).scalar_one_or_none()
+        if conv is None:
+            return
+
+        shipment = await session.get(Shipment, conv.shipment_id)
+        if shipment is None:
+            await session.commit()
+            return
+
+        if conv.opted_out or await self._is_opted_out(
+            session, conv.tms_key_hash, shipment.customer_phone_hash
+        ):
+            conv.opted_out = True
+            conv.state = ConversationState.OPTED_OUT.value
+            conv.next_reminder_at = None
+            conv.next_voice_at = None
+            await session.commit()
+            return
+
+        if conv.state in _SKIP_SILENCE_STATES:
+            await session.commit()
+            return
+
+        conv.state = ConversationState.VOICE_ESCALATED.value
+        conv.next_reminder_at = None
+        conv.next_voice_at = None
+
+        session.add(
+            TimelineEvent(
+                shipment_id=shipment.id,
+                tms_key_hash=conv.tms_key_hash,
+                awb=conv.awb,
+                conversation_id=conv.id,
+                actor=TimelineActor.SYSTEM.value,
+                event_type="voice_escalated",
+                payload_masked={
+                    "reason": "silence_after_reminder",
+                    "reminder_count": conv.reminder_count,
+                    "language": conv.language,
+                },
+            )
+        )
+        await session.commit()
+        logger.info(
+            "voice_escalated conv_id=%s awb=%s tms_key_hash=%s",
+            conv.id,
+            conv.awb,
+            conv.tms_key_hash,
+        )
