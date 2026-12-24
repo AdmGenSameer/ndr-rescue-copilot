@@ -782,3 +782,206 @@ async def test_permanent_4xx_does_not_retry_and_address_payload_is_masked(
     finally:
         await _cleanup_buckets(factory, [tenant_hash])
         await engine.dispose()
+
+
+async def test_reconcile_does_not_false_match_prior_write_with_different_idempotency_key(
+    db_session: AsyncSession,
+) -> None:
+    """Prior keyed address_update for the same pincode must NOT reconcile a failed second write."""
+    engine, factory = _make_committed_session_factory()
+    api_key = f"key_fpos_{uuid4().hex[:10]}"
+    tenant_hash = hash_tms_key(api_key)
+    awb = f"AWB-FPOS-{uuid4().hex[:6].upper()}"
+    ndr_id = f"NDR-FPOS-{uuid4().hex[:6].upper()}"
+
+    fake = FakeTmsServer(rpm_limit=30)
+    fake.register_tenant(api_key)
+    fake.seed_shipment(
+        api_key,
+        {
+            "awb": awb,
+            "ndr_id": ndr_id,
+            "brand_name": "Snitch",
+            "reason_code": "ADDRESS_ISSUE",
+            "city": "Bengaluru",
+            "pincode": "560038",
+            "status": "open",
+        },
+    )
+    shipment = await _create_shipment(db_session, api_key=api_key, awb=awb, ndr_id=ndr_id)
+    limiter = PostgresRateLimiter(factory, rpm=1000, burst=20)
+
+    payload_1 = {
+        "line1": "Flat 1",
+        "landmark": "Gate A",
+        "city": "Bengaluru",
+        "pincode": "560038",
+    }
+    payload_2 = {
+        "line1": "Flat 2",
+        "landmark": "Gate B",
+        "city": "Bengaluru",
+        "pincode": "560038",
+    }
+
+    async def fast_sleep(_: float) -> None:
+        return None
+
+    try:
+        async with httpx.AsyncClient(
+            transport=fake.transport(), base_url="http://fake-tms.test"
+        ) as http_client:
+            client = TmsClient(
+                base_url="http://fake-tms.test",
+                api_key=api_key,
+                rate_limiter=limiter,
+                http_client=http_client,
+                max_retries=1,
+                base_backoff=0.01,
+                sleep=fast_sleep,
+                jitter=lambda _: 0.0,
+            )
+
+            # Write 1 succeeds with key_1.
+            res1 = await execute_idempotent_write(
+                db_session,
+                client,
+                shipment,
+                None,
+                "address_update",
+                f"/v1/shipments/{awb}/address",
+                payload_1,
+            )
+            assert res1.ok is True
+
+            # Write 2 fails 502 on both attempts -> must NOT match Write 1's timeline or state.
+            fake.fail_next_5xx(2, status_code=502)
+            with pytest.raises(TmsWriteUnknownOutcomeError):
+                await execute_idempotent_write(
+                    db_session,
+                    client,
+                    shipment,
+                    None,
+                    "address_update",
+                    f"/v1/shipments/{awb}/address",
+                    payload_2,
+                )
+
+            key_1 = compute_idempotency_key(tenant_hash, awb, ndr_id, "address_update", payload_1)
+            key_2 = compute_idempotency_key(tenant_hash, awb, ndr_id, "address_update", payload_2)
+            ledger_1 = (
+                await db_session.execute(
+                    select(IdempotencyLedger).where(IdempotencyLedger.idempotency_key == key_1)
+                )
+            ).scalar_one()
+            ledger_2 = (
+                await db_session.execute(
+                    select(IdempotencyLedger).where(IdempotencyLedger.idempotency_key == key_2)
+                )
+            ).scalar_one()
+            assert ledger_1.status == IdempotencyStatus.SUCCEEDED.value
+            assert ledger_2.status == IdempotencyStatus.UNKNOWN_TIMEOUT.value
+
+            tms_state = fake.get_shipment_state(api_key, awb)
+            assert tms_state is not None
+            assert tms_state["address_line1"] == "Flat 1"
+            assert len(tms_state["timeline"]) == 1
+    finally:
+        await _cleanup_buckets(factory, [tenant_hash])
+        await engine.dispose()
+
+
+async def test_mask_write_result_redacts_top_level_extra_pii_and_aliases(
+    db_session: AsyncSession,
+) -> None:
+    """Top-level extra PII fields and aliases are masked in idempotency_ledger.response_body."""
+    engine, factory = _make_committed_session_factory()
+    api_key = f"key_extra_{uuid4().hex[:10]}"
+    tenant_hash = hash_tms_key(api_key)
+    awb = f"AWB-EXT-{uuid4().hex[:6].upper()}"
+    ndr_id = f"NDR-EXT-{uuid4().hex[:6].upper()}"
+    shipment = await _create_shipment(db_session, api_key=api_key, awb=awb, ndr_id=ndr_id)
+    limiter = PostgresRateLimiter(factory, rpm=1000, burst=20)
+    payload = {"date": "2026-12-26", "slot": "morning", "note": ""}
+    expected_key = compute_idempotency_key(tenant_hash, awb, ndr_id, "reattempt", payload)
+
+    async def _handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            status_code=200,
+            json={
+                "ok": True,
+                "awb": awb,
+                "action": "reattempt",
+                "status": "reattempt_scheduled",
+                "idempotency_key": expected_key,
+                "deduped": False,
+                "customer_phone": "9876543210",
+                "address_line1": "12 Secret Residency",
+                "line2": "Wing B Floor 4",
+                "address_line2": "Phase 2 Koramangala",
+                "mobile": "+919876543210",
+                "contact_number": "9123456789",
+                "full_name": "Aarav Hidden Verma",
+                "customer_address": "12 Secret Residency, Bengaluru",
+                "message": "Confirmed with 9876543210 and user@example.com",
+                "data": {"slot": "morning", "LINE2": "Apt 9B"},
+            },
+        )
+
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(_handler), base_url="http://fake-tms.test"
+        ) as http_client:
+            client = TmsClient(
+                base_url="http://fake-tms.test",
+                api_key=api_key,
+                rate_limiter=limiter,
+                http_client=http_client,
+                max_retries=1,
+            )
+
+            res = await execute_idempotent_write(
+                db_session,
+                client,
+                shipment,
+                None,
+                "reattempt",
+                f"/v1/shipments/{awb}/reattempt",
+                payload,
+            )
+            assert res.ok is True
+
+            ledger = (
+                await db_session.execute(
+                    select(IdempotencyLedger).where(
+                        IdempotencyLedger.idempotency_key == expected_key
+                    )
+                )
+            ).scalar_one()
+            body = ledger.response_body
+            assert body is not None
+            assert body["awb"] == awb
+            assert body["idempotency_key"] == expected_key
+            assert body["ok"] is True
+            assert body["action"] == "reattempt"
+            assert body["status"] == "reattempt_scheduled"
+            for field in (
+                "customer_phone",
+                "address_line1",
+                "line2",
+                "address_line2",
+                "mobile",
+                "contact_number",
+                "full_name",
+                "customer_address",
+            ):
+                assert body[field] == "[REDACTED]"
+            assert body["data"]["slot"] == "morning"
+            assert body["data"]["LINE2"] == "[REDACTED]"
+            assert "9876543210" not in body["message"]
+            assert "user@example.com" not in body["message"]
+            assert "[PHONE]" in body["message"]
+            assert "[EMAIL]" in body["message"]
+    finally:
+        await _cleanup_buckets(factory, [tenant_hash])
+        await engine.dispose()

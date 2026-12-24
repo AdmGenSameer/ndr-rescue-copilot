@@ -28,17 +28,27 @@ _MAX_IDEMPOTENCY_KEY_LEN = 255
 _SENSITIVE_PAYLOAD_KEYS = frozenset(
     {
         "line1",
+        "line2",
         "address_line1",
+        "address_line2",
         "address",
+        "customer_address",
         "street",
         "landmark",
         "customer_name",
+        "full_name",
         "name",
         "customer_phone",
         "phone",
+        "mobile",
+        "contact_number",
         "email",
         "note",
     }
+)
+
+_SAFE_RESULT_ENVELOPE_KEYS = frozenset(
+    {"ok", "awb", "action", "status", "idempotency_key", "deduped"}
 )
 
 _ACTION_ALIASES: dict[str, frozenset[str]] = {
@@ -120,30 +130,33 @@ def compute_idempotency_key(
     return f"{tms_key_hash}:{prefix_digest}:{safe_action}:{digest}"
 
 
+def _mask_value(key: str | None, value: Any) -> Any:
+    if key is not None and key.lower() in _SENSITIVE_PAYLOAD_KEYS:
+        if value is None or value == "":
+            return value
+        return "[REDACTED]"
+    if isinstance(value, dict):
+        return {k: _mask_value(str(k), v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_mask_value(None, item) for item in value]
+    if isinstance(value, str):
+        return scrub_pii(value)
+    return value
+
+
 def mask_write_payload(payload: dict[str, Any]) -> dict[str, Any]:
     """Return a PII-safe copy of a write payload for audit logs and ledger storage."""
-
-    def _mask_value(key: str | None, value: Any) -> Any:
-        if key is not None and key.lower() in _SENSITIVE_PAYLOAD_KEYS:
-            if value is None or value == "":
-                return value
-            return "[REDACTED]"
-        if isinstance(value, dict):
-            return {k: _mask_value(str(k), v) for k, v in value.items()}
-        if isinstance(value, list):
-            return [_mask_value(None, item) for item in value]
-        if isinstance(value, str):
-            return scrub_pii(value)
-        return value
-
-    return {k: _mask_value(str(k), v) for k, v in payload.items()}
+    return {str(k): _mask_value(str(k), v) for k, v in payload.items()}
 
 
 def _mask_write_result_dict(result_dict: dict[str, Any]) -> dict[str, Any]:
-    masked = dict(result_dict)
-    data = masked.get("data")
-    if isinstance(data, dict):
-        masked["data"] = mask_write_payload(data)
+    masked: dict[str, Any] = {}
+    for key, value in result_dict.items():
+        key_str = str(key)
+        if key_str in _SAFE_RESULT_ENVELOPE_KEYS:
+            masked[key_str] = value
+        else:
+            masked[key_str] = _mask_value(key_str, value)
     return masked
 
 
@@ -161,17 +174,32 @@ def _reconcile_shipment_write(
     idempotency_key: str,
 ) -> tuple[bool, dict[str, Any]]:
     """Inspect remote shipment state/timeline to confirm whether a timed-out write landed."""
+    timeline_entries = [entry for entry in shipment.timeline if isinstance(entry, dict)]
+    timeline_tracks_keys = any(bool(entry.get("idempotency_key")) for entry in timeline_entries)
+
     # 1. Conclusive match: TMS echoed the exact Idempotency-Key in its timeline.
-    for entry in shipment.timeline:
+    for entry in timeline_entries:
         if entry.get("idempotency_key") == idempotency_key:
             details = entry.get("details")
             return True, dict(details) if isinstance(details, dict) else {}
 
     aliases = _canonical_action_aliases(action)
     lowered = action.strip().lower()
+    address_aliases = _canonical_action_aliases("address_update")
+    prior_other_address_key = any(
+        str(entry.get("action") or entry.get("type") or entry.get("event") or "")
+        .strip()
+        .lower()
+        in address_aliases
+        and entry.get("idempotency_key") not in (None, "", idempotency_key)
+        for entry in timeline_entries
+    )
 
     # 2. Semantic timeline match (when an upstream TMS does not echo Idempotency-Key).
-    for entry in shipment.timeline:
+    for entry in timeline_entries:
+        entry_key = entry.get("idempotency_key")
+        if entry_key not in (None, "", idempotency_key):
+            continue
         event_name = str(
             entry.get("action") or entry.get("type") or entry.get("event") or ""
         ).strip().lower()
@@ -188,8 +216,27 @@ def _reconcile_shipment_write(
             return True, {"date": details.get("date"), "slot": details.get("slot")}
         if lowered in {"address_update", "address"}:
             expected_pin = payload.get("pincode")
+            expected_city = payload.get("city")
+            expected_line1 = payload.get("line1")
+            expected_landmark = payload.get("landmark")
+            entry_line1 = details.get("line1") or details.get("address_line1")
+            entry_landmark = details.get("landmark")
             if expected_pin and details.get("pincode") != expected_pin:
                 continue
+            if expected_city and details.get("city") is not None and details.get("city") != expected_city:
+                continue
+            if expected_line1 is not None and entry_line1 is not None and entry_line1 != expected_line1:
+                continue
+            if expected_landmark is not None and entry_landmark is not None and entry_landmark != expected_landmark:
+                continue
+            if prior_other_address_key:
+                # Never match purely on pincode when a prior keyed address update exists.
+                if not entry_line1:
+                    continue
+                if expected_line1 is not None and entry_line1 != expected_line1:
+                    continue
+                if expected_landmark is not None and entry_landmark != expected_landmark:
+                    continue
             return True, {"pincode": details.get("pincode"), "city": details.get("city")}
         if lowered in {"prepaid", "payment_mode", "payment-mode"}:
             expected_mode = str(payload.get("mode", "prepaid")).lower()
@@ -199,7 +246,11 @@ def _reconcile_shipment_write(
             return True, {"mode": expected_mode}
         return True, {}
 
-    # 3. Unambiguous remote shipment state fallback.
+    # If the TMS tracks Idempotency-Keys on its timeline, do not fall back to shipment state.
+    if timeline_tracks_keys:
+        return False, {}
+
+    # 3. Unambiguous remote shipment state fallback (only when TMS does not track keys).
     if lowered == "reattempt" and shipment.scheduled_reattempt:
         expected_date = payload.get("date")
         expected_slot = payload.get("slot")
@@ -214,8 +265,21 @@ def _reconcile_shipment_write(
 
     if lowered in {"address_update", "address"}:
         expected_pin = payload.get("pincode")
-        if shipment.status.lower() == "address_updated" and (
-            not expected_pin or shipment.pincode == expected_pin
+        expected_line1 = payload.get("line1")
+        expected_landmark = payload.get("landmark")
+        if (
+            shipment.status.lower() == "address_updated"
+            and (not expected_pin or shipment.pincode == expected_pin)
+            and (
+                expected_line1 is None
+                or shipment.address_line1 is None
+                or shipment.address_line1 == expected_line1
+            )
+            and (
+                expected_landmark is None
+                or shipment.landmark is None
+                or shipment.landmark == expected_landmark
+            )
         ):
             return True, {"pincode": shipment.pincode, "city": shipment.city}
 
