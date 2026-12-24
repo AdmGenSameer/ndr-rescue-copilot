@@ -118,6 +118,40 @@ async def test_concurrent_acquires_do_not_double_spend_tokens() -> None:
         await engine.dispose()
 
 
+async def test_default_burst_prevents_exceeding_sliding_window_rpm() -> None:
+    """Default burst=1.0 paces requests so <=28 occur in any 60-second sliding window."""
+    engine, factory = _make_committed_session_factory()
+    tenant = f"rl_win_{uuid4().hex[:8]}"
+
+    start = datetime(2026, 12, 24, 12, 0, 0, tzinfo=UTC)
+    now = start
+    timestamps: list[float] = []
+
+    def clock() -> datetime:
+        return now
+
+    async def fake_sleep(seconds: float) -> None:
+        nonlocal now
+        now = now + timedelta(seconds=seconds)
+
+    limiter = PostgresRateLimiter(factory, rpm=28, clock=clock, sleep=fake_sleep)
+
+    try:
+        for _ in range(30):
+            await limiter.acquire(tenant)
+            timestamps.append((now - start).total_seconds())
+
+        assert limiter.capacity == 1.0
+        # 30 paced requests at 28 rpm span 29 * (60/28) ≈ 62.14 seconds.
+        assert timestamps[-1] >= 60.0
+        for idx, ts in enumerate(timestamps):
+            window_count = sum(1 for earlier in timestamps[: idx + 1] if ts - earlier < 60.0)
+            assert window_count <= 28
+    finally:
+        await _cleanup_buckets(factory, [tenant])
+        await engine.dispose()
+
+
 def test_parse_retry_after_handles_seconds_and_http_date() -> None:
     """Retry-After supports numeric seconds, HTTP-date, and rejects invalid values."""
     assert parse_retry_after(None) is None

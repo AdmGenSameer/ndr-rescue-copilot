@@ -81,7 +81,8 @@ class PostgresRateLimiter:
     ) -> None:
         if rpm <= 0:
             raise ValueError("rpm must be positive")
-        capacity = float(burst) if burst is not None else float(rpm)
+        # Default burst=1.0 enforces strict pacing so <= rpm requests occur in any 60s window.
+        capacity = float(burst) if burst is not None else 1.0
         if capacity < 1.0:
             raise ValueError("burst capacity must be at least 1.0")
 
@@ -143,7 +144,9 @@ class PostgresRateLimiter:
                         await session.commit()
                         return
 
-                    wait_seconds = (1.0 - tokens) / self.refill_rate
+                    # Ceil to microsecond resolution so Postgres TIMESTAMPTZ / timedelta
+                    # never rounds wait_seconds down into a spin loop.
+                    wait_seconds = math.ceil(((1.0 - tokens) / self.refill_rate) * 1_000_000) / 1_000_000
                     reason = "refill"
                     bucket.tokens = tokens
                     bucket.refill_at = now
