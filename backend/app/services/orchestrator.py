@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 import json
 import logging
+import re
 from typing import Any
 from urllib.parse import quote
 from uuid import UUID
@@ -72,6 +73,25 @@ _SKIP_SILENCE_STATES = _TERMINAL_STATES | frozenset(
         ConversationState.HUMAN_TAKEOVER.value,
         ConversationState.VOICE_ESCALATED.value,
     }
+)
+_POST_RESOLUTION_STATES = frozenset(
+    {
+        ConversationState.RESOLVED.value,
+        ConversationState.CLOSED_POLITE.value,
+        ConversationState.RTO_CONFIRMED.value,
+    }
+)
+_ADDRESS_CONTINUATION_RE = re.compile(
+    r"(?i)(?:(?<![\u0900-\u097F\u0B80-\u0BFFa-zA-Z0-9])(?:"
+    r"landmark|near(?:by)?|in\s+front\s+of|next\s+to|opposite|opp\.?|behind|beside|"
+    r"flat|house|h\.?\s*no\.?|plot|door|d\.?\s*no\.?|sector|lane|phase|ward|block|"
+    r"street|road|marg|gali|colony|nagar|vihar|enclave|layout|residency|heights|apartments?|"
+    r"salai|theru|veedhi|"
+    r"ke\s+paas|ke\s+pas|ke\s+saamne|ke\s+samne|ke\s+piche|ke\s+peeche|ke\s+bagal|"
+    r"के\s+पास|के\s+सामने|के\s+पीछे|के\s+बगल|नज़दीक|नजदीक|मकान|नगर|कॉलोनी|गली|रोड|"
+    r"அருகில்|பக்கத்தில்|எதிரில்|பின்னால்|நகர்|தெரு|சாலை|காலனி|வீதி"
+    r")(?![\u0900-\u097F\u0B80-\u0BFFa-zA-Z0-9])|"
+    r"[A-Za-z]+(?:nagar|puram|vihar|colony|enclave|layout|residency|heights|apartments?|society)\b)"
 )
 
 _ACTION_LABELS: dict[str, dict[Language, str]] = {
@@ -520,6 +540,14 @@ class Orchestrator:
         )
         return conv, [opener]
 
+    async def _is_already_opted_out(self, session: AsyncSession, conversation_id: UUID) -> bool:
+        opted_out = (
+            await session.execute(
+                select(Conversation.opted_out).where(Conversation.id == conversation_id)
+            )
+        ).scalar_one_or_none()
+        return opted_out is None or bool(opted_out)
+
     async def _recheck_eligible(self, session: AsyncSession, conversation_id: UUID) -> bool:
         row = (
             await session.execute(
@@ -531,7 +559,11 @@ class Orchestrator:
         if row is None:
             return False
         opted_out, state = row
-        return (not opted_out) and (state != ConversationState.HUMAN_TAKEOVER.value)
+        return (
+            (not opted_out)
+            and (state != ConversationState.HUMAN_TAKEOVER.value)
+            and (state not in _TERMINAL_STATES)
+        )
 
     async def _handle_opt_out(
         self,
@@ -550,7 +582,9 @@ class Orchestrator:
                 {"kind": GuardKind.OPT_OUT.value, "source": trigger_source},
             )
         ]
-        if await self._recheck_eligible(session, snap.conv_id):
+        # Legal opt-out MUST still call TMS even if HUMAN_TAKEOVER arrived concurrently;
+        # skip only when conv.opted_out is already True.
+        if not await self._is_already_opted_out(session, snap.conv_id):
             try:
                 await execute_idempotent_write(
                     session,
@@ -643,35 +677,53 @@ class Orchestrator:
                 endpoint,
                 payload,
             )
-        except TmsWriteUnknownOutcomeError:
+        except TmsWriteUnknownOutcomeError as exc:
             reply = render_template("write_pending_reconcile", snap.language, awb=snap.awb)
             return _TurnOutcome(
                 reply_text=reply,
                 reply_masked=reply,
-                new_state=ConversationState.AWAITING_REPLY.value,
-                pending_action=None,
+                new_state=ConversationState.HUMAN_TAKEOVER.value,
+                pending_action={
+                    "action": "ops_reconcile",
+                    "original_action": act_name,
+                    "idempotency_key": exc.idempotency_key,
+                    "status": "unknown_timeout",
+                },
                 language=snap.language,
                 timeline_events=[
                     (
                         TimelineActor.SYSTEM,
                         "guard_triggered",
-                        {"kind": "tms_write_reconcile_pending", "action": act_name},
+                        {
+                            "kind": "tms_write_reconcile_pending",
+                            "action": act_name,
+                            "idempotency_key": exc.idempotency_key,
+                        },
                     )
                 ],
             )
-        except TmsWritePermanentError:
+        except TmsWritePermanentError as exc:
             reply = render_template("write_pending_reconcile", snap.language, awb=snap.awb)
             return _TurnOutcome(
                 reply_text=reply,
                 reply_masked=reply,
-                new_state=ConversationState.AWAITING_REPLY.value,
-                pending_action=None,
+                new_state=ConversationState.HUMAN_TAKEOVER.value,
+                pending_action={
+                    "action": "ops_reconcile",
+                    "original_action": act_name,
+                    "idempotency_key": exc.idempotency_key,
+                    "status": "failed_permanent",
+                },
                 language=snap.language,
                 timeline_events=[
                     (
                         TimelineActor.SYSTEM,
                         "guard_triggered",
-                        {"kind": "tms_write_permanent_failure", "action": act_name},
+                        {
+                            "kind": "tms_write_permanent_failure",
+                            "action": act_name,
+                            "idempotency_key": exc.idempotency_key,
+                        },
                     )
                 ],
             )
@@ -860,7 +912,11 @@ class Orchestrator:
                 )
 
             # Pincode is serviceable, but house/street line1 is still missing.
-            attempts = prior_attempts + 1
+            made_progress = bool(
+                (parsed.landmark and parsed.landmark != (existing_partial or {}).get("landmark"))
+                or (parsed.city_hint and parsed.city_hint != (existing_partial or {}).get("city_hint"))
+            )
+            attempts = prior_attempts if made_progress else (prior_attempts + 1)
             if attempts >= 2:
                 reply = render_template(
                     "address_ops_handoff",
@@ -870,7 +926,7 @@ class Orchestrator:
                 return _TurnOutcome(
                     reply_text=reply,
                     reply_masked=reply,
-                    new_state=ConversationState.AWAITING_REPLY.value,
+                    new_state=ConversationState.HUMAN_TAKEOVER.value,
                     pending_action=None,
                     language=snap.language,
                     timeline_events=[
@@ -898,7 +954,12 @@ class Orchestrator:
             )
 
         # 3. Missing pincode (or incomplete free-text address) -> clarify locally up to 2 attempts.
-        attempts = prior_attempts + 1
+        made_progress = bool(
+            (parsed.line1 and parsed.line1 != (existing_partial or {}).get("line1"))
+            or (parsed.landmark and parsed.landmark != (existing_partial or {}).get("landmark"))
+            or (parsed.city_hint and parsed.city_hint != (existing_partial or {}).get("city_hint"))
+        )
+        attempts = prior_attempts if made_progress else (prior_attempts + 1)
         if attempts >= 2:
             reply = render_template(
                 "address_ops_handoff",
@@ -908,7 +969,7 @@ class Orchestrator:
             return _TurnOutcome(
                 reply_text=reply,
                 reply_masked=reply,
-                new_state=ConversationState.AWAITING_REPLY.value,
+                new_state=ConversationState.HUMAN_TAKEOVER.value,
                 pending_action=None,
                 language=snap.language,
                 timeline_events=[
@@ -983,23 +1044,46 @@ class Orchestrator:
 
         existing_partial = _extract_address_partial(conv.pending_action)
         turn_only_parsed = parse_address_locally(text, existing_partial=None)
-        if existing_partial is not None and not (
-            turn_only_parsed.has_address_intent
-            or turn_only_parsed.pincode
-            or turn_only_parsed.invalid_pincode
-            or turn_only_parsed.line1
-            or turn_only_parsed.landmark
-        ):
-            # Customer switched away from an incomplete address flow to another topic.
-            active_partial: dict[str, Any] | None = None
-            parsed = turn_only_parsed
-        else:
-            active_partial = existing_partial
-            parsed = (
-                parse_address_locally(text, existing_partial=existing_partial)
-                if existing_partial is not None
-                else turn_only_parsed
+        if existing_partial is not None:
+            merged_parsed = parse_address_locally(text, existing_partial=existing_partial)
+            updated_field = (
+                (merged_parsed.line1 is not None and merged_parsed.line1 != existing_partial.get("line1"))
+                or (
+                    merged_parsed.landmark is not None
+                    and merged_parsed.landmark != existing_partial.get("landmark")
+                )
+                or (
+                    merged_parsed.pincode is not None
+                    and merged_parsed.pincode != existing_partial.get("pincode")
+                )
+                or (
+                    merged_parsed.invalid_pincode is not None
+                    and merged_parsed.invalid_pincode != existing_partial.get("invalid_pincode")
+                )
+                or (
+                    merged_parsed.city_hint is not None
+                    and merged_parsed.city_hint != existing_partial.get("city_hint")
+                )
             )
+            keep_partial = bool(
+                turn_only_parsed.has_address_intent
+                or turn_only_parsed.pincode
+                or turn_only_parsed.invalid_pincode
+                or turn_only_parsed.line1
+                or turn_only_parsed.landmark
+                or updated_field
+                or _ADDRESS_CONTINUATION_RE.search(text or "")
+            )
+            if keep_partial:
+                active_partial: dict[str, Any] | None = existing_partial
+                parsed = merged_parsed
+            else:
+                # Customer switched away from an incomplete address flow to another topic.
+                active_partial = None
+                parsed = turn_only_parsed
+        else:
+            active_partial = None
+            parsed = turn_only_parsed
 
         body_masked = redact_for_llm(
             text,
@@ -1045,12 +1129,20 @@ class Orchestrator:
         )
 
         conv.last_customer_at = now
-        conv.language = lang.value
         conv.next_reminder_at = None
         conv.next_voice_at = None
         if conv.state == ConversationState.HUMAN_TAKEOVER.value:
+            conv.language = lang.value
             await session.commit()
             return []
+
+        if conv.state in _POST_RESOLUTION_STATES:
+            pre_guard = check_pre_llm_guards(text, lang)
+            if pre_guard is None or pre_guard.kind != GuardKind.OPT_OUT:
+                await session.commit()
+                return []
+
+        conv.language = lang.value
 
         snap = _TurnSnapshot(
             conv_id=conv.id,
@@ -1591,8 +1683,16 @@ class Orchestrator:
                 )
             )
 
-        # Respect concurrent STOP or human takeover committed while external I/O ran.
-        if (conv.opted_out or conv.state == ConversationState.HUMAN_TAKEOVER.value) and not outcome.set_opted_out:
+        # Respect concurrent STOP, human takeover, or terminal state committed while I/O ran.
+        if outcome.set_opted_out:
+            if conv.opted_out:
+                await session.commit()
+                return []
+        elif (
+            conv.opted_out
+            or conv.state == ConversationState.HUMAN_TAKEOVER.value
+            or conv.state in _TERMINAL_STATES
+        ):
             await session.commit()
             return []
 
@@ -1609,7 +1709,7 @@ class Orchestrator:
         if outcome.set_resolved:
             conv.resolved_at = now
 
-        if conv.state in _TERMINAL_STATES:
+        if conv.state in _SKIP_SILENCE_STATES:
             conv.next_reminder_at = None
             conv.next_voice_at = None
         elif (not conv.is_eval) and conv.reminder_count == 0:

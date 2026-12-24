@@ -1026,3 +1026,378 @@ async def test_function_model_prompt_never_contains_raw_pii_or_addresses(
         assert "[LANDMARK]" in captured[1]
     finally:
         await http_client.aclose()
+
+
+async def test_followup_after_closed_polite_and_resolved_does_not_reopen_or_call_llm(
+    db_session: AsyncSession,
+) -> None:
+    fake = FakeTmsServer()
+    api_key = "key-terminal-1"
+    orch = Orchestrator(
+        settings=_make_settings(),
+        clock=lambda: datetime(2026, 12, 25, 4, 30, tzinfo=UTC),
+    )
+    tms_client, http_client = _make_tms_client(db_session, fake, api_key)
+
+    def _fail_if_called(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        raise AssertionError("LLM must not run on CLOSED_POLITE / RESOLVED / RTO_CONFIRMED")
+
+    no_llm = FunctionModel(_fail_if_called, model_name="blocked")
+    try:
+        # 1. CLOSED_POLITE: follow-up stores inbound, keeps state/final_action/resolved_at, returns []
+        awb1 = f"AWB-{uuid4().hex[:8].upper()}"
+        await _seed_brand(db_session, f"Brand-{awb1}")
+        s1 = await _seed_shipment_and_tms(
+            db_session, fake, api_key=api_key, awb=awb1, brand_name=f"Brand-{awb1}", customer_phone="9876501001"
+        )
+        c1, _ = await orch.start_conversation(db_session, s1, channel="whatsapp_web")
+        await orch.handle_customer_message(
+            db_session, c1.id, "You useless idiots!", tms_client, model_override=no_llm
+        )
+        await db_session.refresh(c1)
+        assert c1.state == ConversationState.CLOSED_POLITE.value
+        orig_resolved_at_1 = c1.resolved_at
+        assert orig_resolved_at_1 is not None
+
+        assert (
+            await orch.handle_customer_message(
+                db_session, c1.id, "Actually retry tomorrow please", tms_client, model_override=no_llm
+            )
+            == []
+        )
+        await db_session.refresh(c1)
+        assert c1.state == ConversationState.CLOSED_POLITE.value
+        assert c1.final_action == "close_politely"
+        assert c1.resolved_at == orig_resolved_at_1
+        assert c1.next_reminder_at is None
+        assert c1.next_voice_at is None
+
+        inbound_c1 = (
+            await db_session.execute(
+                select(Message).where(Message.conversation_id == c1.id, Message.direction == "inbound")
+            )
+        ).scalars().all()
+        assert len(inbound_c1) == 2
+
+        # 2. RESOLVED: non-STOP follow-up does NOT reopen or call LLM; STOP still opts out!
+        awb2 = f"AWB-{uuid4().hex[:8].upper()}"
+        s2 = await _seed_shipment_and_tms(
+            db_session, fake, api_key=api_key, awb=awb2, brand_name=f"Brand-{awb1}", customer_phone="9876501002"
+        )
+        c2, _ = await orch.start_conversation(db_session, s2, channel="whatsapp_web")
+        propose = _function_model_returning(
+            {
+                "reply_text": "Confirm tomorrow morning?",
+                "detected_language": "en",
+                "intent": "propose_reattempt",
+                "reattempt": {"day_offset": 1, "date": None, "slot": "morning"},
+                "address": {},
+                "rto_reason": None,
+                "needs_confirmation": True,
+            }
+        )
+        await orch.handle_customer_message(
+            db_session, c2.id, "Deliver tomorrow morning", tms_client, model_override=propose
+        )
+        await orch.handle_customer_message(
+            db_session, c2.id, "Yes", tms_client, model_override=no_llm
+        )
+        await db_session.refresh(c2)
+        assert c2.state == ConversationState.RESOLVED.value
+        orig_resolved_at_2 = c2.resolved_at
+
+        assert (
+            await orch.handle_customer_message(
+                db_session, c2.id, "Wait when will it arrive?", tms_client, model_override=no_llm
+            )
+            == []
+        )
+        await db_session.refresh(c2)
+        assert c2.state == ConversationState.RESOLVED.value
+        assert c2.final_action == "reattempt"
+        assert c2.resolved_at == orig_resolved_at_2
+        assert c2.next_reminder_at is None
+        assert c2.next_voice_at is None
+
+        # Legal STOP on RESOLVED still calls TMS opt-out and transitions to OPTED_OUT.
+        stop_reply = await orch.handle_customer_message(
+            db_session, c2.id, "STOP", tms_client, model_override=no_llm
+        )
+        assert len(stop_reply) == 1
+        await db_session.refresh(c2)
+        assert c2.state == ConversationState.OPTED_OUT.value
+        assert c2.opted_out is True
+        assert fake.get_shipment_state(api_key, awb2)["opted_out"] is True
+    finally:
+        await http_client.aclose()
+
+
+async def test_stop_during_concurrent_human_takeover_still_calls_tms_opt_out_and_dedupes_duplicate_confirm(
+    db_session: AsyncSession,
+) -> None:
+    fake = FakeTmsServer()
+    api_key = "key-stop-race-1"
+    awb = f"AWB-{uuid4().hex[:8].upper()}"
+    await _seed_brand(db_session, f"Brand-{awb}")
+    shipment = await _seed_shipment_and_tms(
+        db_session, fake, api_key=api_key, awb=awb, brand_name=f"Brand-{awb}", customer_phone="9876502001"
+    )
+    orch = Orchestrator(settings=_make_settings())
+    tms_client, http_client = _make_tms_client(db_session, fake, api_key)
+    try:
+        conv, _ = await orch.start_conversation(db_session, shipment, channel="whatsapp_web")
+
+        # Part (a): Simulate HUMAN_TAKEOVER arriving between Phase 1 and Phase 2 of STOP.
+        real_commit = db_session.commit
+        flipped = False
+
+        async def _flip_to_takeover_after_phase1() -> None:
+            nonlocal flipped
+            await real_commit()
+            if not flipped:
+                flipped = True
+                row = await db_session.get(Conversation, conv.id)
+                assert row is not None
+                row.state = ConversationState.HUMAN_TAKEOVER.value
+                await real_commit()
+
+        orig_commit = db_session.commit
+        db_session.commit = _flip_to_takeover_after_phase1  # type: ignore[method-assign]
+        try:
+            replies = await orch.handle_customer_message(
+                db_session, conv.id, "STOP", tms_client, model_override=TestModel()
+            )
+        finally:
+            db_session.commit = orig_commit  # type: ignore[method-assign]
+
+        assert len(replies) == 1
+        assert fake.get_shipment_state(api_key, awb)["opted_out"] is True
+        await db_session.refresh(conv)
+        assert conv.opted_out is True
+        assert conv.state == ConversationState.OPTED_OUT.value
+
+        # Part (b): Duplicate racing STOP inside _commit_outcome must NOT emit a second confirm or opt_out event.
+        awb2 = f"AWB-{uuid4().hex[:8].upper()}"
+        s2 = await _seed_shipment_and_tms(
+            db_session, fake, api_key=api_key, awb=awb2, brand_name=f"Brand-{awb}", customer_phone="9876502002"
+        )
+        c2, _ = await orch.start_conversation(db_session, s2, channel="whatsapp_web")
+
+        first_opt_out_done = False
+
+        async def _mark_opted_out_during_race() -> None:
+            nonlocal first_opt_out_done
+            await real_commit()
+            # Flip opted_out=True right after Phase 1 snapshot, before Phase 3 commit.
+            if not first_opt_out_done:
+                first_opt_out_done = True
+                row = await db_session.get(Conversation, c2.id)
+                assert row is not None
+                row.opted_out = True
+                row.state = ConversationState.OPTED_OUT.value
+                await real_commit()
+
+        db_session.commit = _mark_opted_out_during_race  # type: ignore[method-assign]
+        try:
+            dup_replies = await orch.handle_customer_message(
+                db_session, c2.id, "STOP", tms_client, model_override=TestModel()
+            )
+        finally:
+            db_session.commit = orig_commit  # type: ignore[method-assign]
+
+        assert dup_replies == []
+        # OptOut row was still idempotently inserted even when racing turn won.
+        opt_row = (
+            await db_session.execute(
+                select(OptOut).where(
+                    OptOut.tms_key_hash == s2.tms_key_hash,
+                    OptOut.phone_hash == s2.customer_phone_hash,
+                )
+            )
+        ).scalar_one_or_none()
+        assert opt_row is not None
+
+        opt_out_events = (
+            await db_session.execute(
+                select(TimelineEvent).where(
+                    TimelineEvent.conversation_id == c2.id,
+                    TimelineEvent.event_type == "opt_out",
+                )
+            )
+        ).scalars().all()
+        assert opt_out_events == []
+    finally:
+        await http_client.aclose()
+
+
+async def test_address_ops_handoff_and_unknown_timeout_set_human_takeover_and_clear_timers(
+    db_session: AsyncSession,
+) -> None:
+    fake = FakeTmsServer()
+    api_key = "key-handoff-1"
+    orch = Orchestrator(
+        settings=_make_settings(),
+        clock=lambda: datetime(2026, 12, 25, 4, 30, tzinfo=UTC),
+    )
+    tms_client, http_client = _make_tms_client(db_session, fake, api_key)
+    try:
+        # 1. address_ops_handoff after 2 unparseable address attempts -> HUMAN_TAKEOVER, timers cleared, pending None
+        awb1 = f"AWB-{uuid4().hex[:8].upper()}"
+        await _seed_brand(db_session, f"Brand-{awb1}", escalation_contact="ops@dellivery.example")
+        s1 = await _seed_shipment_and_tms(
+            db_session, fake, api_key=api_key, awb=awb1, brand_name=f"Brand-{awb1}", customer_phone="9876503001"
+        )
+        c1, _ = await orch.start_conversation(db_session, s1, channel="whatsapp_web")
+
+        await orch.handle_customer_message(
+            db_session, c1.id, "My address is wrong", tms_client, model_override=TestModel()
+        )
+        handoff_replies = await orch.handle_customer_message(
+            db_session, c1.id, "My address is wrong again", tms_client, model_override=TestModel()
+        )
+        assert len(handoff_replies) == 1
+        assert "ops@dellivery.example" in handoff_replies[0]
+        await db_session.refresh(c1)
+        assert c1.state == ConversationState.HUMAN_TAKEOVER.value
+        assert c1.pending_action is None
+        assert c1.next_reminder_at is None
+        assert c1.next_voice_at is None
+
+        # 2. write_pending_reconcile on exhausted timeout -> HUMAN_TAKEOVER, timers cleared, safe metadata retained
+        awb2 = f"AWB-{uuid4().hex[:8].upper()}"
+        s2 = await _seed_shipment_and_tms(
+            db_session, fake, api_key=api_key, awb=awb2, brand_name=f"Brand-{awb1}", customer_phone="9876503002"
+        )
+        c2, _ = await orch.start_conversation(db_session, s2, channel="whatsapp_web")
+        propose = _function_model_returning(
+            {
+                "reply_text": "Confirm tomorrow morning?",
+                "detected_language": "en",
+                "intent": "propose_reattempt",
+                "reattempt": {"day_offset": 1, "date": None, "slot": "morning"},
+                "address": {},
+                "rto_reason": None,
+                "needs_confirmation": True,
+            }
+        )
+        await orch.handle_customer_message(
+            db_session, c2.id, "Retry tomorrow morning", tms_client, model_override=propose
+        )
+        # Queue 5xx covering all POST attempts (max_retries=2 -> 3 attempts) + reconciliation GET
+        fake.fail_next_5xx(count=4, status_code=503)
+        reconcile_replies = await orch.handle_customer_message(
+            db_session, c2.id, "Yes", tms_client, model_override=propose
+        )
+        assert len(reconcile_replies) == 1
+        await db_session.refresh(c2)
+        assert c2.state == ConversationState.HUMAN_TAKEOVER.value
+        assert c2.next_reminder_at is None
+        assert c2.next_voice_at is None
+        assert c2.pending_action is not None
+        assert c2.pending_action["action"] == "ops_reconcile"
+        assert c2.pending_action["original_action"] == "reattempt"
+        assert c2.pending_action["status"] == "unknown_timeout"
+        assert c2.pending_action["idempotency_key"]
+    finally:
+        await http_client.aclose()
+
+
+async def test_landmark_only_followup_preserves_partial_address_and_never_calls_llm(
+    db_session: AsyncSession,
+) -> None:
+    fake = FakeTmsServer()
+    fake.seed_pincode("411021", serviceable=True, city="Pune", state="MH")
+    api_key = "key-landmark-1"
+    awb = f"AWB-{uuid4().hex[:8].upper()}"
+    await _seed_brand(db_session, f"Brand-{awb}")
+    shipment = await _seed_shipment_and_tms(
+        db_session,
+        fake,
+        api_key=api_key,
+        awb=awb,
+        brand_name=f"Brand-{awb}",
+        reason_code="ADDRESS_ISSUE",
+        preferred_language="en",
+        city="Pune",
+        pincode="411001",
+    )
+
+    def _fail_if_called(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        raise AssertionError("Landmark-only / unit-only follow-up must NEVER call LLM")
+
+    guard_model = FunctionModel(_fail_if_called, model_name="blocked")
+    orch = Orchestrator(settings=_make_settings())
+    tms_client, http_client = _make_tms_client(db_session, fake, api_key)
+    try:
+        conv, _ = await orch.start_conversation(db_session, shipment, channel="whatsapp_web")
+
+        # Turn 1: line1 without pincode or landmark
+        r1 = await orch.handle_customer_message(
+            db_session,
+            conv.id,
+            "New address: Flat 402 Sunshine Heights",
+            tms_client,
+            model_override=guard_model,
+        )
+        assert len(r1) == 1
+        await db_session.refresh(conv)
+        assert conv.pending_action is not None
+        assert conv.pending_action["action"] == "address_partial"
+        assert "Flat 402" in (conv.pending_action["line1"] or "")
+
+        # Turn 2: landmark-only follow-up -> preserves line1, captures landmark, 0 LLM calls
+        r2 = await orch.handle_customer_message(
+            db_session,
+            conv.id,
+            "near Shiv Temple",
+            tms_client,
+            model_override=guard_model,
+        )
+        assert len(r2) == 1
+        await db_session.refresh(conv)
+        assert conv.state == ConversationState.AWAITING_REPLY.value
+        assert conv.pending_action is not None
+        assert conv.pending_action["action"] == "address_partial"
+        assert "Flat 402" in (conv.pending_action["line1"] or "")
+        assert "Shiv Temple" in (conv.pending_action["landmark"] or "")
+
+        # Turn 3: bare pincode -> validates 411021 and interpolates line1 + landmark locally!
+        r3 = await orch.handle_customer_message(
+            db_session,
+            conv.id,
+            "411021",
+            tms_client,
+            model_override=guard_model,
+        )
+        assert len(r3) == 1
+        assert "Flat 402" in r3[0]
+        assert "Shiv Temple" in r3[0]
+        assert "411021" in r3[0]
+        await db_session.refresh(conv)
+        assert conv.state == ConversationState.AWAITING_CONFIRMATION.value
+        assert conv.pending_action["action"] == "address_update"
+
+        # Case 2: Hinglish landmark-only & bare-unit follow-up when pincode was sent first
+        awb2 = f"AWB-{uuid4().hex[:8].upper()}"
+        s2 = await _seed_shipment_and_tms(
+            db_session, fake, api_key=api_key, awb=awb2, brand_name=f"Brand-{awb}", customer_phone="9876504002"
+        )
+        c2, _ = await orch.start_conversation(db_session, s2, channel="whatsapp_web")
+        await orch.handle_customer_message(
+            db_session, c2.id, "New address pincode 411021", tms_client, model_override=guard_model
+        )
+        await orch.handle_customer_message(
+            db_session, c2.id, "Shiv Temple ke paas", tms_client, model_override=guard_model
+        )
+        r_unit = await orch.handle_customer_message(
+            db_session, c2.id, "Flat 402 Sunshine Heights", tms_client, model_override=guard_model
+        )
+        assert len(r_unit) == 1
+        assert "Flat 402" in r_unit[0]
+        assert "Shiv Temple" in r_unit[0]
+        assert "411021" in r_unit[0]
+        await db_session.refresh(c2)
+        assert c2.state == ConversationState.AWAITING_CONFIRMATION.value
+        assert c2.pending_action["action"] == "address_update"
+    finally:
+        await http_client.aclose()
