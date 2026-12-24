@@ -25,7 +25,7 @@ _LABELED_PINCODE_RE = re.compile(
 _BARE_PIN_6_RE = re.compile(r"(?<![A-Za-z0-9])([0-9]{6})(?![A-Za-z0-9])")
 _BARE_PIN_BAD_RE = re.compile(r"(?<![A-Za-z0-9])([0-9]{4,5}|[0-9]{7,8})(?![A-Za-z0-9])")
 _HOUSE_BEFORE_NUM_RE = re.compile(
-    r"(?i)(?:flat|house|h\.?\s*no\.?|plot|door|d\.?\s*no\.?|room|unit|apt|apartment|"
+    r"(?i)(?<![A-Za-z])(?:flat|house|h\.?\s*no\.?|plot|door|d\.?\s*no\.?|room|unit|apt|apartment|"
     r"block|blk|sector|sec|lane|phase|floor|ward|no\.?|number|order|awb|tracking|"
     r"shipment|invoice|ticket|code|ref|id|₹|rs\.?|inr)"
     r"[\s#:\-.]*$"
@@ -461,6 +461,7 @@ def parse_address_locally(text: str, existing_partial: dict[str, Any] | None = N
         explicit_intent
         or has_existing
         or has_labeled_pin
+        or (has_landmark_marker and bool(_BARE_PIN_6_RE.search(sanitized)))
         or (has_struct and (has_landmark_marker or has_labeled_pin or comma_count >= 1))
         or (has_labeled_pin and comma_count >= 2)
     )
@@ -646,8 +647,30 @@ def redact_for_llm(
                 or any(pat.fullmatch(seg_clean) for _, pat in _CITY_PATTERNS)
             ):
                 masked_parts.append(seg_clean)
-            elif re.search(rf"(?i)^{_WORD_START}(?:near|opposite|opp\.?|behind|beside|landmark)\b", seg_clean):
-                masked_parts.append(seg_clean)
+            elif (
+                lm_match := re.match(
+                    rf"(?i)^({_WORD_START}(?:near|opposite|opp\.?|behind|beside|landmark)\s*[:\-]?\s*\[LANDMARK\])(.*)$",
+                    seg_clean,
+                )
+            ) is not None:
+                lm_head, lm_tail = lm_match.group(1), lm_match.group(2).strip()
+                if not lm_tail:
+                    masked_parts.append(lm_head)
+                elif (
+                    is_valid_pincode_format(lm_tail.lstrip(" .:-"))
+                    or _PIN_CLAUSE_STRIP_RE.fullmatch(lm_tail.lstrip(" .:-"))
+                    or any(pat.fullmatch(lm_tail.lstrip(" .:-")) for _, pat in _CITY_PATTERNS)
+                ):
+                    masked_parts.append(seg_clean)
+                else:
+                    masked_parts.append(f"{lm_head} [NEW_ADDRESS]")
+            elif (
+                lm_raw_match := re.match(
+                    rf"(?i)^({_WORD_START}(?:near|opposite|opp\.?|behind|beside|landmark)\s*[:\-]?)\s+.+$",
+                    seg_clean,
+                )
+            ) is not None:
+                masked_parts.append(f"{lm_raw_match.group(1)} [LANDMARK]")
             else:
                 masked_parts.append("[NEW_ADDRESS]")
         redacted = f"{prefix}{', '.join(masked_parts)}"

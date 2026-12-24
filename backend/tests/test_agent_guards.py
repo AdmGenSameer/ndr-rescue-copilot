@@ -289,6 +289,17 @@ def test_parse_address_multilingual_and_followup_pincode_correction() -> None:
     dev_pin = parse_address_locally("New address: Flat 302, Shanti Apartments, pincode ५६००३८")
     assert dev_pin.pincode is None
 
+    # Fix round 2 (#1): words ending in "id"/"code"/"ref" must NOT block valid 6-digit pincodes
+    assert parse_address_locally("New address: Flat 302, Orchid 560038").pincode == "560038"
+    assert parse_address_locally("Near Masjid 560038").pincode == "560038"
+    valid_followup = parse_address_locally(
+        "Sorry, valid 560038", existing_partial={"line1": "Flat 302, Orchid", "invalid_pincode": "41102"}
+    )
+    assert valid_followup.pincode == "560038"
+    assert parse_address_locally("Order ID: 123456").pincode is None
+    assert parse_address_locally("AWB-123456").pincode is None
+    assert parse_address_locally("DLV123456").pincode is None
+
 
 def test_redact_for_llm_removes_all_stored_and_new_addresses() -> None:
     raw_text = (
@@ -374,6 +385,14 @@ def test_redact_for_llm_removes_all_stored_and_new_addresses() -> None:
     assert "Qwertyui" not in red_fail_closed
     assert "560038" in red_fail_closed
 
+    # Fix round 2 (#3): period cutting off landmark prefix must NOT leak trailing unredacted words
+    cutoff_probe = "New address: Zyxwvut, near Qwerty. Foo, Bengaluru, 560038"
+    red_cutoff = redact_for_llm(cutoff_probe, parsed_addr=ParsedAddress(has_address_intent=True))
+    assert "Zyxwvut" not in red_cutoff
+    assert "Qwerty" not in red_cutoff
+    assert "Foo" not in red_cutoff
+    assert "560038" in red_cutoff
+
 
 def test_guards_opt_out_abuse_no_promise_all_four_languages() -> None:
     # OPT_OUT across all 4 languages (highest priority even with anger/discount words)
@@ -399,6 +418,8 @@ def test_guards_opt_out_abuse_no_promise_all_four_languages() -> None:
         ("இனி வேண்டாம், திருப்பி அனுப்புங்கள்.", Language.TA),
         ("திருப்பி அனுப்ப வேண்டாம்", Language.TA),
         ("டெலிவரியை நிறுத்து", Language.TA),
+        ("ஆர்டரை நிறுத்துங்கள்", Language.TA),
+        ("பார்சலை நிறுத்துங்கள்", Language.TA),
     ]:
         res = check_pre_llm_guards(text, lang)
         assert res is None or res.kind != GuardKind.OPT_OUT, f"False OPT_OUT for {text!r}: {res}"

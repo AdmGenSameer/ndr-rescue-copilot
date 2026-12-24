@@ -67,7 +67,9 @@ _HI_DELIVERY_ROKO_RE = re.compile(r"(?:डिलीवरी|ऑर्डर|प
 _TA_STANDALONE_NIRUTHU_RE = re.compile(
     rf"{_WORD_START}(?:மெசேஜ்|செய்தி|அழைப்பு|கால்)?\s*நிறுத்து(?:ங்கள்)?{_WORD_END}"
 )
-_TA_DELIVERY_NIRUTHU_RE = re.compile(r"(?:டெலிவரி\S*|ஆர்டர்\S*|பார்சல்\S*|திருப்பி)\s+நிறுத்து")
+_TA_DELIVERY_NIRUTHU_RE = re.compile(
+    r"(?:டெலிவரி\S*|ஆர்ட[ர-ற]\S*|ஆர்டர்\S*|பார்ச[ல-ள]\S*|பார்சல்\S*|திருப்பி)\s+நிறுத்து"
+)
 
 # Note: Brand name "Bewakoof" must NEVER match bare; require explicit personal insult context.
 _ABUSE_RE = re.compile(
