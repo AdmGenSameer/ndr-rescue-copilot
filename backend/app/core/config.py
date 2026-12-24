@@ -1,0 +1,51 @@
+"""Application settings loaded from environment variables."""
+
+from functools import lru_cache
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """Runtime configuration for Dellivery NDR Rescue."""
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    DATABASE_URL: str = "postgresql+asyncpg://dellivery:dellivery@localhost:5432/dellivery"
+    DATA_ENCRYPTION_KEY: str = ""
+
+    TMS_BASE_URL: str = "https://d2fx6o52qv8n2b.cloudfront.net"
+    TMS_API_KEY: str = ""
+    TMS_RATE_LIMIT_RPM: int = 28
+    TMS_WEBHOOK_SECRET: str = ""
+
+    TEXT_LLM_MODEL: str = ""
+    TEXT_LLM_API_KEY: str = ""
+    GEMINI_API_KEY: str = ""
+    VOICE_LIVE_MODEL: str = ""
+
+    LLM_INPUT_INR_PER_1M: float = 0.0
+    LLM_OUTPUT_INR_PER_1M: float = 0.0
+    VOICE_INR_PER_MIN: float = 0.0
+
+    ENABLE_EVAL_HOOKS: bool = False
+    REMINDER_AFTER_SECONDS: int = 1800
+    VOICE_AFTER_SECONDS: int = 3600
+    POLL_INTERVAL_SECONDS: int = 30
+
+    OPS_API_TOKEN: str = ""
+    LOG_LEVEL: str = "INFO"
+
+
+@lru_cache
+def get_settings() -> Settings:
+    """Return cached application settings instance."""
+    return Settings()
+
+
+def effective_text_llm_api_key(settings: Settings) -> str:
+    """Return TEXT_LLM_API_KEY when set, falling back to GEMINI_API_KEY."""
+    return settings.TEXT_LLM_API_KEY.strip() or settings.GEMINI_API_KEY.strip()

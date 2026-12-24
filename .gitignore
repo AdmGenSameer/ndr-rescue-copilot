@@ -1,0 +1,32 @@
+# Sensitive / pilot pack / secrets
+1797841775583-dellivery_pack_v1.1/
+.env
+.env.*
+!.env.example
+
+# Internal planning workspace
+.superpowers/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.venv/
+backend/.venv/
+
+# Node / Frontend
+node_modules/
+frontend/node_modules/
+dist/
+frontend/dist/
+
+# Eval artifacts / local outputs
+eval/latest_report.json
+
+# OS / Editor
+.DS_Store
+*.swp

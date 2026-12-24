@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 2,
+  "name": "dellivery-ndr-rescue",
+  "catalog": {
+    "package": "aas_core",
+    "version": "23.2.0",
+    "integrity": "sha256-d5ee2f271ab5f794a991c890c84d9cb42347684009c952bbd0926d0fe5de508e"
+  },
+  "manifestDigest": "sha256-af13912c22dbdde9c15dbffaa4c93b14bdc1f9c44cefa6ae33d14991f9f355da",
+  "targets": [
+    { "host": "codex", "scope": "project" },
+    { "host": "claude", "scope": "project" }
+  ],
+  "profile": {
+    "goals": [
+      "Recover failed COD deliveries via multilingual WhatsApp-style chat and outbound voice",
+      "Integrate resiliently with flaky rate-limited TMS API with idempotent write-backs",
+      "Build Ops Console with live filters, human takeover, timeline, and rescue metrics",
+      "Evaluate agent accuracy and INR cost per rescue on 300 sample conversations"
+    ],
+    "projectType": "Full-stack AI NDR Rescue agent, TMS integration, Ops Console, and voice fallback",
+    "languages": ["Python", "TypeScript"],
+    "frameworks": ["FastAPI", "SQLAlchemy 2.0", "Alembic", "PydanticAI", "React", "Vite", "Tailwind CSS", "Docker Compose"],
+    "constraints": [
+      "TMS 30 req/min with 429/5xx and lost write responses",
+      "Idempotency-Key required on all TMS write-backs",
+      "No PII in LLM prompts or third-party logs",
+      "STOP opt-out and no discount/refund promises",
+      "Re-attempt today to +3 days IST, no Sundays",
+      "Target cost under INR 10 per rescued shipment",
+      "Synchronous /api/eval hooks with env flag"
+    ]
+  },
+  "skills": [
+    { "id": "fastapi-pro" },
+    { "id": "postgresql" },
+    { "id": "sqlalchemy-alembic" },
+    { "id": "pydantic-ai" },
+    { "id": "gemini-api-dev" },
+    { "id": "gemini-live-api-dev" },
+    { "id": "llm-structured-output" },
+    { "id": "api-rate-limit-handler" },
+    { "id": "api-integration-architect" },
+    { "id": "ai-security-hardening" },
+    { "id": "audit-log" },
+    { "id": "agent-evals" },
+    { "id": "ai-prompt-regression-testing" },
+    { "id": "agent-observability" },
+    { "id": "dashboard-design" },
+    { "id": "docker-compose" }
+  ]
+}
