@@ -44,11 +44,9 @@
   }
 }
 
-/* Subtle WhatsApp-inspired texture reserved for the customer chat route */
+/* Subtle warm-stone wallpaper reserved for the customer chat canvas */
 .wa-wallpaper {
-  background-color: #efeae2;
-  background-image: radial-gradient(rgba(11, 20, 26, 0.045) 1px, transparent 1px),
-    radial-gradient(rgba(11, 20, 26, 0.03) 1px, #efeae2 1px);
-  background-size: 24px 24px;
-  background-position: 0 0, 12px 12px;
+  background-color: #f2f1ec;
+  background-image: radial-gradient(rgba(20, 24, 31, 0.035) 1px, transparent 1px);
+  background-size: 20px 20px;
 }
