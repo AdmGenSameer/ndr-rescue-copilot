@@ -732,7 +732,7 @@ async def test_eval_conversation_uses_caller_key_and_computes_cost(
         await http_client.aclose()
 
 
-async def test_sunday_reattempt_rejection_does_not_draft_pending_or_write_tms(
+async def test_sunday_reattempt_is_offered_on_the_nearest_day_without_a_write(
     db_session: AsyncSession,
 ) -> None:
     fake = FakeTmsServer()
@@ -773,8 +773,8 @@ async def test_sunday_reattempt_rejection_does_not_draft_pending_or_write_tms(
         assert "2026-12-28" in replies_ist[0]
 
         await db_session.refresh(conv)
-        assert conv.state == ConversationState.AWAITING_REPLY.value
-        assert conv.pending_action is None
+        assert conv.state == ConversationState.AWAITING_CONFIRMATION.value
+        assert conv.pending_action["date"] == "2026-12-28"
 
         # 2. Friday 2026-12-25 + day_offset=2 -> Sunday 2026-12-27 (must also reject).
         friday_ist = datetime(2026, 12, 25, 10, 0, tzinfo=UTC)
@@ -798,8 +798,8 @@ async def test_sunday_reattempt_rejection_does_not_draft_pending_or_write_tms(
         assert "2026-12-28" in replies[0]
 
         await db_session.refresh(conv)
-        assert conv.state == ConversationState.AWAITING_REPLY.value
-        assert conv.pending_action is None
+        assert conv.state == ConversationState.AWAITING_CONFIRMATION.value
+        assert conv.pending_action["date"] == "2026-12-28"
         assert not any(r["method"] == "POST" for r in fake.get_request_log(api_key))
     finally:
         await http_client.aclose()

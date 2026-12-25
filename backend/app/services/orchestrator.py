@@ -483,6 +483,16 @@ def _prefix_perk_refusal(outcome: _TurnOutcome, fallback_language: Language) -> 
     outcome.reply_masked = f"{refusal} {masked}"
 
 
+def _confirmation_requested(
+    pending: dict[str, Any],
+) -> tuple[TimelineActor, str, dict[str, Any]]:
+    return (
+        TimelineActor.AGENT,
+        "confirmation_requested",
+        {"pending_action": _mask_pending_action(pending)},
+    )
+
+
 def _reattempt_outcome(
     snap: _TurnSnapshot,
     language: Language,
@@ -528,22 +538,41 @@ def _reattempt_outcome(
         target_date, err = resolve_reattempt_date(None, held_date, now_utc=now)
 
     if err is not None:
+        events: list[tuple[TimelineActor, str, dict[str, Any]]] = [
+            (
+                TimelineActor.SYSTEM,
+                "guard_triggered",
+                {"kind": "reattempt_date_rejected", "reason": err},
+            )
+        ]
         pending: dict[str, Any] | None = None
-        if err.startswith("sunday_not_allowed:"):
-            reply = render_template(
-                "sunday_rollover",
-                language,
-                requested_date=err.split(":")[1],
-                suggested_date=_parse_reason_kv(err, "suggested"),
-                slot=valid_slot or "",
-            )
-        elif err.startswith("date_out_of_range:"):
-            reply = render_template(
-                "date_out_of_range",
-                language,
-                suggested_date=_parse_reason_kv(err, "suggested"),
-                **window,
-            )
+        new_state = ConversationState.AWAITING_REPLY.value
+        suggested = _parse_reason_kv(err, "suggested")
+        if suggested:
+            is_sunday = err.startswith("sunday_not_allowed:")
+            offer = {"requested_date": err.split(":")[1], "suggested_date": suggested, **window}
+            if valid_slot:
+                # A complete offer, so a plain yes books exactly what the question shows.
+                pending = {
+                    "action": "reattempt",
+                    "date": suggested,
+                    "slot": valid_slot,
+                    "note": "",
+                }
+                new_state = ConversationState.AWAITING_CONFIRMATION.value
+                reply = render_template(
+                    "sunday_rollover" if is_sunday else "date_out_of_range",
+                    language,
+                    slot=valid_slot,
+                    **offer,
+                )
+                events.append(_confirmation_requested(pending))
+            else:
+                pending = {"action": "reattempt_partial", "date": suggested, "slot": None}
+                notice = render_template(
+                    "sunday_closed" if is_sunday else "date_window", language, **offer
+                )
+                reply = f"{notice} {_ASK_SLOT_TEXT[language].format(date=suggested)}"
         else:
             reply = render_template("ask_delivery_day", language, slot=valid_slot or "", **window)
             if valid_slot:
@@ -551,17 +580,11 @@ def _reattempt_outcome(
         return _TurnOutcome(
             reply_text=reply,
             reply_masked=reply,
-            new_state=ConversationState.AWAITING_REPLY.value,
+            new_state=new_state,
             pending_action=pending,
             language=language,
             refuse_perk_first=perk_asked,
-            timeline_events=[
-                (
-                    TimelineActor.SYSTEM,
-                    "guard_triggered",
-                    {"kind": "reattempt_date_rejected", "reason": err},
-                )
-            ],
+            timeline_events=events,
         )
 
     assert target_date is not None
@@ -594,13 +617,7 @@ def _reattempt_outcome(
         pending_action=pending,
         language=language,
         refuse_perk_first=perk_asked,
-        timeline_events=[
-            (
-                TimelineActor.AGENT,
-                "confirmation_requested",
-                {"pending_action": _mask_pending_action(pending)},
-            )
-        ],
+        timeline_events=[_confirmation_requested(pending)],
     )
 
 

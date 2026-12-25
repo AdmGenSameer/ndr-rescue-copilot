@@ -283,19 +283,55 @@ TEMPLATES: dict[str, dict[Language, str]] = {
     "date_out_of_range": {
         Language.EN: (
             "We can schedule deliveries between {today} and {max_date} (IST, excluding Sunday). "
-            "Would {suggested_date} work well for you instead?"
+            "Would {suggested_date}{slot_clause} work well for you instead?"
         ),
         Language.HINGLISH: (
             "Hum sirf {today} se {max_date} (IST, Sunday chhodkar) ke beech delivery rakh sakte hain. "
-            "Kya {suggested_date} aapke liye comfortable rahega?"
+            "Kya {suggested_date}{slot_clause} aapke liye comfortable rahega?"
         ),
         Language.HI: (
             "हम केवल {today} से {max_date} (IST, रविवार छोड़कर) के बीच डिलीवरी रख सकते हैं। "
-            "क्या {suggested_date} आपके लिए सुविधाजनक रहेगा?"
+            "क्या {suggested_date}{slot_clause} आपके लिए सुविधाजनक रहेगा?"
         ),
         Language.TA: (
             "{today} முதல் {max_date} வரை (IST, ஞாயிறு தவிர) மட்டுமே டெலிவரி ஏற்பாடு செய்ய முடியும். "
-            "அதற்குப் பதிலாக {suggested_date} உங்களுக்கு வசதியாக இருக்குமா?"
+            "அதற்குப் பதிலாக {suggested_date}{slot_clause} உங்களுக்கு வசதியாக இருக்குமா?"
+        ),
+    },
+    # Statements only: the slot question follows, so a "yes" can't be read as a booking.
+    "sunday_closed": {
+        Language.EN: (
+            "Our couriers are off on Sundays ({requested_date}), and the nearest day we can "
+            "deliver is {suggested_date}."
+        ),
+        Language.HINGLISH: (
+            "Sunday ({requested_date}) ko humari delivery band rehti hai ji, sabse nazdeeki din "
+            "{suggested_date} hai."
+        ),
+        Language.HI: (
+            "रविवार ({requested_date}) को हमारी डिलीवरी बंद रहती है जी, सबसे नज़दीकी दिन "
+            "{suggested_date} है।"
+        ),
+        Language.TA: (
+            "ஞாயிற்றுக்கிழமை ({requested_date}) டெலிவரி இல்லை. அருகிலுள்ள நாள் {suggested_date}."
+        ),
+    },
+    "date_window": {
+        Language.EN: (
+            "We can deliver between {today} and {max_date}, except Sunday. The nearest day to "
+            "yours is {suggested_date}."
+        ),
+        Language.HINGLISH: (
+            "Hum {today} se {max_date} ke beech (Sunday chhodkar) delivery kar sakte hain. "
+            "Aapke din ke sabse paas {suggested_date} hai."
+        ),
+        Language.HI: (
+            "हम {today} से {max_date} के बीच (रविवार छोड़कर) डिलीवरी कर सकते हैं। "
+            "आपके दिन के सबसे पास {suggested_date} है।"
+        ),
+        Language.TA: (
+            "{today} முதல் {max_date} வரை (ஞாயிறு தவிர) டெலிவரி செய்ய முடியும். "
+            "நீங்கள் கேட்ட நாளுக்கு அருகிலுள்ள நாள் {suggested_date}."
         ),
     },
     "ask_delivery_day": {
