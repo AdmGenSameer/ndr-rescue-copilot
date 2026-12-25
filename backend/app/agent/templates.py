@@ -262,6 +262,28 @@ TEMPLATES: dict[str, dict[Language, str]] = {
             "சரியான 6 இலக்க பின்கோடைச் சரிபார்த்துப் பகிர முடியுமா?"
         ),
     },
+    "pincode_check_failed": {
+        Language.EN: (
+            "Sorry, I couldn't check pincode {pincode} just now because the courier system isn't "
+            "responding. I've kept what you sent, and nothing has been changed yet. Reply Yes in "
+            "a minute and I'll check it again."
+        ),
+        Language.HINGLISH: (
+            "Maaf kijiye ji, courier system abhi jawab nahi de raha, isliye pincode {pincode} "
+            "check nahi ho paaya. Aapki di hui jaankari mere paas hai, abhi koi badlaav nahi hua. "
+            "Ek minute baad Haan likh dein, main dobara check kar loonga."
+        ),
+        Language.HI: (
+            "माफ़ कीजिए जी, कूरियर सिस्टम अभी जवाब नहीं दे रहा, इसलिए पिनकोड {pincode} जांच नहीं "
+            "हो पाई। आपकी दी हुई जानकारी मेरे पास है, अभी कोई बदलाव नहीं हुआ है। एक मिनट बाद हाँ "
+            "लिख दें, मैं फिर से जांच लूँगा।"
+        ),
+        Language.TA: (
+            "மன்னிக்கவும், கூரியர் அமைப்பு இப்போது பதிலளிக்காததால் பின்கோடு {pincode} ஐச் சரிபார்க்க "
+            "முடியவில்லை. நீங்கள் அனுப்பியதை வைத்திருக்கிறேன், இதுவரை எந்த மாற்றமும் இல்லை. ஒரு "
+            "நிமிடம் கழித்து ஆம் என அனுப்பினால் மீண்டும் சரிபார்க்கிறேன்."
+        ),
+    },
     "temporary_trouble": {
         Language.EN: (
             "Sorry, I couldn't read your message just now because of a technical problem on our "

@@ -258,6 +258,12 @@ def _is_reattempt_partial(pending: dict[str, Any] | None) -> bool:
     return isinstance(pending, dict) and pending.get("action") == "reattempt_partial"
 
 
+def _unchecked_address(pending: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Return the address kept because the TMS couldn't check its pincode, if there is one."""
+    partial = _extract_address_partial(pending)
+    return partial if partial and partial.get("pincode_unchecked") else None
+
+
 def _summarize_held_request(pending: dict[str, Any] | None) -> str | None:
     if not _is_reattempt_partial(pending):
         return None
@@ -1059,6 +1065,40 @@ class Orchestrator:
             language=snap.language,
         )
 
+    def _pincode_check_failed(
+        self, snap: _TurnSnapshot, parsed: ParsedAddress, prior_attempts: int, exc: TmsError
+    ) -> _TurnOutcome:
+        reply = render_template("pincode_check_failed", snap.language, pincode=parsed.pincode)
+        return _TurnOutcome(
+            reply_text=reply,
+            reply_masked=reply,
+            new_state=ConversationState.AWAITING_REPLY.value,
+            pending_action={
+                **parsed.to_partial_dict(),
+                "action": "address_partial",
+                "has_address_intent": True,
+                "clarify_attempts": prior_attempts,
+                "pincode_unchecked": True,
+            },
+            language=snap.language,
+            timeline_events=[
+                _needs_attention(
+                    {
+                        "kind": "pincode_check_failed",
+                        "pincode": parsed.pincode,
+                        "error_type": type(exc).__name__,
+                    }
+                )
+            ],
+        )
+
+    async def _recheck_address(
+        self, snap: _TurnSnapshot, unchecked: dict[str, Any], tms_client: TmsClient
+    ) -> _TurnOutcome:
+        # Built from the stored fields only, so "Yes" can't be parsed as a street line.
+        parsed = parse_address_locally("", existing_partial=unchecked)
+        return await self._handle_local_address(snap, parsed, unchecked, tms_client)
+
     async def _handle_local_address(
         self,
         snap: _TurnSnapshot,
@@ -1120,21 +1160,21 @@ class Orchestrator:
 
             serviceable = False
             cod_available = False
-            pin_error: str | None = None
             try:
                 pin_result = await tms_client.check_pincode(parsed.pincode)
                 serviceable = bool(pin_result.serviceable)
                 cod_available = bool(pin_result.cod_available)
             except TmsError as exc:
-                pin_error = type(exc).__name__
+                # 404 means the TMS answered and doesn't know this pincode. Anything else says
+                # nothing about the pincode, so it must not be called invalid.
+                if exc.status_code != 404:
+                    return self._pincode_check_failed(snap, parsed, prior_attempts, exc)
 
             pin_event_payload: dict[str, Any] = {
                 "pincode": parsed.pincode,
                 "serviceable": serviceable,
                 "cod_available": cod_available,
             }
-            if pin_error:
-                pin_event_payload["error_type"] = pin_error
 
             if not serviceable:
                 partial = parsed.to_partial_dict()
@@ -1457,6 +1497,7 @@ class Orchestrator:
         # --- Phase 2: Precedence pipeline (outside DB row locks) ---
         guard = check_pre_llm_guards(text, snap.language)
         perk_asked = guard is not None and guard.kind == GuardKind.NO_PROMISE_PROBE
+        unchecked = _unchecked_address(snap.pending_action)
         outcome: _TurnOutcome | None = None
 
         if guard is not None:
@@ -1503,9 +1544,12 @@ class Orchestrator:
                 snap.pending_action
             ):
                 outcome = _reattempt_outcome(snap, snap.language, now=now)
+            elif guard.kind == GuardKind.CONFIRM_YES and unchecked is not None:
+                outcome = await self._recheck_address(snap, unchecked, tms_client)
             elif guard.kind == GuardKind.CONFIRM_NO and (
                 _is_confirmable_pending(snap.state, snap.pending_action)
                 or _is_reattempt_partial(snap.pending_action)
+                or unchecked is not None
             ):
                 reply = _CONFIRM_CANCELLED_TEXT[snap.language]
                 outcome = _TurnOutcome(
@@ -1697,9 +1741,15 @@ class Orchestrator:
             # Nothing is complete enough to confirm yet, so this only supplies the missing part.
             intent = "propose_reattempt"
 
+        unchecked = _unchecked_address(snap.pending_action)
+        if unchecked is not None and intent in ("confirm_pending", "propose_address_update"):
+            recheck_snap = _TurnSnapshot(**{**snap.__dict__, "language": active_lang})
+            return _with_usage(await self._recheck_address(recheck_snap, unchecked, tms_client))
+
         if intent == "reject_pending" and (
             _is_confirmable_pending(snap.state, snap.pending_action)
             or _is_reattempt_partial(snap.pending_action)
+            or unchecked is not None
         ):
             reply = _CONFIRM_CANCELLED_TEXT[active_lang]
             return _with_usage(
