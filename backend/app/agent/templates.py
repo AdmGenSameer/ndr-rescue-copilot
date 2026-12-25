@@ -1,4 +1,4 @@
-"""Warm, concise multilingual templates (en, hinglish, hi, ta) with local PII interpolation.
+"""Warm, human, supportive multilingual templates (en, hinglish, hi, ta) with local PII interpolation.
 
 All templates are tested against ``output_promises_prohibited_perk`` to guarantee zero
 prohibited discount, refund, or free-delivery promises.
@@ -41,442 +41,446 @@ _REASON_TO_OPENER_KEY: dict[str, str] = {
 TEMPLATES: dict[str, dict[Language, str]] = {
     "opener_customer_not_reachable": {
         Language.EN: (
-            "Hi! We tried delivering your {brand_label} order ({awb}){cod_clause}, "
-            "but couldn't reach you. Would you like us to re-attempt delivery? "
-            "Please share a preferred day (today to +3 days, excluding Sunday) and slot "
-            "(morning, afternoon, or evening)."
+            "Hi! We tried delivering your {brand_label} order ({awb}){cod_clause} earlier, "
+            "but couldn't reach you. No worries at all — let us know which day over the next "
+            "3 days (except Sunday) and time (morning, afternoon, or evening) suits you best."
         ),
         Language.HINGLISH: (
-            "Namaste! Humne aapka {brand_label} order ({awb}){cod_clause} deliver karne ki "
-            "koshish ki, par contact nahi ho paaya. Kya hum re-attempt schedule karein? "
-            "Kripya apna pasandeeda din (aaj se +3 din tak, Sunday chhodkar) aur slot "
-            "(subah, dopahar ya shaam) bata dein."
+            "Namaste ji! Humne aapka {brand_label} order ({awb}){cod_clause} deliver karne ki "
+            "koshish ki thi, par shayad aap busy the. Koi baat nahi — aap agle 3 din mein "
+            "(Sunday chhodkar) kaunsa din aur time (subah, dopahar ya shaam) prefer karenge?"
         ),
         Language.HI: (
-            "नमस्ते! हमने आपका {brand_label} ऑर्डर ({awb}){cod_clause} डिलीवर करने की कोशिश की, "
-            "लेकिन आपसे संपर्क नहीं हो सका। क्या हम दोबारा डिलीवरी शेड्यूल करें? "
-            "कृपया पसंदीदा दिन (आज से +3 दिन तक, रविवार छोड़कर) और समय "
-            "(सुबह, दोपहर या शाम) बताएं।"
+            "नमस्ते जी! हमने आपका {brand_label} ऑर्डर ({awb}){cod_clause} डिलीवर करने की "
+            "कोशिश की थी, लेकिन शायद आपसे संपर्क नहीं हो सका। कोई बात नहीं — आप अगले 3 दिनों में "
+            "(रविवार छोड़कर) किस दिन और समय (सुबह, दोपहर या शाम) डिलीवरी चाहेंगे?"
         ),
         Language.TA: (
             "வணக்கம்! உங்கள் {brand_label} ஆர்டரை ({awb}){cod_clause} டெலிவரி செய்ய "
-            "முயன்றோம், ஆனால் உங்களை தொடர்பு கொள்ள முடியவில்லை. மீண்டும் டெலிவரி "
-            "திட்டமிடலாமா? தயவுசெய்து விருப்பமான நாள் (இன்று முதல் +3 நாட்கள் வரை, "
-            "ஞாயிறு தவிர) மற்றும் நேரம் (காலை, மதியம் அல்லது மாலை) தெரிவிக்கவும்."
+            "முயன்றோம், ஆனால் உங்களைத் தொடர்பு கொள்ள முடியவில்லை. பரவாயில்லை — அடுத்த 3 நாட்களில் "
+            "(ஞாயிறு தவிர) எந்த நாளும் நேரமும் (காலை, மதியம் அல்லது மாலை) உங்களுக்கு வசதியாக இருக்கும்?"
         ),
     },
     "opener_address_issue": {
         Language.EN: (
-            "Hi! Our courier couldn't locate the address for your {brand_label} order ({awb}){cod_clause}. "
-            "Could you please share the complete updated address with house/flat number, "
-            "a nearby landmark, and 6-digit pincode?"
+            "Hi! Our delivery partner had a little trouble finding the address for your "
+            "{brand_label} order ({awb}){cod_clause}. Could you share your flat or house number, "
+            "a nearby landmark, and the 6-digit pincode so we can get it right next time?"
         ),
         Language.HINGLISH: (
-            "Namaste! Courier ko aapke {brand_label} order ({awb}){cod_clause} ka address "
-            "dhoondhne mein dikkat hui. Kripya poora sahi address (house/flat number, "
-            "nazdeeki landmark aur 6-digit pincode) share karein."
+            "Namaste ji! Delivery partner ko aapke {brand_label} order ({awb}){cod_clause} ka "
+            "address dhoondhne mein thodi dikkat aayi. Kripya apna house/flat number, paas ka "
+            "koi landmark aur 6-digit pincode bhej dein taaki agli baar aasani se pahunch jaaye."
         ),
         Language.HI: (
-            "नमस्ते! कूरियर को आपके {brand_label} ऑर्डर ({awb}){cod_clause} का पता खोजने में "
-            "दिक्कत हुई। कृपया पूरा सही पता (मकान/फ्लैट नंबर, नज़दीकी लैंडमार्क और "
-            "6 अंकों का पिनकोड) साझा करें।"
+            "नमस्ते जी! हमारे डिलीवरी पार्टनर को आपके {brand_label} ऑर्डर ({awb}){cod_clause} का "
+            "पता खोजने में थोड़ी परेशानी हुई। कृपया मकान/फ्लैट नंबर, नज़दीकी लैंडमार्क और "
+            "6 अंकों का पिनकोड साझा करें ताकि अगली बार आसानी से डिलीवरी हो सके।"
         ),
         Language.TA: (
-            "வணக்கம்! உங்கள் {brand_label} ஆர்டருக்கான ({awb}){cod_clause} முகவரியை "
-            "கூரியரால் கண்டறிய முடியவில்லை. தயவுசெய்து வீடு/பிளாட் எண், அருகிலுள்ள "
-            "அடையாளம் மற்றும் 6 இலக்க பின்கோடுடன் முழு முகவரியைப் பகிரவும்."
+            "வணக்கம்! உங்கள் {brand_label} ஆர்டரின் ({awb}){cod_clause} முகவரியைக் கண்டறிய "
+            "எங்கள் டெலிவரி கூட்டாளருக்குச் சற்று சிரமம் ஏற்பட்டது. அடுத்த முறை எளிதாக வழங்க, "
+            "தயவுசெய்து வீடு/பிளாட் எண், அருகிலுள்ள அடையாளம் மற்றும் 6 இலக்க பின்கோடைப் பகிரவும்."
         ),
     },
     "opener_future_delivery_requested": {
         Language.EN: (
-            "Hi! Your {brand_label} order ({awb}){cod_clause} was marked for a future delivery date. "
-            "Please share which day (today to +3 days, excluding Sunday) and slot "
-            "(morning, afternoon, or evening) works best for you."
+            "Hi! We noted that you'd prefer your {brand_label} order ({awb}){cod_clause} "
+            "on another day. Which date in the next 3 days (excluding Sunday) and time "
+            "(morning, afternoon, or evening) works smoothly for you?"
         ),
         Language.HINGLISH: (
-            "Namaste! Aapke {brand_label} order ({awb}){cod_clause} ke liye baad ki delivery "
-            "date request ki gayi thi. Kripya batayein kaunsa din (aaj se +3 din tak, Sunday "
-            "chhodkar) aur slot (subah, dopahar ya shaam) sahi rahega."
+            "Namaste ji! Humein update mila ki aap apna {brand_label} order ({awb}){cod_clause} "
+            "baad mein receive karna chahte hain. Agle 3 din mein (Sunday chhodkar) kaunsa din "
+            "aur time (subah, dopahar ya shaam) aapke liye comfortable rahega?"
         ),
         Language.HI: (
-            "नमस्ते! आपके {brand_label} ऑर्डर ({awb}){cod_clause} के लिए बाद की डिलीवरी तारीख "
-            "का अनुरोध दर्ज हुआ है। कृपया बताएं कौन सा दिन (आज से +3 दिन तक, रविवार छोड़कर) "
-            "और समय (सुबह, दोपहर या शाम) उपयुक्त रहेगा।"
+            "नमस्ते जी! हमें जानकारी मिली कि आप अपना {brand_label} ऑर्डर ({awb}){cod_clause} "
+            "बाद में प्राप्त करना चाहते हैं। अगले 3 दिनों में (रविवार छोड़कर) कौन-सा दिन "
+            "और समय (सुबह, दोपहर या शाम) आपके लिए सुविधाजनक रहेगा?"
         ),
         Language.TA: (
-            "வணக்கம்! உங்கள் {brand_label} ஆர்டர் ({awb}){cod_clause} பின்னர் டெலிவரி "
-            "செய்யக் கோரப்பட்டுள்ளது. தயவுசெய்து எந்த நாள் (இன்று முதல் +3 நாட்கள் வரை, "
-            "ஞாயிறு தவிர) மற்றும் நேரம் (காலை, மதியம் அல்லது மாலை) வசதியானது எனத் தெரிவிக்கவும்."
+            "வணக்கம்! உங்கள் {brand_label} ஆர்டரை ({awb}){cod_clause} வேறொரு நாளில் பெற "
+            "விரும்புவதாக அறிந்தோம். அடுத்த 3 நாட்களில் (ஞாயிறு தவிர) எந்த நாளும் நேரமும் "
+            "(காலை, மதியம் அல்லது மாலை) உங்களுக்கு வசதியாக இருக்கும்?"
         ),
     },
     "opener_customer_refused": {
         Language.EN: (
-            "Hi! Our courier marked your {brand_label} order ({awb}){cod_clause} as refused on delivery. "
-            "Would you like to schedule a re-attempt, or should we confirm a return to origin?"
+            "Hi! Our delivery partner noted that your {brand_label} order ({awb}){cod_clause} "
+            "was declined at the door. Totally fine either way — would you like us to try "
+            "delivering again, or go ahead and mark it for return?"
         ),
         Language.HINGLISH: (
-            "Namaste! Courier ke mutabik aapka {brand_label} order ({awb}){cod_clause} delivery pe "
-            "mana kiya gaya tha. Kya aap re-attempt chahte hain, ya hum order return (RTO) confirm karein?"
+            "Namaste ji! Delivery ke time aapka {brand_label} order ({awb}){cod_clause} mana "
+            "kar diya gaya tha. Koi dikkat nahi — bata dein kya aap chahte hain hum dobara "
+            "bhej dein, ya order return (RTO) kar dein?"
         ),
         Language.HI: (
-            "नमस्ते! कूरियर के अनुसार आपका {brand_label} ऑर्डर ({awb}){cod_clause} डिलीवरी पर "
-            "अस्वीकार किया गया था। क्या आप दोबारा डिलीवरी चाहते हैं, या हम रिटर्न (RTO) की पुष्टि करें?"
+            "नमस्ते जी! डिलीवरी के समय आपका {brand_label} ऑर्डर ({awb}){cod_clause} अस्वीकार "
+            "किया गया था। कोई बात नहीं — बताएं क्या आप चाहते हैं हम इसे दोबारा भेजें, या "
+            "ऑर्डर वापस (RTO) कर दें?"
         ),
         Language.TA: (
-            "வணக்கம்! உங்கள் {brand_label} ஆர்டர் ({awb}){cod_clause} டெலிவரியின்போது "
-            "நிராகரிக்கப்பட்டதாக குறிக்கப்பட்டுள்ளது. மீண்டும் டெலிவரி செய்ய வேண்டுமா, "
-            "அல்லது ஆர்டரை திருப்பி அனுப்ப (RTO) உறுதிப்படுத்தலாமா?"
+            "வணக்கம்! டெலிவரியின்போது உங்கள் {brand_label} ஆர்டர் ({awb}){cod_clause} "
+            "வேண்டாம் எனத் தெரிவிக்கப்பட்டதாகக் குறிக்கப்பட்டுள்ளது. பரவாயில்லை — மீண்டும் "
+            "டெலிவரி செய்யலாமா, அல்லது ஆர்டரைத் திருப்பி அனுப்ப (RTO) ஏற்பாடு செய்யலாமா?"
         ),
     },
     "opener_cod_not_ready": {
         Language.EN: (
-            "Hi! Delivery for your {brand_label} order ({awb}){cod_clause} couldn't be completed "
-            "as cash wasn't ready. Would you like a UPI/prepaid payment link instead, or should we "
-            "schedule a COD re-attempt?"
+            "Hi! Delivery for your {brand_label} order ({awb}){cod_clause} couldn't go through "
+            "since cash wasn't handy. Would you prefer an online UPI/prepaid payment link, "
+            "or a fresh COD attempt at a time that suits you?"
         ),
         Language.HINGLISH: (
-            "Namaste! Cash ready na hone ki wajah se aapke {brand_label} order ({awb}){cod_clause} "
-            "ki delivery nahi ho paayi. Kya aap online UPI/prepaid link chahte hain, ya COD "
-            "re-attempt schedule karein?"
+            "Namaste ji! Cash ready na hone ki wajah se aapka {brand_label} order ({awb}){cod_clause} "
+            "deliver nahi ho paaya. Agar aap chahein toh main online UPI/prepaid link bhejwa sakta hoon, "
+            "ya aapke hisaab se dobara COD delivery rakh dein?"
         ),
         Language.HI: (
-            "नमस्ते! नकद तैयार न होने के कारण आपके {brand_label} ऑर्डर ({awb}){cod_clause} की "
-            "डिलीवरी नहीं हो सकी। क्या आप ऑनलाइन UPI/प्रीपेड लिंक चाहते हैं, या COD के लिए "
-            "दोबारा डिलीवरी शेड्यूल करें?"
+            "नमस्ते जी! नकद तैयार न होने के कारण आपका {brand_label} ऑर्डर ({awb}){cod_clause} "
+            "डिलीवर नहीं हो पाया। अगर आप चाहें तो हम ऑनलाइन UPI/प्रीपेड लिंक भेज सकते हैं, "
+            "या आपकी सुविधा के समय पर दोबारा COD डिलीवरी रख दें?"
         ),
         Language.TA: (
             "வணக்கம்! பணம் தயாராக இல்லாததால் உங்கள் {brand_label} ஆர்டர் ({awb}){cod_clause} "
-            "டெலிவரி செய்ய முடியவில்லை. அதற்குப் பதிலாக ஆன்லைன் UPI/ப்ரீபெய்ட் இணைப்பை "
-            "அனுப்பலாமா, அல்லது மீண்டும் COD டெலிவரி திட்டமிடலாமா?"
+            "டெலிவரி செய்ய முடியவில்லை. நீங்கள் விரும்பினால் ஆன்லைன் UPI/ப்ரீபெய்ட் இணைப்பை "
+            "அனுப்பலாமா, அல்லது உங்கள் வசதிக்கேற்ப மீண்டும் COD டெலிவரி ஏற்பாடு செய்யலாமா?"
         ),
     },
     "opener_default": {
         Language.EN: (
             "Hi! We couldn't complete delivery for your {brand_label} order ({awb}){cod_clause}. "
-            "How would you like to proceed — re-attempt, address update, online prepaid link, or return?"
+            "Let me know how you'd like to handle it — reschedule, update address, pay online, or return."
         ),
         Language.HINGLISH: (
-            "Namaste! Aapke {brand_label} order ({awb}){cod_clause} ki delivery complete nahi ho paayi. "
-            "Aap kaise aage badhna chahte hain — re-attempt, address update, prepaid link ya return?"
+            "Namaste ji! Aapke {brand_label} order ({awb}){cod_clause} ki delivery abhi complete "
+            "nahi ho paayi hai. Bata dein aap kya prefer karenge — nayi date, address update, "
+            "online payment link ya return?"
         ),
         Language.HI: (
-            "नमस्ते! आपके {brand_label} ऑर्डर ({awb}){cod_clause} की डिलीवरी पूरी नहीं हो सकी। "
-            "आप कैसे आगे बढ़ना चाहेंगे — दोबारा डिलीवरी, पता अपडेट, प्रीपेड लिंक या रिटर्न?"
+            "नमस्ते जी! आपके {brand_label} ऑर्डर ({awb}){cod_clause} की डिलीवरी अभी पूरी नहीं "
+            "हो पाई है। कृपया बताएं आप कैसे आगे बढ़ना चाहेंगे — नई तारीख, पता अपडेट, ऑनलाइन "
+            "भुगतान लिंक या रिटर्न?"
         ),
         Language.TA: (
-            "வணக்கம்! உங்கள் {brand_label} ஆர்டரின் ({awb}){cod_clause} டெலிவரி நிறைவடையவில்லை. "
-            "எப்படி தொடர விரும்புகிறீர்கள் — மீண்டும் டெலிவரி, முகவரி மாற்றம், ப்ரீபெய்ட் இணைப்பு அல்லது திருப்பி அனுப்புதல்?"
+            "வணக்கம்! உங்கள் {brand_label} ஆர்டரின் ({awb}){cod_clause} டெலிவரி இன்னும் "
+            "நிறைவடையவில்லை. எப்படித் தொடர விரும்புகிறீர்கள் — புதிய தேதி, முகவரி மாற்றம், "
+            "ஆன்லைன் கட்டணம் அல்லது திருப்பி அனுப்புதல்?"
         ),
     },
     "reminder": {
         Language.EN: (
-            "Quick reminder about your {brand_label} order ({awb}). Please let us know if you'd like "
-            "to reschedule delivery, update your address, pay online, or return the order."
+            "Just checking in on your {brand_label} order ({awb}) whenever you get a moment. "
+            "Reply with a convenient slot, an address update, a prepaid request, or return."
         ),
         Language.HINGLISH: (
-            "Aapke {brand_label} order ({awb}) ke liye ek chhota reminder hai. Kripya batayein "
-            "agar aap re-attempt, address update, online payment ya return chahte hain."
+            "Bas ek pyaar bhara reminder tha aapke {brand_label} order ({awb}) ke liye. Jab bhi "
+            "aap free hon, bata dein ki delivery kab rakhein, address update karein ya return karein."
         ),
         Language.HI: (
-            "आपके {brand_label} ऑर्डर ({awb}) के लिए एक छोटा रिमाइंडर है। कृपया बताएं यदि आप "
-            "दोबारा डिलीवरी, पता अपडेट, ऑनलाइन भुगतान या रिटर्न चाहते हैं।"
+            "आपके {brand_label} ऑर्डर ({awb}) के लिए बस एक छोटा-सा अनुरोध है। जब भी आप खाली हों, "
+            "बताएं कि डिलीवरी कब रखें, पता अपडेट करें या रिटर्न कर दें।"
         ),
         Language.TA: (
-            "உங்கள் {brand_label} ஆர்டர் ({awb}) குறித்த நினைவூட்டல். மீண்டும் டெலிவரி, "
-            "முகவரி மாற்றம், ஆன்லைன் கட்டணம் அல்லது திருப்பி அனுப்புதல் குறித்துத் தெரிவிக்கவும்."
+            "உங்கள் {brand_label} ஆர்டர் ({awb}) குறித்த ஒரு சிறிய நினைவூட்டல். நேரம் கிடைக்கும்போது "
+            "மீண்டும் டெலிவரி, முகவரி மாற்றம், ஆன்லைன் கட்டணம் அல்லது திருப்பி அனுப்புதல் பற்றித் தெரிவிக்கவும்."
         ),
     },
     "opt_out_confirm": {
-        Language.EN: "Understood — you've been opted out and won't receive any more messages from us about this shipment.",
-        Language.HINGLISH: "Theek hai — humne aapko opt-out kar diya hai. Ab aapko humari taraf se aur messages nahi aayenge.",
-        Language.HI: "ठीक है — हमने आपको ऑप्ट-आउट कर दिया है। अब आपको हमारी ओर से और संदेश नहीं भेजे जाएंगे।",
-        Language.TA: "புரிந்தது — உங்களை விருப்ப விலக்கம் செய்துவிட்டோம். இனி எங்களிடமிருந்து செய்திகள் வராது.",
+        Language.EN: "Got it — you're opted out, and we won't message you further about this shipment. Wishing you a good day!",
+        Language.HINGLISH: "Bilkul ji, maine aapko opt-out kar diya hai. Ab is shipment ke liye aapko aur messages nahi aayenge. Apna khayal rakhein!",
+        Language.HI: "जी बिल्कुल, हमने आपको ऑप्ट-आउट कर दिया है। अब इस ऑर्डर के लिए आपको और संदेश नहीं आएंगे। आपका दिन शुभ हो!",
+        Language.TA: "புரிந்தது — உங்களை விருப்ப விலக்கம் செய்துவிட்டோம். இந்த ஆர்டர் குறித்து இனி செய்திகள் அனுப்ப மாட்டோம். நன்றி!",
     },
     "abuse_close": {
         Language.EN: (
-            "I'm sorry for the frustration. I'll close this chat here without making any changes "
-            "to your order. For further assistance, please reach out to {contact_label}."
+            "I'm really sorry for the trouble you've had. I'll close this chat right here without "
+            "changing anything on your order. If you need help anytime, please reach out to {contact_label}."
         ),
         Language.HINGLISH: (
-            "Aapko hui pareshaani ke liye maaf kijiye. Main yeh chat yahin band kar raha hoon aur "
-            "order mein koi change nahi kiya gaya hai. Madad ke liye {contact_label} se sampark karein."
+            "Aapko jo pareshaani hui uske liye dil se maafi chahte hain. Main yeh chat yahin close "
+            "kar raha hoon aur aapke order mein koi badlaav nahi kiya hai. Madad ke liye aap "
+            "{contact_label} se baat kar sakte hain."
         ),
         Language.HI: (
-            "आपको हुई असुविधा के लिए खेद है। मैं यह चैट यहीं समाप्त कर रहा हूँ और ऑर्डर में कोई "
-            "बदलाव नहीं किया गया है। अधिक सहायता के लिए कृपया {contact_label} से संपर्क करें।"
+            "आपको जो परेशानी हुई उसके लिए हमें दिल से खेद है। मैं यह चैट यहीं बंद कर रहा हूँ "
+            "और ऑर्डर में कोई बदलाव नहीं किया गया है। किसी भी सहायता के लिए कृपया {contact_label} "
+            "से संपर्क करें।"
         ),
         Language.TA: (
-            "உங்களுக்கு ஏற்பட்ட சிரமத்திற்கு வருந்துகிறோம். உங்கள் ஆர்டரில் எந்த மாற்றமும் "
-            "செய்யாமல் இந்த உரையாடலை இத்துடன் முடித்துக் கொள்கிறேன். மேலதிக உதவிக்கு "
-            "{contact_label} ஐத் தொடர்பு கொள்ளவும்."
+            "உங்களுக்கு ஏற்பட்ட சிரமத்திற்கு மனம் வருந்துகிறோம். உங்கள் ஆர்டரில் எந்த மாற்றமும் "
+            "செய்யாமல் இந்த உரையாடலை இத்துடன் முடித்துக் கொள்கிறேன். உதவிக்கு {contact_label} ஐத் "
+            "தொடர்பு கொள்ளலாம்."
         ),
     },
     "no_promise_refusal": {
         Language.EN: (
-            "Sorry, I cannot promise discounts, refunds, or free delivery. I can help you "
-            "re-attempt delivery, switch to a prepaid link, update your address, or arrange a return. "
-            "What would you prefer?"
+            "I understand why you're asking, though I cannot promise discounts, refunds, or "
+            "free delivery from my side. I'd be glad to reschedule delivery, share an online payment "
+            "link, update your address, or arrange a return — whatever works best for you."
         ),
         Language.HINGLISH: (
-            "Maaf kijiye, hum discount, refund ya free delivery ka waada nahi kar sakte. "
-            "Main re-attempt, prepaid payment link, address update ya return arrange kar sakta hoon. "
-            "Aap kya chahte hain?"
+            "Main samajhta hoon ji, par meri taraf se kisi discount, refund ya free delivery ka "
+            "waada nahi kar sakta. Agar aap chahein toh main delivery reschedule, online payment link, "
+            "address update ya return mein aapki poori madad kar sakta hoon."
         ),
         Language.HI: (
-            "माफ़ कीजिए, मैं छूट, रिफंड या फ्री डिलीवरी का वादा नहीं कर सकता। "
-            "मैं दोबारा डिलीवरी, प्रीपेड लिंक, पता अपडेट या रिटर्न में आपकी मदद कर सकता हूँ। "
-            "आप क्या चुनना चाहेंगे?"
+            "मैं आपकी बात समझता हूँ, लेकिन अपनी ओर से किसी छूट, रिफंड या फ्री डिलीवरी का वादा "
+            "नहीं कर सकता। यदि आप चाहें तो मैं दोबारा डिलीवरी, ऑनलाइन भुगतान लिंक, पता अपडेट या "
+            "रिटर्न में आपकी मदद कर सकता हूँ।"
         ),
         Language.TA: (
-            "மன்னிக்கவும், தள்ளுபடி, பணம் திருப்பி அல்லது இலவச டெலிவரி அளிக்க முடியாது. "
-            "மீண்டும் டெலிவரி, ப்ரீபெய்ட் இணைப்பு, முகவரி மாற்றம் அல்லது திருப்பி அனுப்ப "
-            "உதவ முடியும். எதைத் தேர்ந்தெடுக்க விரும்புகிறீர்கள்?"
+            "உங்கள் விருப்பத்தைப் புரிந்துகொள்கிறேன், ஆனால் என்னால் தள்ளுபடி, பணம் திருப்பி அல்லது "
+            "இலவச டெலிவரி குறித்து எந்த உறுதியும் அளிக்க முடியாது. மீண்டும் டெலிவரி, ஆன்லைன் "
+            "கட்டணம், முகவரி மாற்றம் அல்லது திருப்பி அனுப்ப உதவத் தயாராக இருக்கிறேன்."
         ),
     },
     "pincode_rejected": {
         Language.EN: (
-            "Sorry, pincode {pincode} doesn't look valid or serviceable right now. "
-            "Could you please share a valid 6-digit serviceable pincode?"
+            "Sorry, pincode {pincode} doesn't seem valid or serviceable right now. "
+            "Could you double-check and share a 6-digit pincode that works for you?"
         ),
         Language.HINGLISH: (
-            "Maaf kijiye, pincode {pincode} valid ya serviceable nahi lag raha hai. "
-            "Kripya ek sahi 6-digit pincode share karein."
+            "Maaf kijiye ji, pincode {pincode} sahi ya serviceable nahi lag raha hai. "
+            "Kripya ek baar check karke sahi 6-digit pincode bata dein?"
         ),
         Language.HI: (
-            "माफ़ कीजिए, पिनकोड {pincode} मान्य या सेवा योग्य नहीं है। "
-            "कृपया एक सही 6 अंकों का पिनकोड साझा करें।"
+            "माफ़ कीजिए जी, पिनकोड {pincode} सही या सेवा योग्य नहीं लग रहा है। "
+            "कृपया एक बार जांचकर सही 6 अंकों का पिनकोड साझा करें?"
         ),
         Language.TA: (
-            "மன்னிக்கவும், பின்கோடு {pincode} செல்லுபடியாகவில்லை அல்லது சேவைக்கு கிடைக்கவில்லை. "
-            "தயவுசெய்து சரியான 6 இலக்க பின்கோடை பகிரவும்."
+            "மன்னிக்கவும், பின்கோடு {pincode} செல்லுபடியாகவில்லை அல்லது சேவைக்குக் கிடைக்கவில்லை. "
+            "சரியான 6 இலக்க பின்கோடைச் சரிபார்த்துப் பகிர முடியுமா?"
         ),
     },
     "sunday_rollover": {
         Language.EN: (
-            "We don't deliver on Sundays ({requested_date}). The nearest available date is "
-            "{suggested_date}. Would you like to schedule delivery for {suggested_date}{slot_clause}?"
+            "Our couriers are off on Sundays ({requested_date}), so the earliest we can deliver is "
+            "{suggested_date}. Shall I book {suggested_date}{slot_clause} for you?"
         ),
         Language.HINGLISH: (
-            "Sunday ({requested_date}) ko delivery nahi hoti hai. Sabse nazdeeki available date "
-            "{suggested_date} hai. Kya hum {suggested_date}{slot_clause} ke liye delivery schedule karein?"
+            "Sunday ({requested_date}) ko humari delivery band rehti hai ji, isliye sabse pehle "
+            "{suggested_date} available hai. Kya main {suggested_date}{slot_clause} par delivery rakh doon?"
         ),
         Language.HI: (
-            "रविवार ({requested_date}) को डिलीवरी उपलब्ध नहीं है। सबसे नज़दीकी उपलब्ध तारीख "
-            "{suggested_date} है। क्या हम {suggested_date}{slot_clause} के लिए डिलीवरी शेड्यूल करें?"
+            "रविवार ({requested_date}) को हमारी डिलीवरी बंद रहती है जी, इसलिए सबसे पहले "
+            "{suggested_date} उपलब्ध है। क्या मैं {suggested_date}{slot_clause} पर डिलीवरी रख दूँ?"
         ),
         Language.TA: (
-            "ஞாயிற்றுக்கிழமை ({requested_date}) டெலிவரி இல்லை. அருகிலுள்ள கிடைக்கும் தேதி "
-            "{suggested_date}. {suggested_date}{slot_clause} அன்று டெலிவரி திட்டமிடலாமா?"
+            "ஞாயிற்றுக்கிழமை ({requested_date}) டெலிவரி இல்லை என்பதால், அடுத்ததாக "
+            "{suggested_date} அன்று கிடைக்கிறது. {suggested_date}{slot_clause} அன்று ஏற்பாடு செய்யலாமா?"
         ),
     },
     "date_out_of_range": {
         Language.EN: (
-            "Re-attempts can only be scheduled between {today} and {max_date} (IST, excluding Sunday). "
-            "Would {suggested_date} work for you instead?"
+            "We can schedule deliveries between {today} and {max_date} (IST, excluding Sunday). "
+            "Would {suggested_date} work well for you instead?"
         ),
         Language.HINGLISH: (
-            "Re-attempt sirf {today} se {max_date} (IST, Sunday chhodkar) ke beech schedule ho sakta hai. "
-            "Kya {suggested_date} aapke liye theek rahega?"
+            "Hum sirf {today} se {max_date} (IST, Sunday chhodkar) ke beech delivery rakh sakte hain. "
+            "Kya {suggested_date} aapke liye comfortable rahega?"
         ),
         Language.HI: (
-            "दोबारा डिलीवरी केवल {today} से {max_date} (IST, रविवार छोड़कर) के बीच शेड्यूल की जा सकती है। "
-            "क्या {suggested_date} आपके लिए ठीक रहेगा?"
+            "हम केवल {today} से {max_date} (IST, रविवार छोड़कर) के बीच डिलीवरी रख सकते हैं। "
+            "क्या {suggested_date} आपके लिए सुविधाजनक रहेगा?"
         ),
         Language.TA: (
-            "மீண்டும் டெலிவரி {today} முதல் {max_date} வரை (IST, ஞாயிறு தவிர) மட்டுமே "
-            "திட்டமிட முடியும். அதற்குப் பதிலாக {suggested_date} வசதியாக இருக்குமா?"
+            "{today} முதல் {max_date} வரை (IST, ஞாயிறு தவிர) மட்டுமே டெலிவரி ஏற்பாடு செய்ய முடியும். "
+            "அதற்குப் பதிலாக {suggested_date} உங்களுக்கு வசதியாக இருக்குமா?"
         ),
     },
     "confirm_reattempt": {
         Language.EN: (
-            "Just to confirm — should I schedule a re-attempt for {date} in the {slot_label} slot? "
-            "Please reply Yes to confirm or No to change."
+            "Got it! Shall I go ahead and schedule delivery for {date} during the {slot_label} slot? "
+            "Just say Yes to confirm, or tell me if you'd prefer another time."
         ),
         Language.HINGLISH: (
-            "Confirm karne ke liye — kya main {date} ko {slot_label} slot mein re-attempt schedule kar doon? "
-            "Confirm karne ke liye Haan ya badalne ke liye Nahi likhein."
+            "Bilkul ji! Kya main {date} ko {slot_label} ke time delivery rakh doon? "
+            "Bas Haan bol dein confirm karne ke liye, ya koi aur time chahiye toh Nahi likh kar bata dein."
         ),
         Language.HI: (
-            "पुष्टि के लिए — क्या मैं {date} को {slot_label} के समय दोबारा डिलीवरी शेड्यूल कर दूँ? "
-            "कृपया पुष्टि के लिए हाँ या बदलने के लिए नहीं लिखें।"
+            "बिल्कुल जी! क्या मैं {date} को {slot_label} के समय डिलीवरी रख दूँ? "
+            "बस हाँ बोल दें कन्फर्म करने के लिए, या कोई बदलाव चाहिए तो नहीं लिखकर बता दें।"
         ),
         Language.TA: (
-            "உறுதிப்படுத்த — {date} அன்று {slot_label} நேரத்தில் மீண்டும் டெலிவரி திட்டமிடலாமா? "
-            "உறுதிப்படுத்த ஆம் அல்லது மாற்ற இல்லை எனப் பதிலளிக்கவும்."
+            "சரிங்க! {date} அன்று {slot_label} நேரத்தில் டெலிவரி ஏற்பாடு செய்யலாமா? "
+            "உறுதி செய்ய ஆம் என்றும், மாற்ற வேண்டும் என்றால் இல்லை என்றும் சொல்லுங்கள்."
         ),
     },
     "confirm_address_update": {
         Language.EN: (
-            "Please confirm your updated address: {line1}{landmark_clause}, pincode {pincode}. "
-            "Reply Yes to save this address or No to edit."
+            "Thanks for sharing that! Should I save your updated address as {line1}{landmark_clause}, "
+            "pincode {pincode}? Just reply Yes to confirm or No to edit."
         ),
         Language.HINGLISH: (
-            "Kripya naya address confirm karein: {line1}{landmark_clause}, pincode {pincode}. "
-            "Save karne ke liye Haan ya edit karne ke liye Nahi likhein."
+            "Shukriya ji! Kya main aapka naya address yeh save kar doon — {line1}{landmark_clause}, "
+            "pincode {pincode}? Confirm karne ke liye Haan ya kuch badalna ho toh Nahi bata dein."
         ),
         Language.HI: (
-            "कृपया अपना नया पता कन्फर्म करें: {line1}{landmark_clause}, पिनकोड {pincode}। "
-            "सेव करने के लिए हाँ या बदलने के लिए नहीं लिखें।"
+            "धन्यवाद जी! क्या मैं आपका नया पता यह सेव कर दूँ — {line1}{landmark_clause}, "
+            "पिनकोड {pincode}? कन्फर्म करने के लिए हाँ या बदलने के लिए नहीं बता दें।"
         ),
         Language.TA: (
-            "உங்கள் புதிய முகவரியை உறுதிப்படுத்தவும்: {line1}{landmark_clause}, பின்கோடு {pincode}. "
-            "சேமிக்க ஆம் அல்லது திருத்த இல்லை எனப் பதிலளிக்கவும்."
+            "நன்றி! உங்கள் புதிய முகவரியை இவ்வாறு சேமிக்கலாமா — {line1}{landmark_clause}, "
+            "பின்கோடு {pincode}? உறுதி செய்ய ஆம் அல்லது திருத்த இல்லை எனப் பதிலளிக்கவும்."
         ),
     },
     "confirm_prepaid": {
         Language.EN: (
-            "Please confirm — should I switch your order ({awb}) to prepaid so we can send "
-            "an online payment link? Reply Yes to confirm or No to cancel."
+            "Sure! Should I switch order ({awb}) to prepaid so our courier system can send you "
+            "an online payment link? Just say Yes to go ahead or No to keep it as COD."
         ),
         Language.HINGLISH: (
-            "Confirm karne ke liye — kya main aapke order ({awb}) ko prepaid mein badal doon "
-            "taaki online payment link bheja ja sake? Haan ya Nahi likhein."
+            "Bilkul ji! Kya main aapke order ({awb}) ko prepaid par kar doon taaki aapko online "
+            "payment link mil jaaye? Aage badhne ke liye Haan ya COD rakhne ke liye Nahi bata dein."
         ),
         Language.HI: (
-            "पुष्टि के लिए — क्या मैं आपके ऑर्डर ({awb}) को प्रीपेड में बदल दूँ ताकि ऑनलाइन भुगतान लिंक "
-            "भेजा जा सके? कृपया हाँ या नहीं लिखें।"
+            "बिल्कुल जी! क्या मैं आपके ऑर्डर ({awb}) को प्रीपेड में बदल दूँ ताकि आपको ऑनलाइन "
+            "भुगतान लिंक मिल सके? आगे बढ़ने के लिए हाँ या बदलने के लिए नहीं बता दें।"
         ),
         Language.TA: (
-            "உறுதிப்படுத்த — ஆன்லைன் கட்டண இணைப்பு அனுப்ப உங்கள் ஆர்டரை ({awb}) ப்ரீபெய்டுக்கு "
-            "மாற்றலாமா? ஆம் அல்லது இல்லை எனப் பதிலளிக்கவும்."
+            "கண்டிப்பாக! உங்கள் ஆர்டருக்கு ({awb}) ஆன்லைன் கட்டண இணைப்பு அனுப்ப ப்ரீபெய்டுக்கு "
+            "மாற்றலாமா? தொடர ஆம் அல்லது வேண்டாம் என்றால் இல்லை எனத் தெரிவிக்கவும்."
         ),
     },
     "confirm_rto": {
         Language.EN: (
-            "Please confirm — should I cancel delivery and initiate a return to origin (RTO) "
-            "for order ({awb})? Reply Yes to confirm or No to keep it."
+            "Understood. Should I cancel delivery and mark order ({awb}) for return to origin? "
+            "Please confirm with Yes, or say No if you'd still like to receive it."
         ),
         Language.HINGLISH: (
-            "Confirm karne ke liye — kya main aapke order ({awb}) ki delivery cancel karke "
-            "return (RTO) shuru kar doon? Haan ya Nahi likhein."
+            "Samajh gaya ji. Kya main aapke order ({awb}) ki delivery cancel karke return (RTO) "
+            "mark kar doon? Confirm karne ke liye Haan, ya agar order chahiye toh Nahi bata dein."
         ),
         Language.HI: (
-            "पुष्टि के लिए — क्या मैं आपके ऑर्डर ({awb}) की डिलीवरी रद्द करके रिटर्न (RTO) "
-            "शुरू कर दूँ? कृपया हाँ या नहीं लिखें।"
+            "समझ गया जी। क्या मैं आपके ऑर्डर ({awb}) की डिलीवरी रद्द करके रिटर्न (RTO) दर्ज कर दूँ? "
+            "पुष्टि के लिए हाँ, या ऑर्डर चाहिए तो नहीं बता दें।"
         ),
         Language.TA: (
-            "உறுதிப்படுத்த — உங்கள் ஆர்டர் ({awb}) டெலிவரியை ரத்து செய்து திருப்பி அனுப்ப (RTO) "
-            "தொடங்கலாமா? ஆம் அல்லது இல்லை எனப் பதிலளிக்கவும்."
+            "புரிந்தது. உங்கள் ஆர்டர் ({awb}) டெலிவரியை ரத்து செய்து திருப்பி அனுப்ப (RTO) "
+            "பதிவு செய்யலாமா? உறுதி செய்ய ஆம் அல்லது ஆர்டர் வேண்டுமென்றால் இல்லை எனக் கூறவும்."
         ),
     },
     "write_succeeded_reattempt": {
-        Language.EN: "Done! Your re-attempt is confirmed for {date} ({slot_label} slot) for order {awb}.",
-        Language.HINGLISH: "Ho gaya! Aapke order {awb} ka re-attempt {date} ({slot_label} slot) ke liye confirm hai.",
-        Language.HI: "हो गया! आपके ऑर्डर {awb} की दोबारा डिलीवरी {date} ({slot_label}) के लिए कन्फर्म हो गई है।",
-        Language.TA: "முடிந்தது! உங்கள் ஆர்டர் {awb} மீண்டும் டெலிவரி {date} ({slot_label}) அன்று உறுதிசெய்யப்பட்டது.",
+        Language.EN: "All set! Your delivery for order {awb} is booked for {date} ({slot_label} slot). Thank you for helping us coordinate!",
+        Language.HINGLISH: "Ho gaya ji! Aapke order {awb} ki delivery {date} ({slot_label} slot) ke liye pakki ho gayi hai. Dhanyavaad!",
+        Language.HI: "हो गया जी! आपके ऑर्डर {awb} की डिलीवरी {date} ({slot_label}) के लिए पक्की हो गई है। धन्यवाद!",
+        Language.TA: "அனைத்தும் தயார்! உங்கள் ஆர்டர் {awb} {date} ({slot_label}) அன்று டெலிவரி செய்யப் பதிவு செய்யப்பட்டது. நன்றி!",
     },
     "write_succeeded_address_update": {
         Language.EN: (
-            "Done! Your delivery address for {awb} has been updated to: "
-            "{line1}{landmark_clause}, pincode {pincode}."
+            "All set! We've updated the delivery address for {awb} to {line1}{landmark_clause}, "
+            "pincode {pincode}."
         ),
         Language.HINGLISH: (
-            "Ho gaya! Order {awb} ka address update ho gaya hai: "
+            "Ho gaya ji! Order {awb} ka naya address update ho gaya hai: "
             "{line1}{landmark_clause}, pincode {pincode}."
         ),
         Language.HI: (
-            "हो गया! ऑर्डर {awb} का पता अपडेट कर दिया गया है: "
+            "हो गया जी! ऑर्डर {awb} का नया पता अपडेट हो गया है: "
             "{line1}{landmark_clause}, पिनकोड {pincode}।"
         ),
         Language.TA: (
-            "முடிந்தது! ஆர்டர் {awb} முகவரி புதுப்பிக்கப்பட்டது: "
+            "முடிந்தது! ஆர்டர் {awb} க்கான புதிய முகவரி புதுப்பிக்கப்பட்டது: "
             "{line1}{landmark_clause}, பின்கோடு {pincode}."
         ),
     },
     "write_succeeded_prepaid": {
         Language.EN: (
-            "Done! Order {awb} has been switched to prepaid. Our courier system will send "
-            "the online payment link shortly."
+            "All set! Order {awb} is now switched to prepaid — our courier system will send your "
+            "online payment link shortly."
         ),
         Language.HINGLISH: (
-            "Ho gaya! Order {awb} prepaid par switch ho gaya hai. Courier system jald hi "
-            "online payment link bhej dega."
+            "Ho gaya ji! Order {awb} prepaid par ho gaya hai — thodi hi der mein courier ki taraf "
+            "se aapko online payment link mil jaayega."
         ),
         Language.HI: (
-            "हो गया! ऑर्डर {awb} प्रीपेड में बदल दिया गया है। कूरियर सिस्टम जल्द ही ऑनलाइन भुगतान "
-            "लिंक भेज देगा।"
+            "हो गया जी! ऑर्डर {awb} प्रीपेड में बदल दिया गया है — कूरियर की ओर से जल्द ही "
+            "आपको ऑनलाइन भुगतान लिंक भेज दिया जाएगा।"
         ),
         Language.TA: (
-            "முடிந்தது! ஆர்டர் {awb} ப்ரீபெய்டுக்கு மாற்றப்பட்டது. கூரியர் அமைப்பு விரைவில் "
-            "ஆன்லைன் கட்டண இணைப்பை அனுப்பும்."
+            "முடிந்தது! ஆர்டர் {awb} ப்ரீபெய்டுக்கு மாற்றப்பட்டது — கூரியர் அமைப்பிலிருந்து "
+            "விரைவில் ஆன்லைன் கட்டண இணைப்பு அனுப்பப்படும்."
         ),
     },
     "write_succeeded_rto": {
-        Language.EN: "Done! A return to origin (RTO) has been recorded for order {awb}.",
-        Language.HINGLISH: "Ho gaya! Order {awb} ke liye return (RTO) register kar diya gaya hai.",
-        Language.HI: "हो गया! ऑर्डर {awb} के लिए रिटर्न (RTO) दर्ज कर दिया गया है।",
-        Language.TA: "முடிந்தது! ஆர்டர் {awb} திருப்பி அனுப்ப (RTO) பதிவு செய்யப்பட்டது.",
+        Language.EN: "Done — we've recorded a return (RTO) for order {awb} as requested. Thank you for letting us know.",
+        Language.HINGLISH: "Theek hai ji — aapke kehne par order {awb} ke liye return (RTO) register kar diya gaya hai. Batane ke liye shukriya.",
+        Language.HI: "जी ठीक है — आपके अनुरोध पर ऑर्डर {awb} के लिए रिटर्न (RTO) दर्ज कर दिया गया है। जानकारी देने के लिए धन्यवाद।",
+        Language.TA: "சரி — உங்கள் விருப்பப்படி ஆர்டர் {awb} திருப்பி அனுப்ப (RTO) பதிவு செய்யப்பட்டது. தெரிவித்தமைக்கு நன்றி.",
     },
     "write_pending_reconcile": {
         Language.EN: (
-            "We've submitted your request for order {awb}, and our operations team is confirming "
-            "its status with the courier system. We'll update you shortly."
+            "We've sent your request for order {awb}, and our operations team is double-checking "
+            "the courier system right now so nothing gets missed. We'll update you shortly."
         ),
         Language.HINGLISH: (
             "Humne aapki request order {awb} ke liye bhej di hai, aur humari ops team courier "
-            "system se status verify kar rahi hai. Jald hi update denge."
+            "system se verify kar rahi hai taaki koi dikkat na rahe. Jald update karenge ji."
         ),
         Language.HI: (
             "हमने आपके ऑर्डर {awb} का अनुरोध भेज दिया है और हमारी ऑप्स टीम कूरियर सिस्टम से "
-            "स्थिति की पुष्टि कर रही है। हम जल्द ही अपडेट देंगे।"
+            "पुष्टि कर रही है ताकि कोई दिक्कत न हो। हम जल्द अपडेट देंगे।"
         ),
         Language.TA: (
-            "உங்கள் ஆர்டர் {awb} கோரிக்கை சமர்ப்பிக்கப்பட்டது. எங்கள் செயல்பாட்டுக் குழு "
-            "கூரியர் அமைப்பில் நிலையைச் சரிபார்த்து வருகிறது. விரைவில் தெரிவிப்போம்."
+            "உங்கள் ஆர்டர் {awb} கோரிக்கை அனுப்பப்பட்டது. எங்கள் செயல்பாட்டுக் குழு கூரியர் "
+            "அமைப்பில் உறுதிப்படுத்தி வருகிறது. விரைவில் உங்களுக்குத் தெரிவிப்போம்."
         ),
     },
     "address_clarify": {
         Language.EN: (
-            "To update the delivery address accurately, please share your house/flat number & street, "
+            "Happy to update that! Just share your house or flat number with street name, "
             "a nearby landmark, and the 6-digit pincode."
         ),
         Language.HINGLISH: (
-            "Address sahi se update karne ke liye kripya house/flat number aur street, "
-            "ek nazdeeki landmark, aur 6-digit pincode share karein."
+            "Bilkul update kar dete hain ji! Bas apna house/flat number aur street, paas ka "
+            "landmark aur 6-digit pincode bhej dein."
         ),
         Language.HI: (
-            "पता सही से अपडेट करने के लिए कृपया मकान/फ्लैट नंबर और गली, नज़दीकी लैंडमार्क "
-            "और 6 अंकों का पिनकोड साझा करें।"
+            "बिल्कुल अपडेट कर देते हैं जी! कृपया अपना मकान/फ्लैट नंबर और गली, नज़दीकी "
+            "लैंडमार्क और 6 अंकों का पिनकोड साझा करें।"
         ),
         Language.TA: (
-            "முகவரியைச் சரியாகப் புதுப்பிக்க, தயவுசெய்து வீடு/பிளாட் எண் மற்றும் தெரு, "
-            "அருகிலுள்ள அடையாளம், மற்றும் 6 இலக்க பின்கோடைப் பகிரவும்."
+            "கண்டிப்பாகப் புதுப்பிக்கிறோம்! தயவுசெய்து உங்கள் வீடு/பிளாட் எண் மற்றும் தெரு, "
+            "அருகிலுள்ள அடையாளம் மற்றும் 6 இலக்க பின்கோடைப் பகிரவும்."
         ),
     },
     "address_ops_handoff": {
         Language.EN: (
-            "I couldn't capture your full address automatically, so I've flagged this order for "
-            "our ops team to verify with you directly ({contact_label})."
+            "I want to make sure we don't miss any part of your address, so I've passed order {awb} "
+            "to our support team to confirm it with you directly ({contact_label})."
         ),
         Language.HINGLISH: (
-            "Main poora address automatically capture nahi kar paaya, isliye maine yeh order "
-            "ops team ko direct verification ke liye forward kar diya hai ({contact_label})."
+            "Address mein koi galti na ho, isliye maine order {awb} ko humari support team ko "
+            "bhej diya hai — woh aapse directly confirm kar lenge ({contact_label})."
         ),
         Language.HI: (
-            "मैं पूरा पता स्वतः दर्ज नहीं कर सका, इसलिए मैंने यह ऑर्डर सीधा सत्यापन के लिए "
-            "हमारी ऑप्स टीम को भेज दिया है ({contact_label})।"
+            "पते में कोई गलती न रहे, इसलिए मैंने ऑर्डर {awb} को हमारी सपोर्ट टीम को भेज दिया "
+            "है — वे आपसे सीधे संपर्क करके पक्का कर लेंगे ({contact_label})।"
         ),
         Language.TA: (
-            "முழு முகவரியையும் தானாகப் பதிவு செய்ய முடியவில்லை, எனவே நேரடி சரிபார்ப்பிற்காக "
-            "இந்த ஆர்டரை எங்கள் செயல்பாட்டுக் குழுவிற்கு அனுப்பியுள்ளேன் ({contact_label})."
+            "உங்கள் முகவரியில் எந்தத் தவறும் ஏற்படாமல் இருக்க, ஆர்டர் {awb} ஐ எங்கள் ஆதரவுக் "
+            "குழுவிடம் கொடுத்துள்ளேன் — அவர்கள் உங்களுடன் நேரடியாக உறுதிப்படுத்துவார்கள் ({contact_label})."
         ),
     },
     "redirect": {
         Language.EN: (
-            "I can only help with your delivery ({awb}). Would you like to schedule a re-attempt, "
-            "update your address, switch to prepaid, or return the order?"
+            "I'd love to help, though I can only assist with your delivery ({awb}) here. "
+            "Would you like to pick a delivery slot, update the address, pay online, or return it?"
         ),
         Language.HINGLISH: (
-            "Main sirf aapki delivery ({awb}) mein madad kar sakta hoon. Kya aap re-attempt, "
-            "address update, prepaid link ya return chahte hain?"
+            "Main yahan sirf aapki delivery ({awb}) mein help kar sakta hoon ji. Bata dein kya "
+            "aap nayi date, address update, online payment ya return chahte hain?"
         ),
         Language.HI: (
-            "मैं केवल आपकी डिलीवरी ({awb}) में सहायता कर सकता हूँ। क्या आप दोबारा डिलीवरी, "
-            "पता अपडेट, प्रीपेड लिंक या रिटर्न चाहते हैं?"
+            "मैं यहाँ केवल आपकी डिलीवरी ({awb}) से जुड़ी मदद कर सकता हूँ जी। कृपया बताएं क्या "
+            "आप नई तारीख, पता अपडेट, ऑनलाइन भुगतान या रिटर्न चाहते हैं?"
         ),
         Language.TA: (
-            "உங்கள் டெலிவரி ({awb}) தொடர்பாக மட்டுமே என்னால் உதவ முடியும். மீண்டும் டெலிவரி, "
-            "முகவரி மாற்றம், ப்ரீபெய்ட் இணைப்பு அல்லது திருப்பி அனுப்புதலில் எதைத் தேர்வு செய்கிறீர்கள்?"
+            "இங்கே உங்கள் டெலிவரி ({awb}) தொடர்பாக மட்டுமே உதவ முடியும். புதிய நேரம், முகவரி "
+            "மாற்றம், ஆன்லைன் கட்டணம் அல்லது திருப்பி அனுப்புதலில் எதை விரும்புகிறீர்கள்?"
         ),
     },
 }
