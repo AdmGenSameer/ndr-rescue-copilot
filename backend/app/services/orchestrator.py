@@ -37,7 +37,7 @@ from app.agent import (
 )
 from app.agent.llm_agent import run_masked_turn
 from app.agent.validators import MAX_REATTEMPT_DAYS
-from app.agent.schemas import MaskedTurnContext
+from app.agent.schemas import MaskedTurnContext, ReattemptProposal
 from app.core.config import Settings, get_settings
 from app.core.crypto import decrypt_secret
 from app.core.logging import scrub_pii
@@ -256,6 +256,25 @@ def _held_reattempt(
 
 def _is_reattempt_partial(pending: dict[str, Any] | None) -> bool:
     return isinstance(pending, dict) and pending.get("action") == "reattempt_partial"
+
+
+def _changes_open_reattempt(
+    snap: _TurnSnapshot, proposal: ReattemptProposal, now: datetime
+) -> bool:
+    """True if the model's fields differ from the re-attempt awaiting confirmation."""
+    pending = snap.pending_action
+    if not _is_confirmable_pending(snap.state, pending):
+        return False
+    assert pending is not None
+    if pending["action"] != "reattempt":
+        return False
+    slot = validate_slot(proposal.slot)
+    if slot is not None and slot != pending["slot"]:
+        return True
+    if proposal.day_offset is None and not proposal.date:
+        return False
+    day, _ = resolve_reattempt_date(proposal.day_offset, proposal.date, now_utc=now)
+    return day is None or day.isoformat() != pending["date"]
 
 
 def _unchecked_address(pending: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -1727,6 +1746,10 @@ class Orchestrator:
             return _with_usage(
                 _no_promise_outcome(snap, active_lang, {"kind": "llm_no_promise_refusal"})
             )
+
+        if intent == "confirm_pending" and _changes_open_reattempt(snap, output.reattempt, now):
+            # "Yes, but in the evening" labelled as a yes must not book the old slot.
+            intent = "propose_reattempt"
 
         if intent == "confirm_pending" and _is_confirmable_pending(snap.state, snap.pending_action):
             assert snap.pending_action is not None

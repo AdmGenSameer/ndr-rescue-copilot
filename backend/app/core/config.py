@@ -26,7 +26,7 @@ class Settings(BaseSettings):
     TEXT_LLM_MODEL: str = ""
     TEXT_LLM_API_KEY: str = ""
     GEMINI_API_KEY: str = ""
-    LLM_TIMEOUT_SECONDS: float = 15.0
+    LLM_TIMEOUT_SECONDS: float = 12.0
     VOICE_LIVE_MODEL: str = ""
     VOICE_LIVE_API_VERSION: str = "v1beta"
 

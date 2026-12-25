@@ -153,3 +153,30 @@ async def test_model_confirm_with_only_a_date_completes_the_request(db_session: 
         assert chat.conv.state == ConversationState.AWAITING_CONFIRMATION.value
         assert chat.conv.pending_action["slot"] == "evening"
         assert chat.writes() == []
+
+
+@pytest.mark.parametrize(
+    ("change", "expected"),
+    [({"slot": "evening"}, (_SATURDAY, "evening")), ({"day_offset": 3}, (_MONDAY, "morning"))],
+)
+async def test_model_confirm_that_changes_the_request_is_asked_again(
+    db_session: AsyncSession, change: dict, expected: tuple[str, str]
+) -> None:
+    async with _chat(db_session) as chat:
+        await chat.say("tomorrow morning", _propose(day_offset=1, slot="morning"))
+        await chat.say("okay but change it a bit", _turn("confirm_pending", reattempt=change))
+        assert chat.writes() == []
+        assert chat.conv.state == ConversationState.AWAITING_CONFIRMATION.value
+        assert (chat.conv.pending_action["date"], chat.conv.pending_action["slot"]) == expected
+
+
+@pytest.mark.parametrize(
+    "echo", [{}, {"day_offset": 1, "slot": "morning"}, {"date": _SATURDAY, "slot": "morning"}]
+)
+async def test_model_confirm_that_repeats_the_request_books_it(
+    db_session: AsyncSession, echo: dict
+) -> None:
+    async with _chat(db_session) as chat:
+        await chat.say("tomorrow morning", _propose(day_offset=1, slot="morning"))
+        await chat.say("that suits me perfectly", _turn("confirm_pending", reattempt=echo))
+        assert len(chat.writes()) == 1

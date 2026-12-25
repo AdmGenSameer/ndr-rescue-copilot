@@ -119,7 +119,7 @@ Dokploy already manages **Traefik**, automatic **Let's Encrypt HTTPS**, and **We
 | `TMS_WEBHOOK_PUBLIC_URL` | `""` | Public `https://` origin of this app. When set, the worker subscribes to TMS `ndr.created` events on startup. Empty means polling only. |
 | `TEXT_LLM_MODEL` | `""` | Model-agnostic PydanticAI ID (e.g., `google-gla:gemini-2.5-flash`). |
 | `TEXT_LLM_API_KEY` | `""` | Text LLM API key (falls back to `GEMINI_API_KEY`). |
-| `LLM_TIMEOUT_SECONDS` | `15` | Time limit for one text LLM call. A failed call is retried once, then the customer gets a safe reply. |
+| `LLM_TIMEOUT_SECONDS` | `12` | Time limit for one text LLM call. A failed call is retried once, then the customer gets a safe reply. |
 | `GEMINI_API_KEY` | `""` | Gemini API key (also powers Gemini Live outbound voice). |
 | `VOICE_LIVE_MODEL` | `""` | Gemini Live model ID for outbound voice calls. |
 | `VOICE_LIVE_API_VERSION` | `v1beta` | Gemini Live WebSocket API version (`v1beta` or `v1alpha`). |
