@@ -156,6 +156,8 @@ def _mask_pending_action(pending: dict[str, Any] | None) -> dict[str, Any] | Non
     for key, val in pending.items():
         if key in {"line1", "landmark", "note"} and val:
             masked[key] = "[REDACTED]"
+        elif isinstance(val, dict):
+            masked[key] = _mask_pending_action(val)
         elif isinstance(val, str):
             masked[key] = scrub_pii(val)
         else:

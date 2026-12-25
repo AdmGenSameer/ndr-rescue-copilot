@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 from copy import deepcopy
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 import json
 import logging
@@ -316,20 +316,76 @@ def _is_confirmable_pending(state: str, pending: dict[str, Any] | None) -> bool:
     )
 
 
+# A customer often wants a new time and a new address. One is asked at a time, and the other
+# waits under "also" in the pending action.
+_REQUEST_FAMILY = {
+    "reattempt": "time",
+    "reattempt_partial": "time",
+    "address_update": "address",
+    "address_partial": "address",
+    "prepaid": "payment",
+}
+
+
+def _family(pending: Any) -> str | None:
+    return _REQUEST_FAMILY.get(str(pending.get("action"))) if isinstance(pending, dict) else None
+
+
+def _request_of(pending: dict[str, Any] | None, family: str) -> dict[str, Any] | None:
+    """Return the open or waiting request of this family."""
+    if not isinstance(pending, dict):
+        return None
+    for request in (pending, pending.get("also")):
+        if _family(request) == family:
+            return request
+    return None
+
+
+def _as_waiting(request: dict[str, Any]) -> dict[str, Any]:
+    """Store a request in the form that has to be asked again before any write."""
+    if _family(request) == "time":
+        return {
+            "action": "reattempt_partial",
+            "date": request.get("date"),
+            "slot": request.get("slot"),
+        }
+    if request["action"] == "address_update":
+        return {
+            "action": "address_partial",
+            "line1": request["line1"],
+            "landmark": request.get("landmark") or None,
+            "city_hint": request.get("city") or None,
+            "pincode": request["pincode"],
+            "has_address_intent": True,
+        }
+    return {key: value for key, value in request.items() if key != "also"}
+
+
+def _carry_waiting_request(snap: _TurnSnapshot, outcome: _TurnOutcome) -> None:
+    """Keep the other thing the customer asked for when this turn opens a different request."""
+    new, old = outcome.pending_action, snap.pending_action
+    family = _family(new)
+    # After a write, the old request is done and the new one is what was waiting.
+    if family is None or not isinstance(old, dict) or outcome.set_resolved:
+        return
+    for request in (old, old.get("also")):
+        if _family(request) not in (None, family):
+            outcome.pending_action = {**new, "also": _as_waiting(request)}
+            return
+
+
 def _extract_address_partial(pending: dict[str, Any] | None) -> dict[str, Any] | None:
-    if isinstance(pending, dict) and pending.get("action") == "address_partial":
-        return deepcopy(pending)
+    request = _request_of(pending, "address")
+    if request is not None and request["action"] == "address_partial":
+        return {key: deepcopy(value) for key, value in request.items() if key != "also"}
     return None
 
 
 def _held_reattempt(snap: _TurnSnapshot) -> tuple[str | None, str | None]:
     """Return the ``(date, slot)`` a new request changes: the open one, else the booked one."""
-    pending = snap.pending_action
-    if isinstance(pending, dict) and (
-        pending.get("action") == "reattempt_partial"
-        or (pending.get("action") == "reattempt" and _is_confirmable_pending(snap.state, pending))
-    ):
-        return pending.get("date"), pending.get("slot")
+    request = _request_of(snap.pending_action, "time")
+    if request is not None:
+        return request.get("date"), request.get("slot")
     if snap.standing is not None and snap.standing.booked is not None:
         return snap.standing.booked
     return None, None
@@ -365,12 +421,13 @@ def _unchecked_address(pending: dict[str, Any] | None) -> dict[str, Any] | None:
 
 
 def _summarize_held_request(pending: dict[str, Any] | None) -> str | None:
-    if not _is_reattempt_partial(pending):
+    request = _request_of(pending, "time")
+    if not _is_reattempt_partial(request):
         return None
-    assert pending is not None
+    assert request is not None
     return (
-        f"date {pending.get('date') or 'not chosen yet'}, "
-        f"slot {pending.get('slot') or 'not chosen yet'}"
+        f"date {request.get('date') or 'not chosen yet'}, "
+        f"slot {request.get('slot') or 'not chosen yet'}"
     )
 
 
@@ -381,6 +438,8 @@ def _mask_pending_action(pending: dict[str, Any] | None) -> dict[str, Any] | Non
     for key, val in pending.items():
         if key in ("line1", "landmark", "note") and val:
             masked[key] = "[REDACTED]"
+        elif isinstance(val, dict):
+            masked[key] = _mask_pending_action(val)
         elif isinstance(val, str):
             masked[key] = scrub_pii(val)
         else:
@@ -535,8 +594,7 @@ def _open_question(snap: _TurnSnapshot, language: Language) -> tuple[str, str] |
     if _is_confirmable_pending(snap.state, pending):
         assert pending is not None
         return _render_confirmation(snap, language, pending)
-    if _is_reattempt_partial(pending) and (pending or {}).get("date"):
-        assert pending is not None
+    if _is_reattempt_partial(pending) and pending["date"] and not pending["slot"]:
         question = _ASK_SLOT_TEXT[language].format(date=pending["date"])
         return question, question
     return None
@@ -1288,7 +1346,7 @@ class Orchestrator:
             if action == "rto"
             else ConversationState.RESOLVED.value
         )
-        return _TurnOutcome(
+        outcome = _TurnOutcome(
             reply_text=reply,
             reply_masked=reply_masked,
             new_state=final_state,
@@ -1296,6 +1354,42 @@ class Orchestrator:
             final_action=action,
             set_resolved=True,
             language=snap.language,
+        )
+        if pending.get("also"):
+            asked = await self._ask_waiting_request(snap, pending["also"], tms_client)
+            outcome.reply_text = f"{reply}\n\n{asked.reply_text}"
+            outcome.reply_masked = f"{reply_masked}\n\n{asked.reply_masked}"
+            outcome.timeline_events = asked.timeline_events
+            if asked.pending_action:
+                outcome.new_state = asked.new_state
+                outcome.pending_action = asked.pending_action
+        return outcome
+
+    async def _ask_waiting_request(
+        self, snap: _TurnSnapshot, waiting: dict[str, Any], tms_client: TmsClient
+    ) -> _TurnOutcome:
+        """Ask about the request that waited while another one was confirmed and written."""
+        fresh = replace(snap, pending_action=None)
+        family = _family(waiting)
+        if family == "time":
+            return _reattempt_outcome(
+                fresh,
+                snap.language,
+                now=self._utcnow(),
+                explicit_date=waiting.get("date"),
+                slot=waiting.get("slot"),
+            )
+        if family == "address":
+            waiting = {**waiting, "clarify_attempts": 0}
+            return await self._recheck_address(fresh, waiting, tms_client)
+        reply, masked = _render_confirmation(fresh, snap.language, waiting)
+        return _TurnOutcome(
+            reply_text=reply,
+            reply_masked=masked,
+            new_state=ConversationState.AWAITING_CONFIRMATION.value,
+            pending_action=waiting,
+            language=snap.language,
+            timeline_events=[_confirmation_requested(waiting)],
         )
 
     async def _is_being_returned(
@@ -1840,6 +1934,7 @@ class Orchestrator:
 
         if perk_asked or outcome.refuse_perk_first:
             _prefix_perk_refusal(outcome, snap.language)
+        _carry_waiting_request(snap, outcome)
         _settle(snap, outcome)
 
         # --- Phase 3: Re-lock row, re-check race conditions, persist outcome & cost ---
@@ -2034,12 +2129,13 @@ class Orchestrator:
                 reply = render_template("pincode_rejected", active_lang, pincode=llm_pin)
             else:
                 reply = render_template("address_clarify", active_lang)
+            waiting_time = _request_of(snap.pending_action, "time")
             return _with_usage(
                 _TurnOutcome(
                     reply_text=reply,
                     reply_masked=reply,
                     new_state=ConversationState.AWAITING_REPLY.value,
-                    pending_action=None,
+                    pending_action=_as_waiting(waiting_time) if waiting_time else None,
                     language=active_lang,
                 )
             )
@@ -2228,7 +2324,7 @@ class Orchestrator:
             conv.resolved_at = conv.resolved_at or now
 
         # An unanswered question about changing a booking isn't worth a reminder or a call.
-        if conv.state in _SKIP_SILENCE_STATES or snap.standing is not None:
+        if conv.state in _SKIP_SILENCE_STATES or conv.final_action in _CONFIRMABLE_ACTIONS:
             conv.next_reminder_at = None
             conv.next_voice_at = None
         elif (not conv.is_eval) and conv.reminder_count == 0:
@@ -2332,7 +2428,7 @@ class Orchestrator:
         # A date that has passed can't be confirmed any more, so ask from scratch instead.
         held_date = (conv.pending_action or {}).get("date")
         if held_date and resolve_reattempt_date(None, held_date, now_utc=now)[1]:
-            conv.pending_action = None
+            conv.pending_action = (conv.pending_action or {}).get("also")
         raw_name, raw_addr = _decrypt_shipment_pii(shipment, self.settings.DATA_ENCRYPTION_KEY)
         question = _open_question(
             _build_snapshot(
