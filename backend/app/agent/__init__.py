@@ -1,6 +1,7 @@
 """Option A deterministic parsers, guards, validators, and multilingual templates."""
 
 from app.agent.address_parser import ParsedAddress, parse_address_locally, redact_for_llm
+from app.agent.claim_filter import output_claims_completed_action
 from app.agent.guards import (
     GuardKind,
     GuardResult,
@@ -33,6 +34,7 @@ __all__ = [
     "is_valid_pincode_format",
     "opener_key_for_reason",
     "mentions_perk",
+    "output_claims_completed_action",
     "output_promises_prohibited_perk",
     "parse_address_locally",
     "redact_for_llm",

@@ -6,6 +6,7 @@ from typing import Any
 from uuid import uuid4
 
 import pytest
+from pydantic_ai.models.function import FunctionModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -43,15 +44,21 @@ def _turn(intent: str, reply: str = "Sure", **fields: Any):
 _TOMORROW_MORNING = {"day_offset": 1, "date": None, "slot": "morning"}
 
 
+def _model_must_not_run() -> FunctionModel:
+    # pytest.fail raises a BaseException, so the model-failure fallback can't swallow it.
+    return FunctionModel(
+        lambda _messages, _info: pytest.fail("this turn must be handled without the model")
+    )
+
+
 class _Chat:
     def __init__(self, session, orch, conv, client, fake, api_key, awb) -> None:
         self.session, self.orch, self.conv, self.client = session, orch, conv, client
         self.fake, self.api_key, self.awb = fake, api_key, awb
 
     async def say(self, text: str, model=None) -> str:
-        # Without a model the turn must be handled locally; the LLM is unconfigured and would raise.
         replies = await self.orch.handle_customer_message(
-            self.session, self.conv.id, text, self.client, model_override=model
+            self.session, self.conv.id, text, self.client, model_override=model or _model_must_not_run()
         )
         await self.session.refresh(self.conv)
         assert len(replies) == 1

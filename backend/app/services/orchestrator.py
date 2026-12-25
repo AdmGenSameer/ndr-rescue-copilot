@@ -26,6 +26,7 @@ from app.agent import (
     initial_language_for_shipment,
     is_valid_pincode_format,
     opener_key_for_reason,
+    output_claims_completed_action,
     output_promises_prohibited_perk,
     parse_address_locally,
     redact_for_llm,
@@ -422,21 +423,52 @@ def _render_confirmation(snap: _TurnSnapshot, language: Language, pending: dict[
     return reply, reply
 
 
+def _open_question(snap: _TurnSnapshot, language: Language) -> tuple[str, str] | None:
+    """Return the question still waiting for an answer as ``(text, masked text)``, if any."""
+    pending = snap.pending_action
+    if _is_confirmable_pending(snap.state, pending):
+        assert pending is not None
+        return _render_confirmation(snap, language, pending)
+    if _is_reattempt_partial(pending) and (pending or {}).get("date"):
+        assert pending is not None
+        question = _ASK_SLOT_TEXT[language].format(date=pending["date"])
+        return question, question
+    return None
+
+
 def _repeat_open_question(
     snap: _TurnSnapshot, language: Language, outcome: _TurnOutcome
 ) -> _TurnOutcome:
-    """Ask a still-pending confirmation again after a reply about something else.
+    """Ask a still-open question again after a reply about something else.
 
     Otherwise an "ok thanks" meant for that reply would confirm an action the customer
     can no longer see.
     """
-    if not _is_confirmable_pending(snap.state, snap.pending_action):
-        return outcome
-    assert snap.pending_action is not None
-    question, masked_question = _render_confirmation(snap, language, snap.pending_action)
-    outcome.reply_text = f"{outcome.reply_text}\n\n{question}"
-    outcome.reply_masked = f"{outcome.reply_masked}\n\n{masked_question}"
+    question = _open_question(snap, language)
+    if question is not None:
+        outcome.reply_text = f"{outcome.reply_text}\n\n{question[0]}"
+        outcome.reply_masked = f"{outcome.reply_masked}\n\n{question[1]}"
     return outcome
+
+
+def _state_after_side_reply(snap: _TurnSnapshot) -> str | None:
+    """Keep an open confirmation open; otherwise the conversation waits for a reply."""
+    if snap.state == ConversationState.AWAITING_CONFIRMATION.value:
+        return None
+    return ConversationState.AWAITING_REPLY.value
+
+
+def _nothing_done_outcome(snap: _TurnSnapshot, language: Language, kind: str) -> _TurnOutcome:
+    """Replace model text that would suggest an action that never happened."""
+    reply = render_template("nothing_changed_yet", language, awb=snap.awb)
+    reply, masked = _open_question(snap, language) or (reply, reply)
+    return _TurnOutcome(
+        reply_text=reply,
+        reply_masked=masked,
+        new_state=_state_after_side_reply(snap),
+        language=language,
+        timeline_events=[(TimelineActor.SYSTEM, "guard_triggered", {"kind": kind})],
+    )
 
 
 def _no_promise_outcome(
@@ -1764,10 +1796,16 @@ class Orchestrator:
             outcome = _TurnOutcome(reply_text=reply, reply_masked=reply, language=active_lang)
             return _with_usage(_repeat_open_question(snap, active_lang, outcome))
 
-        # Only here (and in the unparseable-date branch above) does the model's own text reach the
-        # customer, so this is where a prohibited discount/refund/free-delivery promise is blocked.
+        if intent in ("confirm_pending", "reject_pending"):
+            # Nothing is pending, so whatever the model says about it is unfounded.
+            return _with_usage(_nothing_done_outcome(snap, active_lang, "nothing_to_confirm"))
+
+        # Only from here does the model's own text reach the customer, so this is where a
+        # prohibited perk promise or a claim that something was booked is blocked.
         if promises_perk:
             return _with_usage(_no_promise_outcome(snap, active_lang, perk_blocked_event))
+        if output_claims_completed_action(output.reply_text):
+            return _with_usage(_nothing_done_outcome(snap, active_lang, "llm_false_claim_blocked"))
 
         safe_reply = scrub_pii(output.reply_text.strip()) or render_template(
             "redirect", active_lang, awb=snap.awb
@@ -1775,11 +1813,7 @@ class Orchestrator:
         outcome = _TurnOutcome(
             reply_text=safe_reply,
             reply_masked=safe_reply,
-            new_state=(
-                None
-                if snap.state == ConversationState.AWAITING_CONFIRMATION.value
-                else ConversationState.AWAITING_REPLY.value
-            ),
+            new_state=_state_after_side_reply(snap),
             language=active_lang,
         )
         return _with_usage(_repeat_open_question(snap, active_lang, outcome))

@@ -262,6 +262,24 @@ TEMPLATES: dict[str, dict[Language, str]] = {
             "சரியான 6 இலக்க பின்கோடைச் சரிபார்த்துப் பகிர முடியுமா?"
         ),
     },
+    "nothing_changed_yet": {
+        Language.EN: (
+            "Just to be clear, I haven't changed anything on your order ({awb}) yet. Would you like "
+            "to pick a delivery day, update the address, pay online, or return it?"
+        ),
+        Language.HINGLISH: (
+            "Abhi tak aapke order ({awb}) mein koi badlaav nahi hua hai ji. Aap delivery ka din "
+            "chunna, address update, online payment ya return, kya chahenge?"
+        ),
+        Language.HI: (
+            "अभी तक आपके ऑर्डर ({awb}) में कोई बदलाव नहीं हुआ है जी। आप डिलीवरी का दिन चुनना, "
+            "पता अपडेट, ऑनलाइन भुगतान या रिटर्न, क्या चाहेंगे?"
+        ),
+        Language.TA: (
+            "உங்கள் ஆர்டரில் ({awb}) இதுவரை எந்த மாற்றமும் செய்யவில்லை. டெலிவரி நாளைத் தேர்வு செய்ய, "
+            "முகவரியை மாற்ற, ஆன்லைனில் செலுத்த அல்லது திருப்பி அனுப்ப, எதை விரும்புகிறீர்கள்?"
+        ),
+    },
     "sunday_rollover": {
         Language.EN: (
             "Our couriers are off on Sundays ({requested_date}), so the earliest we can deliver is "
