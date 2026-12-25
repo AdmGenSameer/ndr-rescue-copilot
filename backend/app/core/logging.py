@@ -31,6 +31,10 @@ _ENV_SECRET_VARS = (
 )
 
 
+# The last path segment is what authenticates TMS webhook deliveries.
+_WEBHOOK_PATH_RE = re.compile(r"(/api/webhooks/tms/)[^\s?\"']+")
+
+
 def scrub_pii(text: str) -> str:
     """Redact phone numbers, emails, bearer tokens, and API key secrets from log text."""
     if not text:
@@ -39,6 +43,7 @@ def scrub_pii(text: str) -> str:
     scrubbed = _BEARER_RE.sub("Bearer [REDACTED]", text)
     scrubbed = _KV_SECRET_RE.sub(r"\1[REDACTED]", scrubbed)
     scrubbed = _KNOWN_KEY_PREFIX_RE.sub("[REDACTED_KEY]", scrubbed)
+    scrubbed = _WEBHOOK_PATH_RE.sub(r"\1[REDACTED]", scrubbed)
 
     for var_name in _ENV_SECRET_VARS:
         secret_val = os.environ.get(var_name, "").strip()

@@ -115,7 +115,8 @@ Dokploy already manages **Traefik**, automatic **Let's Encrypt HTTPS**, and **We
 | `TMS_BASE_URL` | `https://d2fx6o52qv8n2b.cloudfront.net` | Dellivery TMS API base URL. |
 | `TMS_API_KEY` | `""` | Default tenant API key for background polling and webhooks. |
 | `TMS_RATE_LIMIT_RPM` | `28` | Shared token-bucket cap (kept below TMS's `30 req/min` limit). |
-| `TMS_WEBHOOK_SECRET` | `""` | Expected `X-Webhook-Secret` header for `POST /api/webhooks/tms`. |
+| `TMS_WEBHOOK_SECRET` | `""` | Expected `X-Webhook-Secret` header for `POST /api/webhooks/tms`. Also the source of the secret callback path (16+ characters needed to register). |
+| `TMS_WEBHOOK_PUBLIC_URL` | `""` | Public `https://` origin of this app. When set, the worker subscribes to TMS `ndr.created` events on startup. Empty means polling only. |
 | `TEXT_LLM_MODEL` | `""` | Model-agnostic PydanticAI ID (e.g., `google-gla:gemini-2.5-flash`). |
 | `TEXT_LLM_API_KEY` | `""` | Text LLM API key (falls back to `GEMINI_API_KEY`). |
 | `GEMINI_API_KEY` | `""` | Gemini API key (also powers Gemini Live outbound voice). |
@@ -127,7 +128,10 @@ Dokploy already manages **Traefik**, automatic **Let's Encrypt HTTPS**, and **We
 | `ENABLE_EVAL_HOOKS` | `false` | Must be `true` to expose `/api/eval/*` (returns `404` when `false`). |
 | `REMINDER_AFTER_SECONDS` | `1800` | Silence window before sending the single reminder. |
 | `VOICE_AFTER_SECONDS` | `3600` | Silence window after reminder before voice/ops escalation. |
-| `POLL_INTERVAL_SECONDS` | `30` | Background worker polling interval. |
+| `POLL_INTERVAL_SECONDS` | `30` | Background worker cycle length. Each cycle reads the newest feed page(s) and part of a full sweep. |
+| `POLL_FULL_SWEEP_SECONDS` | `1800` | How often to start a full sweep of the open-NDR feed. |
+| `MAX_NEW_CONVERSATIONS_PER_CYCLE` | `10` | New customer conversations the worker may open per cycle, newest failed attempt first. `0` pauses the worker's ingestion. |
+| `MAX_OPEN_CONVERSATIONS` | `200` | New conversations stop (polling and webhook) while this many are active. Finished, taken-over and voice-escalated ones don't count. |
 | `OPS_API_TOKEN` | `""` | Protects Ops/Brand/Metrics/WS routes (`HttpOnly` cookie or `Bearer`). Leave empty only for local dev. |
 | `COOKIE_SECURE` | _(auto)_ | Force `Secure` attribute on `ops_session` cookie; otherwise inferred from `X-Forwarded-Proto: https`. |
 | `LOG_LEVEL` | `INFO` | Application log level. |

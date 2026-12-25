@@ -10,8 +10,8 @@ from uuid import UUID
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.api.webhook_routes import ingest_shipment_from_ndr
-from app.core.config import get_settings
+from app.api.webhook_routes import ingest_shipment_from_ndr, webhook_path_token
+from app.core.config import Settings, get_settings
 from app.core.db import get_session_factory
 from app.core.logging import configure_logging
 from app.models.schema import Conversation, ConversationState, Shipment
@@ -25,6 +25,7 @@ from app.tms.schemas import TmsNdrEvent
 logger = logging.getLogger(__name__)
 
 _SKIP_TIMER_STATES = INACTIVE_STATES
+_MIN_WEBHOOK_SECRET_LENGTH = 16
 
 
 def _ensure_utc(value: datetime) -> datetime:
@@ -54,6 +55,35 @@ async def _known_ndr_ids(
     ndr_ids = {row.ndr_id for row in rows}
     awbs = {row.awb for row in rows}
     return {e.ndr_id for e in events if e.ndr_id in ndr_ids or e.awb in awbs}
+
+
+async def register_webhook_once(client: TmsClient, settings: Settings) -> bool:
+    """Subscribe to TMS ``ndr.created`` events when ``TMS_WEBHOOK_PUBLIC_URL`` is set.
+
+    Returns False only when it is worth trying again. Repeating a registration is safe:
+    the TMS accepts the same URL twice and deliveries are deduplicated by NDR.
+    """
+    base_url = settings.TMS_WEBHOOK_PUBLIC_URL.strip().rstrip("/")
+    if not base_url:
+        return True
+    secret = settings.TMS_WEBHOOK_SECRET.strip()
+    if not base_url.startswith("https://") or len(secret) < _MIN_WEBHOOK_SECRET_LENGTH:
+        logger.error(
+            "worker_webhook_not_registered reason=needs_https_url_and_secret_of_%d_chars",
+            _MIN_WEBHOOK_SECRET_LENGTH,
+        )
+        return True
+    try:
+        await client.register_webhook(f"{base_url}/api/webhooks/tms/{webhook_path_token(secret)}")
+    except TmsError as exc:
+        logger.warning(
+            "worker_webhook_registration_failed error_type=%s status_code=%s",
+            type(exc).__name__,
+            exc.status_code,
+        )
+        return False
+    logger.info("worker_webhook_registered tms_key_hash=%s", client.tms_key_hash)
+    return True
 
 
 async def poll_once(
@@ -367,11 +397,14 @@ async def main() -> None:
         client.tms_key_hash if client is not None else "none",
     )
 
+    webhook_settled = False
     try:
         while not stop_event.is_set():
             cycle_started = time.monotonic()
             if client is not None:
                 try:
+                    if not webhook_settled:
+                        webhook_settled = await register_webhook_once(client, settings)
                     await poll_once(session_factory, client, orchestrator, poller)
                 except Exception as exc:
                     logger.error(

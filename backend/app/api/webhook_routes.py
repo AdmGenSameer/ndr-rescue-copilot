@@ -1,6 +1,7 @@
 """TMS webhook ingestion and reusable idempotent shipment upsert helpers."""
 
 import hashlib
+import hmac
 import json
 import logging
 import secrets
@@ -16,7 +17,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.auth import get_app_settings, get_orchestrator, get_ws_manager
 from app.core.crypto import encrypt_secret, hash_phone, hash_tms_key
 from app.core.db import get_db
+from app.core.logging import scrub_pii
 from app.models.schema import Shipment
+from app.services.ingest_limits import count_open_conversations
 from app.tms.schemas import TmsNdrEvent, TmsShipment
 
 logger = logging.getLogger(__name__)
@@ -280,6 +283,20 @@ async def upsert_eval_shipment(
     return shipment
 
 
+def webhook_path_token(secret: str) -> str:
+    """Derive the unguessable callback path segment from ``TMS_WEBHOOK_SECRET``.
+
+    ``POST /v1/webhooks`` accepts only a URL, so the TMS cannot be given a header to send.
+    Deriving the segment keeps the secret itself out of the TMS and of proxy logs.
+    """
+    return hmac.new(secret.encode("utf-8"), b"tms-webhook-path", hashlib.sha256).hexdigest()
+
+
+def _describe_keys(payload: dict[str, Any]) -> str:
+    """Key names only: enough to learn an unknown shape without logging customer data."""
+    return scrub_pii(",".join(sorted(str(key)[:40] for key in payload)[:20]))
+
+
 @router.post("/tms")
 async def receive_tms_webhook(
     request: Request,
@@ -297,7 +314,26 @@ async def receive_tms_webhook(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid webhook secret",
             )
+    return await _ingest_webhook(request, session)
 
+
+@router.post("/tms/{token}")
+async def receive_tms_webhook_at_secret_path(
+    token: str,
+    request: Request,
+    session: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    """Receive TMS deliveries at the URL the worker registers, authenticated by its path."""
+    secret = get_app_settings(request).TMS_WEBHOOK_SECRET.strip()
+    if not secret or not secrets.compare_digest(
+        token.encode("utf-8"), webhook_path_token(secret).encode("utf-8")
+    ):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
+    return await _ingest_webhook(request, session)
+
+
+async def _ingest_webhook(request: Request, session: AsyncSession) -> dict[str, Any]:
+    settings = get_app_settings(request)
     try:
         raw_payload = await request.json()
     except ValueError as exc:
@@ -316,6 +352,11 @@ async def receive_tms_webhook(
     try:
         event = TmsNdrEvent.model_validate(event_data)
     except ValidationError as exc:
+        logger.warning(
+            "tms_webhook_payload_unrecognised keys=%s data_keys=%s",
+            _describe_keys(raw_payload),
+            _describe_keys(event_data) if event_data is not raw_payload else "",
+        )
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="Invalid NDR webhook payload",
@@ -323,6 +364,25 @@ async def receive_tms_webhook(
 
     tms_api_key = settings.TMS_API_KEY.strip()
     tms_key_hash = hash_tms_key(tms_api_key) if tms_api_key else "default"
+
+    if await count_open_conversations(session, tms_key_hash) >= settings.MAX_OPEN_CONVERSATIONS:
+        already_ingested = (
+            await session.execute(
+                select(Shipment.id).where(
+                    Shipment.tms_key_hash == tms_key_hash,
+                    (Shipment.ndr_id == event.ndr_id) | (Shipment.awb == event.awb),
+                )
+            )
+        ).first()
+        if already_ingested is None:
+            # Store nothing: polling opens it once a slot is free.
+            logger.info(
+                "tms_webhook_held_back awb=%s tms_key_hash=%s open_cap=%d",
+                event.awb,
+                tms_key_hash,
+                settings.MAX_OPEN_CONVERSATIONS,
+            )
+            return {"ok": True, "deduped": False, "held": True, "awb": event.awb}
 
     shipment, created = await ingest_shipment_from_ndr(
         session,

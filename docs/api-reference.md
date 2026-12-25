@@ -106,7 +106,10 @@ Returns customer-facing chat metadata and message history (no raw PII or ops-int
 ## 6. TMS Webhook
 
 ### `POST /api/webhooks/tms`
-Ingests an NDR event payload validated against `TmsNdrEvent`. Deduplicates idempotently on `(tms_key_hash, ndr_id)`. Validates `X-Webhook-Secret` if `TMS_WEBHOOK_SECRET` is configured.
+Ingests an NDR event payload validated against `TmsNdrEvent`. Deduplicates idempotently on `(tms_key_hash, ndr_id)`. Validates `X-Webhook-Secret` if `TMS_WEBHOOK_SECRET` is configured. While `MAX_OPEN_CONVERSATIONS` is reached it stores nothing and returns `{"ok": true, "deduped": false, "held": true, "awb": ...}`; polling picks the NDR up later.
+
+### `POST /api/webhooks/tms/{token}`
+The URL the worker registers with the TMS when `TMS_WEBHOOK_PUBLIC_URL` is set. `POST /v1/webhooks` accepts only `{"url"}`, so the TMS cannot be told to send a secret header. The path is the credential instead: `token` is an HMAC-SHA256 derived from `TMS_WEBHOOK_SECRET`. A wrong token, or no configured secret, returns `404`. The token is redacted from application logs and Uvicorn's access log is off; check that your proxy does not keep request paths.
 
 ---
 

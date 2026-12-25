@@ -18,7 +18,7 @@ from app.api.auth import (
     require_ops_auth,
 )
 from app.api.webhook_routes import ingest_shipment_from_ndr
-from app.core.crypto import decrypt_secret, hash_tms_key
+from app.core.crypto import decrypt_secret, hash_phone, hash_tms_key
 from app.core.db import get_db
 from app.models.schema import Conversation, Message, Shipment
 from app.tms.client import TmsError
@@ -93,7 +93,7 @@ async def spawn_demo_conversation(
     event.customer_phone = f"9{secrets.randbelow(900_000_000) + 100_000_000}"
 
     tms_key_hash = hash_tms_key(tms_api_key)
-    shipment, _ = await ingest_shipment_from_ndr(
+    shipment, created = await ingest_shipment_from_ndr(
         session,
         event,
         tms_key_hash,
@@ -101,15 +101,45 @@ async def spawn_demo_conversation(
         encryption_key=settings.DATA_ENCRYPTION_KEY,
         tms_api_key=tms_api_key,
     )
-    await session.flush()
-
-    orchestrator = get_orchestrator(request)
-    conv, replies = await orchestrator.start_conversation(
-        session,
-        shipment,
-        channel="whatsapp_web",
-        is_eval=False,
-    )
+    conv: Conversation | None = None
+    replies: list[str] = []
+    if not created:
+        # The webhook or the poll stored this NDR first, with the shared sandbox phone.
+        shipment.customer_phone_hash = hash_phone(event.customer_phone)
+        conv = (
+            await session.execute(
+                select(Conversation)
+                .where(
+                    Conversation.shipment_id == shipment.id,
+                    Conversation.is_eval.is_(False),
+                    Conversation.opted_out.is_(False),
+                )
+                .order_by(Conversation.created_at.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if conv is not None:
+            replies = list(
+                (
+                    await session.execute(
+                        select(Message.body_raw)
+                        .where(
+                            Message.conversation_id == conv.id,
+                            Message.direction == "outbound",
+                        )
+                        .order_by(Message.created_at)
+                    )
+                ).scalars()
+            )
+            await session.commit()
+    if conv is None:
+        await session.flush()
+        conv, replies = await get_orchestrator(request).start_conversation(
+            session,
+            shipment,
+            channel="whatsapp_web",
+            is_eval=False,
+        )
 
     ws_manager = get_ws_manager(request)
     if ws_manager is not None:

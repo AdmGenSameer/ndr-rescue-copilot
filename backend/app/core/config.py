@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     TMS_API_KEY: str = ""
     TMS_RATE_LIMIT_RPM: int = 28
     TMS_WEBHOOK_SECRET: str = ""
+    TMS_WEBHOOK_PUBLIC_URL: str = ""
 
     TEXT_LLM_MODEL: str = ""
     TEXT_LLM_API_KEY: str = ""
