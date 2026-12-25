@@ -47,7 +47,11 @@ def _wire_address(record: dict[str, Any], *, with_landmark: bool = True) -> dict
 
 
 def _wire_ndr_row(record: dict[str, Any], *, with_status: bool = False) -> dict[str, Any]:
-    """One row of ``GET /v1/ndr`` (also the bare body of ``POST /v1/sandbox/ndr``)."""
+    """One row of ``GET /v1/ndr`` (also the bare body of ``POST /v1/sandbox/ndr``).
+
+    UNVERIFIED on the live TMS: whether a row's payment_mode and address follow later
+    write-backs. Here payment_mode stays as first reported and address follows.
+    """
     row = {
         "ndr_id": record["ndr_id"],
         "awb": record["awb"],
