@@ -95,7 +95,7 @@ function OpsShell({
           </NavLink>
           <NavLink to="/chat" className={navLinkClass}>
             <MessageSquare className="size-4 shrink-0" />
-            <span>Customer demo</span>
+            <span>Customer chat</span>
           </NavLink>
         </nav>
 

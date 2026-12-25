@@ -44,9 +44,9 @@
   }
 }
 
-/* Subtle warm-stone wallpaper reserved for the customer chat canvas */
+/* Warm stone-linen canvas reserved for the customer chat stream */
 .wa-wallpaper {
-  background-color: #f2f1ec;
-  background-image: radial-gradient(rgba(20, 24, 31, 0.035) 1px, transparent 1px);
-  background-size: 20px 20px;
+  background-color: #f4f1ea;
+  background-image: radial-gradient(rgba(15, 110, 110, 0.045) 1px, transparent 1px);
+  background-size: 22px 22px;
 }

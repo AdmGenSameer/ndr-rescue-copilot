@@ -2,8 +2,10 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   ArrowLeft,
+  BadgeCheck,
   CheckCheck,
   MessageSquarePlus,
+  Search,
   Send,
   ShieldOff,
 } from "lucide-react";
@@ -21,7 +23,6 @@ import {
   LANGUAGE_LABELS,
   REASON_CODES,
   REASON_LABELS,
-  STATE_LABELS,
   formatLabel,
   formatTimeOnly,
   isTerminalOrOptedOut,
@@ -50,10 +51,72 @@ const DEMO_BRANDS = [
   "Mamaearth",
 ];
 
-const INPUT_CLASS =
-  "h-9 w-full rounded-md border border-[#E5E7EB] bg-white px-3 text-sm text-[#14181F] placeholder:text-[#7C8798] transition-colors focus:border-[#0F6E6E] focus:outline-none";
+interface ScenarioPreset {
+  label: string;
+  brandName: string;
+  reasonCode: string;
+  language: string;
+  city: string;
+  pincode: string;
+  codAmount: string;
+}
 
-const LABEL_CLASS = "mb-1.5 block text-xs font-medium text-[#5A6577]";
+const SCENARIO_PRESETS: ScenarioPreset[] = [
+  {
+    label: "Unreachable · Hinglish",
+    brandName: "boAt",
+    reasonCode: "CUSTOMER_NOT_REACHABLE",
+    language: "hinglish",
+    city: "Gurugram",
+    pincode: "122001",
+    codAmount: "1499.00",
+  },
+  {
+    label: "Wrong address · Tamil",
+    brandName: "Wakefit",
+    reasonCode: "ADDRESS_ISSUE",
+    language: "ta",
+    city: "Chennai",
+    pincode: "600001",
+    codAmount: "2199.00",
+  },
+  {
+    label: "Cash not ready · English",
+    brandName: "The Souled Store",
+    reasonCode: "COD_NOT_READY",
+    language: "en",
+    city: "Bengaluru",
+    pincode: "560001",
+    codAmount: "999.00",
+  },
+  {
+    label: "Future slot · Hindi",
+    brandName: "Mamaearth",
+    reasonCode: "FUTURE_DELIVERY_REQUESTED",
+    language: "hi",
+    city: "Jaipur",
+    pincode: "302001",
+    codAmount: "749.00",
+  },
+];
+
+const CUSTOMER_STATE_LABELS: Record<string, string> = {
+  OPEN: "Starting",
+  AWAITING_REPLY: "Active chat",
+  AWAITING_CONFIRMATION: "Confirming details",
+  REMINDER_SENT: "Follow-up sent",
+  VOICE_ESCALATED: "Call scheduled",
+  HUMAN_TAKEOVER: "Support agent joined",
+  RESOLVED: "Confirmed",
+  RTO_CONFIRMED: "Return scheduled",
+  OPTED_OUT: "Opted out",
+  CLOSED_POLITE: "Closed",
+};
+
+const INPUT_CLASS =
+  "h-10 w-full rounded-lg border border-[#E2E8F0] bg-white px-3 text-sm text-[#14181F] placeholder:text-[#7C8798] transition-colors focus:border-[#0F6E6E] focus:outline-none";
+
+const LABEL_CLASS = "mb-1.5 block text-xs font-medium text-[#475569]";
 
 export function CustomerChat() {
   const { conversationId } = useParams<{ conversationId?: string }>();
@@ -165,6 +228,16 @@ export function CustomerChat() {
     void sendMessageText(draft);
   };
 
+  const applyPreset = (preset: ScenarioPreset) => {
+    setBrandName(preset.brandName);
+    setReasonCode(preset.reasonCode);
+    setLanguage(preset.language);
+    setCity(preset.city);
+    setPincode(preset.pincode);
+    setCodAmount(preset.codAmount);
+    setSpawnError(null);
+  };
+
   const handleSpawnDemo = async () => {
     setSpawning(true);
     setSpawnError(null);
@@ -249,8 +322,8 @@ export function CustomerChat() {
   // Launcher view when no :conversationId is in the URL
   if (!conversationId) {
     return (
-      <div className="min-h-dvh bg-[#F6F7F8] text-[#14181F]">
-        <header className="border-b border-[#E5E7EB] bg-white">
+      <div className="min-h-dvh bg-[#FAF9F6] text-[#14181F]">
+        <header className="border-b border-[#E7E5DF] bg-white/95 backdrop-blur-xs">
           <div className="mx-auto flex h-14 max-w-3xl items-center justify-between px-4 sm:px-6">
             <div className="flex items-center gap-2.5">
               <BrandMark className="size-7" />
@@ -262,7 +335,7 @@ export function CustomerChat() {
 
             <Link
               to="/"
-              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[#E5E7EB] bg-white px-3 text-xs font-medium text-[#14181F] transition-colors hover:bg-[#F6F7F8]"
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-white px-3 text-xs font-medium text-[#14181F] transition-colors hover:bg-[#F8FAFC]"
             >
               <ArrowLeft className="size-3.5 text-[#5A6577]" />
               <span>Operations</span>
@@ -272,41 +345,45 @@ export function CustomerChat() {
 
         <main className="mx-auto max-w-3xl space-y-6 px-4 py-8 sm:px-6">
           <div>
-            <h1 className="text-lg font-semibold text-[#14181F] text-balance">
-              Test the customer recovery chat
+            <h1 className="text-xl font-semibold text-[#14181F] text-balance">
+              Try a live delivery recovery chat
             </h1>
-            <p className="mt-1 text-sm text-[#5A6577] text-pretty">
-              Start a failed COD delivery on the live TMS sandbox or open an active
-              customer thread directly.
+            <p className="mt-1.5 text-sm leading-relaxed text-[#5A6577] text-pretty">
+              Experience the customer WhatsApp conversation end to end — reschedule
+              slots, fix addresses with pincode checks, or switch COD orders to UPI in
+              English, Hinglish, Hindi, and Tamil.
             </p>
           </div>
 
           <form
             onSubmit={(e) => void handleOpenExisting(e)}
-            className="rounded-lg border border-[#E5E7EB] bg-white p-5"
+            className="rounded-xl border border-[#E7E5DF] bg-white p-5 shadow-2xs"
           >
             <h2 className="text-sm font-semibold text-[#14181F]">
-              Open an existing conversation
+              Jump into an active chat
             </h2>
             <p className="mt-0.5 text-xs text-[#5A6577] text-pretty">
-              Enter a conversation UUID, chat URL, or AWB number (AWB lookup uses
-              your Operations session).
+              Paste a customer chat link, conversation UUID, or AWB number to resume
+              where the customer left off.
             </p>
             <div className="mt-3 flex flex-col gap-2 sm:flex-row">
-              <input
-                type="text"
-                value={existingUuid}
-                onChange={(e) => {
-                  setExistingUuid(e.target.value);
-                  if (existingError) setExistingError(null);
-                }}
-                placeholder="UUID, /chat/… URL, or AWB (e.g. DLVS11F7E2DF)"
-                className={`${INPUT_CLASS} flex-1 font-mono text-xs`}
-              />
+              <div className="relative flex-1">
+                <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-[#7C8798]" />
+                <input
+                  type="text"
+                  value={existingUuid}
+                  onChange={(e) => {
+                    setExistingUuid(e.target.value);
+                    if (existingError) setExistingError(null);
+                  }}
+                  placeholder="Paste chat URL, UUID, or AWB (e.g. DLVS11F7E2DF)"
+                  className={`${INPUT_CLASS} pl-9`}
+                />
+              </div>
               <button
                 type="submit"
                 disabled={!existingUuid.trim() || lookingUpExisting}
-                className="inline-flex h-9 shrink-0 items-center justify-center rounded-md border border-[#E5E7EB] bg-[#F6F7F8] px-4 text-xs font-medium text-[#14181F] transition-colors hover:bg-[#ECEEF0] disabled:cursor-not-allowed disabled:opacity-50"
+                className="inline-flex h-10 shrink-0 items-center justify-center rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-4 text-sm font-medium text-[#14181F] transition-colors hover:bg-[#F1F5F9] disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {lookingUpExisting ? "Opening…" : "Open chat"}
               </button>
@@ -318,8 +395,8 @@ export function CustomerChat() {
 
           {spawnAuthNeeded ? (
             <LoginGate
-              title="Sign in required to create a sandbox NDR"
-              subtitle="Spawning a fresh TMS sandbox delivery requires Ops authentication. Customer chat links (/chat/:id) open without login."
+              title="Sign in required to create a test delivery"
+              subtitle="Spawning a fresh TMS sandbox order requires Ops authentication. Customer chat links (/chat/:id) themselves open without login."
               onCancel={() => setSpawnAuthNeeded(false)}
               onSuccess={() => {
                 setSpawnAuthNeeded(false);
@@ -327,15 +404,38 @@ export function CustomerChat() {
               }}
             />
           ) : (
-            <section className="rounded-lg border border-[#E5E7EB] bg-white">
-              <div className="border-b border-[#E5E7EB] px-5 py-4">
+            <section className="overflow-hidden rounded-xl border border-[#E7E5DF] bg-white shadow-2xs">
+              <div className="border-b border-[#EFECE6] px-5 py-4">
                 <h2 className="text-sm font-semibold text-[#14181F]">
-                  New sandbox delivery failure
+                  Start a new customer scenario
                 </h2>
                 <p className="mt-0.5 text-xs text-[#5A6577] text-pretty">
-                  Creates a shipment in the TMS sandbox and opens the WhatsApp-style
-                  chat immediately.
+                  Pick a quick preset or customize the failed COD order below. It
+                  creates a real NDR in the TMS sandbox and opens the chat right away.
                 </p>
+
+                <div className="mt-3 flex flex-wrap gap-1.5">
+                  {SCENARIO_PRESETS.map((preset) => {
+                    const isSelected =
+                      brandName === preset.brandName &&
+                      reasonCode === preset.reasonCode &&
+                      language === preset.language;
+                    return (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        onClick={() => applyPreset(preset)}
+                        className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+                          isSelected
+                            ? "border-[#0F6E6E] bg-[#EEF6F6] text-[#0F6E6E]"
+                            : "border-[#E2E8F0] bg-[#FAF9F6] text-[#475569] hover:border-[#CBD5E1] hover:bg-white hover:text-[#14181F]"
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
               <div className="grid grid-cols-1 gap-4 p-5 sm:grid-cols-3">
@@ -356,14 +456,13 @@ export function CustomerChat() {
                     ))}
                   </select>
                   <p className="mt-1 text-[11px] text-[#7C8798]">
-                    Sandbox assigns the brand automatically; polled NDRs use all
-                    brands.
+                    Sandbox assigns brand automatically; polled NDRs use all brands.
                   </p>
                 </div>
 
                 <div>
                   <label htmlFor="demo-reason" className={LABEL_CLASS}>
-                    Failure reason
+                    Delivery issue
                   </label>
                   <select
                     id="demo-reason"
@@ -381,7 +480,7 @@ export function CustomerChat() {
 
                 <div>
                   <label htmlFor="demo-lang" className={LABEL_CLASS}>
-                    Language
+                    Customer language
                   </label>
                   <select
                     id="demo-lang"
@@ -419,7 +518,7 @@ export function CustomerChat() {
                     type="text"
                     value={pincode}
                     onChange={(e) => setPincode(e.target.value)}
-                    className={`${INPUT_CLASS} font-mono tabular-nums`}
+                    className={`${INPUT_CLASS} tabular-nums`}
                   />
                 </div>
 
@@ -438,20 +537,23 @@ export function CustomerChat() {
               </div>
 
               {spawnError && (
-                <div className="mx-5 mb-4 rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-[#B91C1C]">
+                <div className="mx-5 mb-4 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-[#B91C1C]">
                   {spawnError}
                 </div>
               )}
 
-              <div className="flex items-center justify-end border-t border-[#E5E7EB] bg-[#F6F7F8] px-5 py-3">
+              <div className="flex items-center justify-between gap-3 border-t border-[#EFECE6] bg-[#FAF9F6] px-5 py-3.5">
+                <span className="text-xs text-[#7C8798]">
+                  Uses live Gemini AI and writes outcomes back to the TMS sandbox.
+                </span>
                 <button
                   type="button"
                   disabled={spawning}
                   onClick={() => void handleSpawnDemo()}
-                  className="inline-flex h-9 items-center gap-2 rounded-md bg-[#0F6E6E] px-4 text-sm font-medium text-white transition-colors hover:bg-[#0B5656] disabled:cursor-not-allowed disabled:opacity-60"
+                  className="inline-flex h-10 shrink-0 items-center gap-2 rounded-lg bg-[#0F6E6E] px-4 text-sm font-medium text-white transition-colors hover:bg-[#0B5656] disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   <MessageSquarePlus className="size-4" />
-                  <span>{spawning ? "Starting chat…" : "Start sandbox chat"}</span>
+                  <span>{spawning ? "Opening chat…" : "Start live chat"}</span>
                 </button>
               </div>
             </section>
@@ -467,85 +569,87 @@ export function CustomerChat() {
     .map((w) => w[0]?.toUpperCase() || "")
     .join("");
   const inputBlocked = chat ? isTerminalOrOptedOut(chat.state, chat.opted_out) : false;
-  const stateLabel = chat ? formatLabel(STATE_LABELS, chat.state) : "";
+  const friendlyState = chat ? formatLabel(CUSTOMER_STATE_LABELS, chat.state) : "";
   const reasonLabel = chat ? formatLabel(REASON_LABELS, chat.reason_code) : "";
   const languageLabel = chat ? formatLabel(LANGUAGE_LABELS, chat.language) : "";
 
   return (
-    <div className="flex h-dvh flex-col bg-[#F6F7F8]">
-      <div className="mx-auto flex h-full w-full max-w-2xl flex-col border-x border-[#E5E7EB] bg-white">
-        {/* Top Bar */}
+    <div className="flex h-dvh flex-col bg-[#EDEBE4] sm:py-4">
+      <div className="mx-auto flex h-full w-full max-w-2xl flex-col overflow-hidden bg-white sm:rounded-2xl sm:border sm:border-[#DDD9CE] sm:shadow-sm">
+        {/* Welcoming Brand Chat Header */}
         <header className="flex items-center justify-between gap-3 bg-[#0F6E6E] px-4 py-3 text-white">
           <div className="flex min-w-0 items-center gap-3">
             <Link
               to="/chat"
               aria-label="Back to customer chat launcher"
               title="Back to customer chat launcher"
-              className="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-white/85 transition-colors hover:bg-white/10 hover:text-white"
+              className="inline-flex size-8 shrink-0 items-center justify-center rounded-full text-white/85 transition-colors hover:bg-white/15 hover:text-white"
             >
               <ArrowLeft className="size-4" />
             </Link>
-            <div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-white/15 text-xs font-semibold text-white">
+            <div className="flex size-10 shrink-0 items-center justify-center rounded-full bg-white/15 text-sm font-semibold text-white">
               {brandInitials || "DL"}
             </div>
             <div className="min-w-0">
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5">
                 <h1 className="truncate text-sm font-semibold">
                   {chat?.brand_name || "Dellivery Support"}
                 </h1>
-                {chat && (
-                  <span className="rounded bg-white/15 px-1.5 py-0.5 text-[11px] font-medium text-white/95">
-                    {languageLabel}
-                  </span>
-                )}
+                <BadgeCheck
+                  aria-label="Verified delivery support"
+                  className="size-4 shrink-0 text-[#99F6E4]"
+                />
               </div>
               <p className="truncate text-xs text-white/80">
-                {chat ? (
-                  <>
-                    <span className="font-mono">{chat.awb}</span>
-                    <span> · {reasonLabel}</span>
-                  </>
-                ) : loadingChat ? (
-                  "Connecting…"
-                ) : (
-                  conversationId
-                )}
+                {chat
+                  ? `Order ${chat.awb} · ${languageLabel}`
+                  : loadingChat
+                    ? "Connecting to delivery support…"
+                    : conversationId}
               </p>
             </div>
           </div>
 
-          {chat && (
-            <span className="shrink-0 rounded-md bg-white/15 px-2 py-1 text-xs font-medium text-white">
-              {stateLabel}
-            </span>
-          )}
+          <div className="flex shrink-0 items-center gap-2">
+            {chat && (
+              <span className="rounded-full bg-white/15 px-2.5 py-1 text-xs font-medium text-white">
+                {friendlyState}
+              </span>
+            )}
+            <Link
+              to="/"
+              className="rounded-full border border-white/25 px-2.5 py-1 text-xs font-medium text-white/90 transition-colors hover:bg-white/15 hover:text-white"
+            >
+              Ops
+            </Link>
+          </div>
         </header>
 
-        {/* Quiet opt-out disclosure */}
-        <div className="flex items-center justify-between border-b border-[#E5E7EB] bg-[#F6F7F8] px-4 py-1.5 text-xs text-[#5A6577]">
-          <span>
-            Reply <strong className="font-semibold text-[#14181F]">STOP</strong>{" "}
-            anytime to opt out of delivery updates.
-          </span>
-          <Link
-            to="/"
-            className="shrink-0 font-medium text-[#0F6E6E] hover:underline"
-          >
-            Ops view
-          </Link>
-        </div>
+        {/* Chat Stream */}
+        <main className="wa-wallpaper flex-1 space-y-3 overflow-y-auto px-4 py-4">
+          {chat && (
+            <div className="mx-auto max-w-md rounded-xl border border-[#E5E1D8] bg-white/90 px-3.5 py-2 text-center text-xs text-[#5A6577] shadow-2xs">
+              <span>
+                Delivery help for{" "}
+                <strong className="font-medium text-[#14181F]">
+                  {chat.brand_name}
+                </strong>{" "}
+                ({reasonLabel.toLowerCase()}). Reply{" "}
+                <strong className="font-medium text-[#14181F]">STOP</strong>{" "}
+                anytime to pause updates.
+              </span>
+            </div>
+          )}
 
-        {/* Message Stream */}
-        <main className="wa-wallpaper flex-1 space-y-2.5 overflow-y-auto px-4 py-4">
           {loadingChat && !chat && (
             <div className="space-y-3 py-2">
-              <div className="h-14 w-3/4 max-w-sm rounded-lg border border-[#E5E7EB] bg-white/90" />
-              <div className="ml-auto h-10 w-1/2 max-w-xs rounded-lg border border-[#CBE7E1] bg-[#E6F4F1]/80" />
+              <div className="h-14 w-3/4 max-w-sm rounded-2xl border border-[#E5E1D8] bg-white/90" />
+              <div className="ml-auto h-10 w-1/2 max-w-xs rounded-2xl border border-[#CBE7E1] bg-[#DDF3EC]/80" />
             </div>
           )}
 
           {chatError && (
-            <div className="mx-auto max-w-md rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-center text-xs text-[#B91C1C]">
+            <div className="mx-auto max-w-md rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-center text-xs text-[#B91C1C]">
               {chatError}
             </div>
           )}
@@ -558,21 +662,21 @@ export function CustomerChat() {
                 className={`flex ${isCustomer ? "justify-end" : "justify-start"}`}
               >
                 <div
-                  className={`relative max-w-[82%] rounded-lg px-3.5 py-2 text-sm text-[#14181F] shadow-2xs ${
+                  className={`relative max-w-[84%] rounded-2xl px-4 py-2.5 text-[14.5px] text-[#14181F] shadow-2xs ${
                     isCustomer
-                      ? "rounded-tr-xs border border-[#CBE7E1] bg-[#E6F4F1]"
-                      : "rounded-tl-xs border border-[#E5E7EB] bg-white"
+                      ? "rounded-tr-sm border border-[#C3E6DC] bg-[#DDF3EC]"
+                      : "rounded-tl-sm border border-[#E7E5DF] bg-white"
                   }`}
                 >
                   {msg.channel === "ops" && !isCustomer && (
-                    <div className="mb-0.5 text-[11px] font-medium text-[#0F6E6E]">
-                      Support agent
+                    <div className="mb-0.5 text-[11px] font-semibold text-[#0F6E6E]">
+                      Support specialist
                     </div>
                   )}
                   <p className="whitespace-pre-wrap leading-relaxed text-pretty">
                     {msg.text}
                   </p>
-                  <div className="mt-1 flex items-center justify-end gap-1 text-[11px] text-[#7C8798]">
+                  <div className="mt-1 flex items-center justify-end gap-1 text-[11px] text-[#64748B]">
                     <span className="tabular-nums">
                       {formatTimeOnly(msg.created_at)}
                     </span>
@@ -587,8 +691,8 @@ export function CustomerChat() {
 
           {sending && (
             <div className="flex justify-start">
-              <div className="rounded-lg rounded-tl-xs border border-[#E5E7EB] bg-white px-3.5 py-2 text-xs text-[#5A6577] shadow-2xs">
-                Replying…
+              <div className="rounded-2xl rounded-tl-sm border border-[#E7E5DF] bg-white px-4 py-2.5 text-xs text-[#5A6577] shadow-2xs">
+                Typing…
               </div>
             </div>
           )}
@@ -596,16 +700,16 @@ export function CustomerChat() {
           <div ref={messagesEndRef} />
         </main>
 
-        {/* Quick-reply suggestions */}
+        {/* Suggested Customer Replies */}
         {chat && !inputBlocked && (
-          <div className="flex gap-1.5 overflow-x-auto border-t border-[#E5E7EB] bg-[#F6F7F8] px-3 py-2">
+          <div className="flex gap-1.5 overflow-x-auto border-t border-[#EFECE6] bg-[#FAF9F6] px-3.5 py-2.5">
             {QUICK_REPLIES.map((chip) => (
               <button
                 key={chip}
                 type="button"
                 disabled={sending}
                 onClick={() => void sendMessageText(chip)}
-                className="shrink-0 rounded-md border border-[#E5E7EB] bg-white px-2.5 py-1 text-xs font-medium text-[#14181F] transition-colors hover:border-[#0F6E6E] hover:text-[#0F6E6E] disabled:cursor-not-allowed disabled:opacity-50"
+                className="shrink-0 rounded-full border border-[#DDE3E1] bg-white px-3 py-1 text-xs font-medium text-[#334155] transition-colors hover:border-[#0F6E6E] hover:bg-[#F0FAF7] hover:text-[#0F6E6E] disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {chip}
               </button>
@@ -613,10 +717,10 @@ export function CustomerChat() {
           </div>
         )}
 
-        {/* Composer */}
-        <footer className="border-t border-[#E5E7EB] bg-white px-3 pt-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))]">
+        {/* Friendly Composer */}
+        <footer className="border-t border-[#EFECE6] bg-white px-3.5 pt-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))]">
           {chat && inputBlocked ? (
-            <div className="flex items-center justify-center gap-2 rounded-md border border-[#E5E7EB] bg-[#F6F7F8] px-3 py-2 text-xs font-medium text-[#5A6577]">
+            <div className="flex items-center justify-center gap-2 rounded-xl border border-[#E7E5DF] bg-[#FAF9F6] px-3.5 py-2.5 text-xs font-medium text-[#5A6577]">
               {chat.opted_out || chat.state === "OPTED_OUT" ? (
                 <>
                   <ShieldOff className="size-4 text-[#B91C1C]" />
@@ -624,8 +728,13 @@ export function CustomerChat() {
                 </>
               ) : (
                 <span>
-                  Conversation closed ({stateLabel}). Start a new sandbox chat to
-                  continue testing.
+                  This chat is complete ({friendlyState}).{" "}
+                  <Link
+                    to="/chat"
+                    className="font-semibold text-[#0F6E6E] hover:underline"
+                  >
+                    Start another scenario
+                  </Link>
                 </span>
               )}
             </div>
@@ -636,14 +745,14 @@ export function CustomerChat() {
                 value={draft}
                 onChange={(e) => setDraft(e.target.value)}
                 disabled={sending || !chat}
-                placeholder="Type a message in English, Hinglish, Hindi, or Tamil…"
-                className="h-10 flex-1 rounded-lg border border-[#E5E7EB] bg-[#F6F7F8] px-3.5 text-sm text-[#14181F] placeholder:text-[#7C8798] transition-colors focus:border-[#0F6E6E] focus:bg-white focus:outline-none disabled:opacity-60"
+                placeholder="Write a reply in English, Hinglish, Hindi, or Tamil…"
+                className="h-10 flex-1 rounded-full border border-[#DDE3E1] bg-[#FAF9F6] px-4 text-sm text-[#14181F] placeholder:text-[#7C8798] transition-colors focus:border-[#0F6E6E] focus:bg-white focus:outline-none disabled:opacity-60"
               />
               <button
                 type="submit"
                 disabled={!draft.trim() || sending || !chat}
                 aria-label="Send message"
-                className="inline-flex size-10 shrink-0 items-center justify-center rounded-lg bg-[#0F6E6E] text-white transition-colors hover:bg-[#0B5656] disabled:cursor-not-allowed disabled:opacity-45"
+                className="inline-flex size-10 shrink-0 items-center justify-center rounded-full bg-[#0F6E6E] text-white transition-colors hover:bg-[#0B5656] disabled:cursor-not-allowed disabled:opacity-45"
               >
                 <Send className="size-4" />
               </button>
