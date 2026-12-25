@@ -6,8 +6,12 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-dellivery}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-dellivery}
       POSTGRES_DB: ${POSTGRES_DB:-dellivery}
+    expose:
+      - "5432"
     ports:
-      - "5432:5432"
+      # Bound to loopback so local dev/pytest connects without exposing Postgres publicly.
+      # Remove this ports block in Dokploy if multiple stacks share the same host port.
+      - "127.0.0.1:${POSTGRES_HOST_PORT:-5432}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -15,6 +19,84 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
+
+  api:
+    image: dellivery-ndr-rescue:local
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    expose:
+      - "8000"
+    ports:
+      # Bound to loopback for local smoke tests; Dokploy Traefik routes directly to api:8000.
+      - "127.0.0.1:${APP_HOST_PORT:-8000}:8000"
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql+asyncpg://${POSTGRES_USER:-dellivery}:${POSTGRES_PASSWORD:-dellivery}@postgres:5432/${POSTGRES_DB:-dellivery}}
+      DATA_ENCRYPTION_KEY: ${DATA_ENCRYPTION_KEY:-}
+      TMS_BASE_URL: ${TMS_BASE_URL:-https://d2fx6o52qv8n2b.cloudfront.net}
+      TMS_API_KEY: ${TMS_API_KEY:-}
+      TMS_RATE_LIMIT_RPM: ${TMS_RATE_LIMIT_RPM:-28}
+      TMS_WEBHOOK_SECRET: ${TMS_WEBHOOK_SECRET:-}
+      TEXT_LLM_MODEL: ${TEXT_LLM_MODEL:-}
+      TEXT_LLM_API_KEY: ${TEXT_LLM_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      VOICE_LIVE_MODEL: ${VOICE_LIVE_MODEL:-}
+      LLM_INPUT_INR_PER_1M: ${LLM_INPUT_INR_PER_1M:-0.0}
+      LLM_OUTPUT_INR_PER_1M: ${LLM_OUTPUT_INR_PER_1M:-0.0}
+      VOICE_INR_PER_MIN: ${VOICE_INR_PER_MIN:-0.0}
+      ENABLE_EVAL_HOOKS: ${ENABLE_EVAL_HOOKS:-false}
+      REMINDER_AFTER_SECONDS: ${REMINDER_AFTER_SECONDS:-1800}
+      VOICE_AFTER_SECONDS: ${VOICE_AFTER_SECONDS:-3600}
+      POLL_INTERVAL_SECONDS: ${POLL_INTERVAL_SECONDS:-30}
+      OPS_API_TOKEN: ${OPS_API_TOKEN:-}
+      COOKIE_SECURE: ${COOKIE_SECURE:-}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      STATIC_DIR: /app/static
+    healthcheck:
+      test: ["CMD", "uv", "run", "--no-sync", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3).read()"]
+      interval: 10s
+      timeout: 5s
+      start_period: 20s
+      retries: 5
+
+  worker:
+    image: dellivery-ndr-rescue:local
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    command: ["uv", "run", "--no-sync", "python", "-m", "app.worker"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql+asyncpg://${POSTGRES_USER:-dellivery}:${POSTGRES_PASSWORD:-dellivery}@postgres:5432/${POSTGRES_DB:-dellivery}}
+      DATA_ENCRYPTION_KEY: ${DATA_ENCRYPTION_KEY:-}
+      TMS_BASE_URL: ${TMS_BASE_URL:-https://d2fx6o52qv8n2b.cloudfront.net}
+      TMS_API_KEY: ${TMS_API_KEY:-}
+      TMS_RATE_LIMIT_RPM: ${TMS_RATE_LIMIT_RPM:-28}
+      TMS_WEBHOOK_SECRET: ${TMS_WEBHOOK_SECRET:-}
+      TEXT_LLM_MODEL: ${TEXT_LLM_MODEL:-}
+      TEXT_LLM_API_KEY: ${TEXT_LLM_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      VOICE_LIVE_MODEL: ${VOICE_LIVE_MODEL:-}
+      LLM_INPUT_INR_PER_1M: ${LLM_INPUT_INR_PER_1M:-0.0}
+      LLM_OUTPUT_INR_PER_1M: ${LLM_OUTPUT_INR_PER_1M:-0.0}
+      VOICE_INR_PER_MIN: ${VOICE_INR_PER_MIN:-0.0}
+      ENABLE_EVAL_HOOKS: ${ENABLE_EVAL_HOOKS:-false}
+      REMINDER_AFTER_SECONDS: ${REMINDER_AFTER_SECONDS:-1800}
+      VOICE_AFTER_SECONDS: ${VOICE_AFTER_SECONDS:-3600}
+      POLL_INTERVAL_SECONDS: ${POLL_INTERVAL_SECONDS:-30}
+      OPS_API_TOKEN: ${OPS_API_TOKEN:-}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    healthcheck:
+      disable: true
 
 volumes:
   pgdata:

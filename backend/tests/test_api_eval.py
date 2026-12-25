@@ -1070,3 +1070,48 @@ async def test_shipment_timeline_returns_409_when_multiple_tenants_share_awb_wit
         )
         assert tl_none.status_code == 200
         assert tl_none.json()["events"] == []
+
+
+async def test_spa_fallback_never_masks_api_404_or_path_traversal(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.main import create_app
+
+    static_dir = tmp_path / "static"
+    assets_dir = static_dir / "assets"
+    assets_dir.mkdir(parents=True)
+    (static_dir / "index.html").write_text("<html><body>SPA OK</body></html>", encoding="utf-8")
+    (assets_dir / "app.js").write_text("console.log('ok');", encoding="utf-8")
+    outside_secret = tmp_path / "secret.txt"
+    outside_secret.write_text("top-secret", encoding="utf-8")
+
+    monkeypatch.setenv("STATIC_DIR", str(static_dir))
+    app = create_app(settings_override=_make_settings(ENABLE_EVAL_HOOKS=False))
+
+    async with _make_async_client(app) as client:
+        # Unknown /api/* route MUST return JSON 404, never index.html.
+        api_404 = await client.get("/api/does-not-exist")
+        assert api_404.status_code == 404
+        assert api_404.headers["content-type"].startswith("application/json")
+        assert "SPA OK" not in api_404.text
+
+        # Unknown /ws/* route MUST also return JSON 404.
+        ws_404 = await client.get("/ws/does-not-exist")
+        assert ws_404.status_code == 404
+        assert ws_404.headers["content-type"].startswith("application/json")
+
+        # SPA routes serve index.html.
+        for path in ("/", "/chat", "/chat/abc-123", "/brands", "/eval"):
+            resp = await client.get(path)
+            assert resp.status_code == 200
+            assert "SPA OK" in resp.text
+
+        # Static asset served directly.
+        asset = await client.get("/assets/app.js")
+        assert asset.status_code == 200
+        assert "console.log('ok');" in asset.text
+
+        # Path traversal attempt never returns files outside STATIC_DIR.
+        traversal = await client.get("/..%2Fsecret.txt")
+        assert "top-secret" not in traversal.text

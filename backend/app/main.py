@@ -3,12 +3,15 @@
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 import logging
+import os
+from pathlib import Path
 import time
 from typing import Any
 from uuid import uuid4
 
-from fastapi import Depends, FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic_ai.models import Model
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -31,6 +34,53 @@ from app.tms.rate_limiter import PostgresRateLimiter
 logger = logging.getLogger(__name__)
 
 TmsClientFactory = Callable[[str], TmsClient]
+
+
+def _resolve_static_dir() -> Path | None:
+    """Resolve the built React SPA directory if present."""
+    raw = os.getenv("STATIC_DIR", "").strip()
+    candidates = (
+        [Path(raw)]
+        if raw
+        else [
+            Path("/app/static"),
+            Path(__file__).resolve().parents[2] / "frontend" / "dist",
+        ]
+    )
+    for candidate in candidates:
+        if candidate.is_dir() and (candidate / "index.html").is_file():
+            return candidate.resolve()
+    return None
+
+
+def _mount_spa(application: FastAPI, static_dir: Path) -> None:
+    """Serve built SPA assets and fallback routes without masking /api or /ws."""
+    assets_dir = static_dir / "assets"
+    if assets_dir.is_dir():
+        application.mount(
+            "/assets",
+            StaticFiles(directory=str(assets_dir)),
+            name="spa-assets",
+        )
+
+    index_file = static_dir / "index.html"
+
+    @application.get("/{full_path:path}", include_in_schema=False)
+    async def spa_fallback(full_path: str) -> FileResponse:
+        if (
+            full_path == "api"
+            or full_path.startswith("api/")
+            or full_path == "ws"
+            or full_path.startswith("ws/")
+        ):
+            raise HTTPException(status_code=404, detail="Not found")
+
+        if full_path:
+            candidate = (static_dir / full_path).resolve()
+            if candidate.is_relative_to(static_dir) and candidate.is_file():
+                return FileResponse(candidate)
+
+        return FileResponse(index_file)
 
 
 def create_app(
@@ -118,6 +168,10 @@ def create_app(
     application.include_router(ops_router)
     application.include_router(ws_router)
     application.include_router(voice_router)
+
+    static_dir = _resolve_static_dir()
+    if static_dir is not None:
+        _mount_spa(application, static_dir)
 
     return application
 
