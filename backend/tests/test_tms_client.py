@@ -868,7 +868,9 @@ async def test_reconcile_does_not_false_match_prior_write_with_different_idempot
                 )
 
             key_1 = compute_idempotency_key(tenant_hash, awb, ndr_id, "address_update", payload_1)
-            key_2 = compute_idempotency_key(tenant_hash, awb, ndr_id, "address_update", payload_2)
+            key_2 = compute_idempotency_key(
+                tenant_hash, awb, ndr_id, "address_update", payload_2, revision=1
+            )
             ledger_1 = (
                 await db_session.execute(
                     select(IdempotencyLedger).where(IdempotencyLedger.idempotency_key == key_1)

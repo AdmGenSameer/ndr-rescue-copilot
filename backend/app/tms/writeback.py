@@ -6,7 +6,7 @@ import logging
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -90,14 +90,34 @@ class TmsWriteUnknownOutcomeError(TmsError):
         self.action = action
 
 
+# A later write of either kind replaces the earlier one on the TMS, so "the write that still
+# stands" has to be looked up across both.
+_DELIVERY_PLAN_ACTIONS = ("reattempt", "rto")
+
+
+def _key_prefix(tms_key_hash: str, awb: str, ndr_id: str, action: str) -> str:
+    """Everything in an Idempotency-Key before the payload digest."""
+    prefix = f"{tms_key_hash}:{awb}:{ndr_id}:{action}:"
+    if len(prefix) + hashlib.sha256().digest_size * 2 <= _MAX_IDEMPOTENCY_KEY_LEN:
+        return prefix
+    # Preserve the tenant prefix and full payload digest even for extreme AWB/NDR IDs.
+    prefix_digest = hashlib.sha256(f"{awb}:{ndr_id}:{action}".encode("utf-8")).hexdigest()[:32]
+    return f"{tms_key_hash}:{prefix_digest}:{action[:32]}:"
+
+
 def compute_idempotency_key(
     tms_key_hash: str,
     awb: str,
     ndr_id: str,
     action: str,
     payload: dict[str, Any],
+    revision: int = 0,
 ) -> str:
-    """Compute a deterministic, tenant-scoped Idempotency-Key bounded to 255 chars."""
+    """Compute a deterministic, tenant-scoped Idempotency-Key bounded to 255 chars.
+
+    ``revision`` is the number of earlier successful writes of this action. Without it, going
+    A -> B -> A would replay the first A's response while B still stands.
+    """
     if not tms_key_hash or not tms_key_hash.strip():
         raise ValueError("tms_key_hash must not be empty")
     canonical = json.dumps(
@@ -108,14 +128,54 @@ def compute_idempotency_key(
         default=str,
     )
     digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-    key = f"{tms_key_hash}:{awb}:{ndr_id}:{action}:{digest}"
-    if len(key) <= _MAX_IDEMPOTENCY_KEY_LEN:
-        return key
+    suffix = f":r{revision}" if revision else ""
+    return f"{_key_prefix(tms_key_hash, awb, ndr_id, action)}{digest}{suffix}"
 
-    # Preserve tenant prefix and full payload digest even for extreme AWB/NDR IDs.
-    prefix_digest = hashlib.sha256(f"{awb}:{ndr_id}:{action}".encode("utf-8")).hexdigest()[:32]
-    safe_action = action[:32]
-    return f"{tms_key_hash}:{prefix_digest}:{safe_action}:{digest}"
+
+async def successful_writes(
+    session: AsyncSession, shipment: Shipment, *actions: str
+) -> list[IdempotencyLedger]:
+    """Return this NDR's successful writes of the given actions, oldest first."""
+    return list(
+        (
+            await session.execute(
+                select(IdempotencyLedger)
+                .where(
+                    IdempotencyLedger.tms_key_hash == shipment.tms_key_hash,
+                    IdempotencyLedger.awb == shipment.awb,
+                    IdempotencyLedger.status == IdempotencyStatus.SUCCEEDED.value,
+                    or_(
+                        *(
+                            IdempotencyLedger.idempotency_key.startswith(
+                                _key_prefix(
+                                    shipment.tms_key_hash, shipment.awb, shipment.ndr_id, action
+                                ),
+                                autoescape=True,
+                            )
+                            for action in actions
+                        )
+                    ),
+                )
+                # A row isn't touched again after it succeeded.
+                .order_by(IdempotencyLedger.updated_at)
+                .execution_options(populate_existing=True)
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+
+def _still_stands(
+    latest: IdempotencyLedger, action: str, prefix: str, first_key: str
+) -> bool:
+    """True if the latest successful write already did exactly what is asked for now."""
+    if latest.action != action:
+        return False
+    if action == "rto":
+        return True  # The reason is free text, and a second return changes nothing.
+    # Digests, because the stored payload is masked and two addresses would look the same.
+    return latest.idempotency_key[len(prefix) :].split(":")[0] == first_key[len(prefix) :]
 
 
 def _mask_value(key: str | None, value: Any) -> Any:
@@ -286,7 +346,23 @@ async def execute_idempotent_write(
     if client.tms_key_hash != tms_key_hash:
         raise ValueError("Tenant mismatch between TmsClient and Shipment")
 
-    idempotency_key = compute_idempotency_key(tms_key_hash, awb, ndr_id, action, payload)
+    # The count can't change before this write succeeds, so every retry gets the same key.
+    first_key = compute_idempotency_key(tms_key_hash, awb, ndr_id, action, payload)
+    replaceable = _DELIVERY_PLAN_ACTIONS if action in _DELIVERY_PLAN_ACTIONS else (action,)
+    earlier = await successful_writes(session, shipment, *replaceable)
+    if earlier and _still_stands(
+        earlier[-1], action, _key_prefix(tms_key_hash, awb, ndr_id, action), first_key
+    ):
+        standing = earlier[-1]
+        result = _build_cached_result(
+            standing, awb=awb, action=action, idempotency_key=standing.idempotency_key
+        )
+        await session.commit()
+        return result
+    revision = sum(1 for row in earlier if row.action == action)
+    idempotency_key = compute_idempotency_key(
+        tms_key_hash, awb, ndr_id, action, payload, revision=revision
+    )
     masked_payload = mask_write_payload(payload)
 
     # Transaction 1: persist PENDING row before POST, return cache if SUCCEEDED, release lock before HTTP.
