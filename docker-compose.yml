@@ -35,7 +35,7 @@ services:
       # Bound to loopback for local smoke tests; Dokploy Traefik routes directly to api:8000.
       - "127.0.0.1:${APP_HOST_PORT:-8000}:8000"
     environment:
-      DATABASE_URL: ${DATABASE_URL:-postgresql+asyncpg://${POSTGRES_USER:-dellivery}:${POSTGRES_PASSWORD:-dellivery}@postgres:5432/${POSTGRES_DB:-dellivery}}
+      DATABASE_URL: ${DOCKER_DATABASE_URL:-postgresql+asyncpg://${POSTGRES_USER:-dellivery}:${POSTGRES_PASSWORD:-dellivery}@postgres:5432/${POSTGRES_DB:-dellivery}}
       DATA_ENCRYPTION_KEY: ${DATA_ENCRYPTION_KEY:-}
       TMS_BASE_URL: ${TMS_BASE_URL:-https://d2fx6o52qv8n2b.cloudfront.net}
       TMS_API_KEY: ${TMS_API_KEY:-}
@@ -76,7 +76,7 @@ services:
       api:
         condition: service_healthy
     environment:
-      DATABASE_URL: ${DATABASE_URL:-postgresql+asyncpg://${POSTGRES_USER:-dellivery}:${POSTGRES_PASSWORD:-dellivery}@postgres:5432/${POSTGRES_DB:-dellivery}}
+      DATABASE_URL: ${DOCKER_DATABASE_URL:-postgresql+asyncpg://${POSTGRES_USER:-dellivery}:${POSTGRES_PASSWORD:-dellivery}@postgres:5432/${POSTGRES_DB:-dellivery}}
       DATA_ENCRYPTION_KEY: ${DATA_ENCRYPTION_KEY:-}
       TMS_BASE_URL: ${TMS_BASE_URL:-https://d2fx6o52qv8n2b.cloudfront.net}
       TMS_API_KEY: ${TMS_API_KEY:-}

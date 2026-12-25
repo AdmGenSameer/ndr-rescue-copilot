@@ -4,7 +4,30 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+
+def _normalize_live_tms_aliases(data: Any) -> Any:
+    """Map live TMS sandbox aliases (brand, customer.preferred_language) onto canonical fields."""
+    if not isinstance(data, dict):
+        return data
+
+    normalized = dict(data)
+    brand_name = normalized.get("brand_name")
+    if (brand_name is None or (isinstance(brand_name, str) and not brand_name.strip())) and normalized.get("brand"):
+        raw_brand = normalized["brand"]
+        if isinstance(raw_brand, str) and raw_brand.strip():
+            normalized["brand_name"] = raw_brand.strip()
+
+    preferred_lang = normalized.get("preferred_language")
+    if preferred_lang is None or (isinstance(preferred_lang, str) and not preferred_lang.strip()):
+        customer = normalized.get("customer")
+        if isinstance(customer, dict):
+            nested_lang = customer.get("preferred_language")
+            if isinstance(nested_lang, str) and nested_lang.strip():
+                normalized["preferred_language"] = nested_lang.strip()
+
+    return normalized
 
 
 class TmsNdrEvent(BaseModel):
@@ -29,6 +52,11 @@ class TmsNdrEvent(BaseModel):
     preferred_language: str | None = None
     item_summary: str | None = None
     status: str = "open"
+
+    @model_validator(mode="before")
+    @classmethod
+    def _map_live_aliases(cls, data: Any) -> Any:
+        return _normalize_live_tms_aliases(data)
 
 
 class TmsNdrPage(BaseModel):
@@ -67,6 +95,11 @@ class TmsShipment(BaseModel):
     opted_out: bool = False
     scheduled_reattempt: dict[str, Any] | None = None
     timeline: list[dict[str, Any]] = Field(default_factory=list)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _map_live_aliases(cls, data: Any) -> Any:
+        return _normalize_live_tms_aliases(data)
 
 
 class TmsPincodeResult(BaseModel):

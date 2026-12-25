@@ -109,7 +109,8 @@ Dokploy already manages **Traefik**, automatic **Let's Encrypt HTTPS**, and **We
 | Variable | Default | Description |
 |---|---|---|
 | `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` | `dellivery` | PostgreSQL 16 credentials used by `postgres` and default `DATABASE_URL`. |
-| `DATABASE_URL` | `postgresql+asyncpg://...@postgres:5432/dellivery` | Async SQLAlchemy connection string. |
+| `DATABASE_URL` | `postgresql+asyncpg://...@localhost:5432/dellivery` | Async SQLAlchemy connection string for local host runs (`pytest`, eval CLI). |
+| `DOCKER_DATABASE_URL` | `postgresql+asyncpg://...@postgres:5432/dellivery` | Optional override for container `DATABASE_URL` (e.g., external managed Postgres on Dokploy). Keeps `.env`'s `@localhost` URL from breaking Compose. |
 | `DATA_ENCRYPTION_KEY` | _(required)_ | Fernet key encrypting per-tenant `tms_api_key` at rest. |
 | `TMS_BASE_URL` | `https://d2fx6o52qv8n2b.cloudfront.net` | Dellivery TMS API base URL. |
 | `TMS_API_KEY` | `""` | Default tenant API key for background polling and webhooks. |
@@ -161,7 +162,10 @@ Gated **solely** by `ENABLE_EVAL_HOOKS=true` (returns `404` when `false`; does *
 Run against the deterministic offline/fake-TMS suite or a live model via environment config:
 
 ```bash
-uv run --directory backend --python 3.12 python ../eval/run_eval.py
+uv run --directory backend --python 3.12 python ../eval/run_eval.py \
+  --dataset ../1797841775583-dellivery_pack_v1.1/sample_conversations.jsonl \
+  --output ../eval/latest_report.json
+# Optional flags: --live (real TEXT_LLM_MODEL calls), --flaky (inject TMS faults)
 ```
 
 Writes `eval/latest_report.json` (gitignored), displayed in the Ops Console at `/eval` (`GET /api/eval-report`).

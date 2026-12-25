@@ -985,3 +985,46 @@ async def test_mask_write_result_redacts_top_level_extra_pii_and_aliases(
     finally:
         await _cleanup_buckets(factory, [tenant_hash])
         await engine.dispose()
+
+
+def test_live_tms_aliases_map_brand_and_nested_preferred_language() -> None:
+    """TmsNdrEvent and TmsShipment map live TMS brand and customer.preferred_language aliases."""
+    from app.tms.schemas import TmsNdrEvent, TmsShipment
+
+    ndr = TmsNdrEvent.model_validate(
+        {
+            "ndr_id": "NDRS-LIVE-1",
+            "awb": "DLVS-LIVE-1",
+            "brand": "Wakefit",
+            "reason_code": "CUSTOMER_NOT_REACHABLE",
+            "customer": {"name": "Test User", "phone": "9167021521", "preferred_language": "en"},
+        }
+    )
+    assert ndr.brand_name == "Wakefit"
+    assert ndr.preferred_language == "en"
+
+    # Explicit canonical values take precedence over aliases.
+    ndr_explicit = TmsNdrEvent.model_validate(
+        {
+            "ndr_id": "NDRS-LIVE-2",
+            "awb": "DLVS-LIVE-2",
+            "brand_name": "boAt",
+            "brand": "Wakefit",
+            "preferred_language": "ta",
+            "reason_code": "DOOR_LOCKED",
+            "customer": {"preferred_language": "en"},
+        }
+    )
+    assert ndr_explicit.brand_name == "boAt"
+    assert ndr_explicit.preferred_language == "ta"
+
+    shipment = TmsShipment.model_validate(
+        {
+            "awb": "DLVS-LIVE-3",
+            "status": "NDR",
+            "brand": "Snitch",
+            "customer": {"preferred_language": "hinglish"},
+        }
+    )
+    assert shipment.brand_name == "Snitch"
+    assert shipment.preferred_language == "hinglish"
