@@ -19,6 +19,7 @@ from app.api.eval_routes import router as eval_router
 from app.api.ops_routes import router as ops_router
 from app.api.webhook_routes import router as webhook_router
 from app.api.ws_hub import ConnectionManager, router as ws_router
+from app.voice.gemini_live import router as voice_router
 from app.core.config import Settings, get_settings
 from app.core.db import get_db, get_session_factory
 from app.core.logging import configure_logging, scrub_pii
@@ -116,6 +117,7 @@ def create_app(
     application.include_router(webhook_router)
     application.include_router(ops_router)
     application.include_router(ws_router)
+    application.include_router(voice_router)
 
     return application
 
