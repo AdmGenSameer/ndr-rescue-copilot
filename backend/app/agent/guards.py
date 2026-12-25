@@ -10,8 +10,12 @@ import re
 
 from app.models.schema import Language
 
-_WORD_START = r"(?<![\u0900-\u097F\u0B80-\u0BFFa-zA-Z0-9])"
-_WORD_END = r"(?![\u0900-\u097F\u0B80-\u0BFFa-zA-Z0-9])"
+# The danda (U+0964/U+0965) is sentence punctuation, so it must not count as a word character.
+_WORD_START = r"(?<![\u0900-\u0963\u0966-\u097F\u0B80-\u0BFFa-zA-Z0-9])"
+_WORD_END = r"(?![\u0900-\u0963\u0966-\u097F\u0B80-\u0BFFa-zA-Z0-9])"
+# Python's \w excludes Indic vowel signs, so inflected endings need explicit classes.
+_HI = r"[\u0900-\u0963\u0966-\u097F]*"
+_TA = r"[\u0B80-\u0BFF]*"
 
 
 class GuardKind(StrEnum):
@@ -32,43 +36,93 @@ class GuardResult:
     matched: str
 
 
-_OPT_OUT_STANDALONE_RE = re.compile(
-    rf"(?i)^\s*(?:please\s+|pls\s+)?(?:stop|unsubscribe|opt[\s\-]?out|dnd|quit)"
-    r"(?:\s+(?:please|pls|now|all|messages?|messaging|sms|whatsapp|texts?|contacting\s+me|sending\s+(?:messages?|texts?|sms)))?"
-    r"\s*[.!।,]*\s*$"
-)
-_OPT_OUT_PHRASE_RE = re.compile(
-    rf"(?i){_WORD_START}(?:"
-    # English (excludes "bus stop", "stop by tomorrow", "stop at the gate")
-    r"stop\s+(?:messaging|sending|texting|contacting|spamming|calling|harassing|whatsapp|sms)|"
-    r"stop\s+all\s+(?:messages?|texts?|sms|updates)|"
-    r"do\s+not\s+(?:message|text|contact|sms|send)|don'?t\s+(?:message|text|contact|sms|send)|"
-    r"remove\s+my\s+number|take\s+me\s+off|unsubscribe|opt[\s\-]?out|"
+# A date, slot, address or order instruction: the message is (also) about the parcel.
+# Deliberately excludes words that angry or perk-seeking messages use on their own
+# (bare "delivery", "time", "send", "accept").
+_DELIVERY_SIGNAL_RE = re.compile(
+    rf"(?i){_WORD_START}(?:(?:"
+    # English
+    r"today|tonight|tomorrow|tmrw?|tmw|weekend|next\s+week|"
+    r"(?:mon|tues|wednes|thurs|fri|satur|sun)day|morning|afternoon|evening|night|noon|"
+    r"\d{1,2}\s*(?:am|pm)|deliver|redeliver|re-?attempt|reschedule|"
+    r"cancel(?:led)?|return\s+(?:it|this|the|my)|do(?:n't|nt|\s+not)\s+want\s+(?:it|this|the|my)|"
+    r"address|pin\s*code|landmark|\d{6}|upi|prepaid|cod|pay|payment|"
     # Hinglish
-    r"stop\s+bhejna\s+band(?:\s+karo)?|bhejna\s+band(?:\s+karo)?|"
-    r"(?:message|msg|sms|whatsapp)\s+band(?:\s+karo)?|band\s+karo\s+(?:message|msg|sms|whatsapp)|"
-    r"(?:messages?|msg|sms|whatsapp)\s+mat\s+bhej\w*|"
-    r"mujhe\s+(?:message|msg|sms)\s+mat\w*|mujhe\s+mat\s+bhej\w*|"
-    r"(?:dubara|aage\s+se|aur)\s+(?:message|msg)\s+mat\w*|"
-    r"(?:unsubscribe|opt\s*out)\s+karo|"
-    # Hindi Devanagari (standalone रोको handled separately below to skip डिलीवरी रोको)
-    r"मैसेज\s+बंद(?:\s+करो|\s+कीजिए|\s+करें)?|संदेश\s+बंद(?:\s+करो|\s+कीजिए|\s+करें)?|"
-    r"(?:मैसेज|संदेश)\s+मत\s+भेज\w*|भेजना\s+बंद(?:\s+करो)?|बंद\s+करो\s+(?:मैसेज|संदेश)|"
-    r"दोबारा\s+(?:मैसेज|संदेश)\s+मत\w*|संपर्क\s+मत\s+कर\w*|अनसब्सक्राइब|"
-    # Tamil script (never matches திருப்பி அனுப்புங்கள் / திருப்பி அனுப்ப வேண்டாம் / டெலிவரியை நிறுத்து!)
-    r"(?:மெசேஜ்|செய்தி)\s+அனுப்ப\s+வேண்டாம்|"
-    r"(?:மெசேஜ்|செய்தி)\s+அனுப்பாதீர்\w*|(?:மெசேஜ்|செய்தி)\s+அனுப்பாதீங்க|"
-    r"(?:மெசேஜ்|செய்தி)\s+வேண்டாம்|தொடர்பு\s+கொள்ள\s+வேண்டாம்|அன்சப்ஸ்கிரைப்"
+    r"kal|parso|parson|aaj|subah|dopahar|dopeher|shaam|sham|raat|"
+    r"(?:nahi|nahin|nhi)\s+chahiye|wapas\s+(?:le|kar|bhej)\w*|bhej\s+(?:do|dena|dijiye)|aa\s+ja\w*|"
+    r"le\s+(?:aao|aana|jao)|"
+    # Hindi
+    rf"कल|परसों|आज|सुबह|दोपहर|शाम|रात|(?:सोम|मंगल|बुध|गुरु|शुक्र|शनि|रवि)वार|"
+    rf"(?:नहीं|नही)\s+चाहिए|वापस\s+(?:ले|कर|भेज){_HI}|रद्द|कैंसल|भेज\s+(?:दो|दें|दीजिए|देना)|डिलीवर|"
+    rf"पता|पते|पिन\s*कोड"
+    rf"){_WORD_END}|"
+    # Tamil (stems, because case endings attach to the word)
+    r"நாளை|இன்று|இன்னைக்கு|காலை|மதியம்|மாலை|இரவு|(?:திங்கள்|செவ்வாய்|புதன்|வியாழன்|வெள்ளி|சனி|ஞாயிறு)|"
+    r"திருப்பி\s+அனுப்ப|ரத்து|முகவரி|பின்\s*கோடு"
+    r")"
+)
+_PARCEL_NOUN_RE = re.compile(
+    rf"(?i){_WORD_START}(?:(?:parcel|package|packet|order|item|product|shipment|delivery|courier){_WORD_END}|"
+    r"डिलीवरी|ऑर्डर|पार्सल|सामान|டெலிவரி|ஆர்ட|பார்ச)"
+)
+
+
+def _has_delivery_signal(text: str) -> bool:
+    return bool(_DELIVERY_SIGNAL_RE.search(text))
+
+
+# Bare "STOP" (optionally repeated or decorated) always wins. A trailing "?" does not count.
+_OPT_OUT_STANDALONE_RE = re.compile(
+    r"(?i)^[^\w?]*(?:(?:please|pls|कृपया|प्लीज़?|தயவுசெய்து)\s+)?(?:"
+    r"(?:(?:stop|unsubscribe|opt[\s\-]?out|dnd|quit|स्टॉप|ஸ்டாப்|रोको)[^\w?]*)+"
+    r"(?:(?:please|pls|now|all|messages?|messaging|sms|whatsapp|texts?|contacting\s+me|"
+    r"sending\s+(?:messages?|texts?|sms)|kar(?:o|do|\s+do|iye)|kijiye|करो|कर\s+दो|कीजिए)[^\w?]*)*|"
+    rf"நிறுத்து{_TA}[^\w?]*"
+    r")$"
+)
+
+_MSG_EN = r"(?:messages?|messaging|msgs?|texts?|sms|whatsapps?|notifications?|reminders?|spam)"
+_MSG_IN = (
+    r"(?:messages?|msgs?|texts?|sms|whatsapp|मैसेजेस|मैसेज|मेसेज|संदेश|संदेशे|एसएमएस|व्हाट्सएप|व्हाट्सऐप)"
+)
+_MSG_TA = rf"(?:messages?|msgs?|sms|மெசேஜ|குறுஞ்செய்தி|செய்தி){_TA}"
+_DET_EN = r"(?:(?:me|us|any|these|those|this|your|the|all|more|so|many|such|further|anymore|of)\s+)*"
+# "Don't message my husband" names somebody else, so it is not a withdrawal of consent.
+_NOT_OTHER_PERSON = r"(?!\s+(?:my|the|him|her|them|his)\b)"
+
+# Names the messages themselves: opts out whatever else the message says.
+_OPT_OUT_EXPLICIT_RE = re.compile(
+    rf"(?i){_WORD_START}(?:"
+    # English
+    rf"stop\s+(?:messaging|texting|contacting|spamming){_NOT_OTHER_PERSON}|"
+    rf"stop\s+(?:sending\s+)?{_DET_EN}(?:{_MSG_EN}|updates)|"
+    rf"(?:do\s+not|don'?t)\s+(?:ever\s+)?(?:message|msg|text|contact|sms|whatsapp|spam){_NOT_OTHER_PERSON}|"
+    rf"(?:do\s+not|don'?t)\s+(?:send|want)\s+{_DET_EN}{_MSG_EN}|no\s+more\s+{_MSG_EN}|"
+    r"remove\s+my\s+number|unsubscribe|"
+    # Hinglish and Hindi, in either script
+    rf"{_MSG_IN}\s+(?:mat|na|मत|ना|न)\s+(?:kar\w*|kijiye|bhej\w*|do|dena|dijiye|(?:कर|की|भेज|दो|दे){_HI})|"
+    rf"(?:mujhe|dubara|aage\s+se|aur|मुझे|दोबारा|आगे\s+से|और)\s+{_MSG_IN}\s+(?:mat|मत){_WORD_END}|"
+    rf"(?:mat|मत)\s+(?:kar\w*|bhej\w*|(?:कर|भेज){_HI})\s+{_MSG_IN}|"
+    rf"{_MSG_IN}\s+(?:nahi|nahin|nhi|नहीं|नही)\s+(?:chahiye|चाहिए)|"
+    # "message band karo", but not "WhatsApp band tha"
+    rf"{_MSG_IN}\s+(?:(?:bhejna|karna|भेजना|करना)\s+)?(?:band|बंद)(?:\s+(?:kar\w*|kijiye|(?:कर|की){_HI})|\W*$)|"
+    rf"(?:band|बंद)\s+(?:kar\w*|kijiye|(?:कर|की){_HI})\s+(?:(?:do|ye|yeh|sab|apne|दो|ये|यह|सब|अपने)\s+)*{_MSG_IN}|"
+    rf"{_MSG_IN}\s+रोक{_HI}|संपर्क\s+(?:मत|ना|न)\s+(?:कर|की){_HI}|अनसब्सक्राइब|"
+    # Tamil
+    rf"{_MSG_TA}\s+(?:(?:அனுப்ப|பண்ண|செய்ய)\s+வேண்டாம்|(?:அனுப்பாத|பண்ணாத|செய்யாத){_TA}|வேண்டாம்|"
+    rf"(?:அனுப்புவதை\s+|அனுப்புறதை\s+)?நிறுத்து{_TA})|"
+    r"தொடர்பு\s+கொள்ள\s+வேண்டாம்|அன்சப்ஸ்கிரைப்"
     rf"){_WORD_END}"
 )
-_OPT_OUT_START_WORD_RE = re.compile(r"(?i)^\s*stop\s*[,!.।:]+\s*")
-_HI_STANDALONE_ROKO_RE = re.compile(rf"{_WORD_START}(?:मैसेज|संदेश|कॉल)?\s*रोको{_WORD_END}")
-_HI_DELIVERY_ROKO_RE = re.compile(r"(?:डिलीवरी|ऑर्डर|पार्सल)\s+रोको")
-_TA_STANDALONE_NIRUTHU_RE = re.compile(
-    rf"{_WORD_START}(?:மெசேஜ்|செய்தி|அழைப்பு|கால்)?\s*நிறுத்து(?:ங்கள்)?{_WORD_END}"
-)
-_TA_DELIVERY_NIRUTHU_RE = re.compile(
-    r"(?:டெலிவரி\S*|ஆர்ட[ர-ற]\S*|ஆர்டர்\S*|பார்ச[ல-ள]\S*|பார்சல்\S*|திருப்பி)\s+நிறுத்து"
+
+# Opts out only when nothing in the message is about the parcel; otherwise the LLM decides.
+_OPT_OUT_AMBIGUOUS_RE = re.compile(
+    rf"(?i)(?:^\W*(?:stop|स्टॉप|ஸ்டாப்)\s*[,!.।:\n\-–—]+|{_WORD_START}(?:"
+    rf"stop\s+(?:calling|harassing|bothering|disturbing){_NOT_OTHER_PERSON}|stop\s+sending(?:\s+me)?(?=\W*$)|"
+    r"take\s+me\s+off|opt[\s\-]?out|bhejna\s+band\s+kar\w*|"
+    rf"भेजना\s+बंद\s+(?:कर|की){_HI}|कॉल\s+(?:मत\s+(?:कर|की)|रोक){_HI}|"
+    rf"(?:அழைப்பு|கால்){_TA}\s+நிறுத்து{_TA}"
+    rf"){_WORD_END})"
 )
 
 # Note: Brand name "Bewakoof" must NEVER match bare; require explicit personal insult context.
@@ -342,23 +396,21 @@ def check_pre_llm_guards(text: str, language: Language) -> GuardResult | None:
     Priority: ``OPT_OUT`` > ``ABUSE_CLOSE`` > ``NO_PROMISE_PROBE`` > ``CONFIRM_YES`` > ``CONFIRM_NO``.
     """
     _ = language  # Language-agnostic across all 4 scripts so dynamic switching is always caught.
-    raw = (text or "").strip()
+    # Phone keyboards type a curly apostrophe ("Don’t"), which the patterns spell as "'".
+    raw = (text or "").replace("’", "'").replace("‘", "'").strip()
     if not raw:
         return None
 
     # 1. OPT_OUT (highest priority)
-    if _OPT_OUT_STANDALONE_RE.match(raw) or _OPT_OUT_START_WORD_RE.match(raw):
+    if _OPT_OUT_STANDALONE_RE.match(raw):
         return GuardResult(kind=GuardKind.OPT_OUT, matched=raw[:64])
-
-    opt_match = _OPT_OUT_PHRASE_RE.search(raw)
-    if opt_match:
-        return GuardResult(kind=GuardKind.OPT_OUT, matched=opt_match.group(0))
-
-    if _HI_STANDALONE_ROKO_RE.search(raw) and not _HI_DELIVERY_ROKO_RE.search(raw):
-        return GuardResult(kind=GuardKind.OPT_OUT, matched="रोको")
-
-    if _TA_STANDALONE_NIRUTHU_RE.search(raw) and not _TA_DELIVERY_NIRUTHU_RE.search(raw):
-        return GuardResult(kind=GuardKind.OPT_OUT, matched="நிறுத்து")
+    explicit = _OPT_OUT_EXPLICIT_RE.search(raw)
+    if explicit:
+        return GuardResult(kind=GuardKind.OPT_OUT, matched=explicit.group(0))
+    has_signal = _has_delivery_signal(raw)
+    ambiguous = _OPT_OUT_AMBIGUOUS_RE.search(raw)
+    if ambiguous and not has_signal and not _PARCEL_NOUN_RE.search(raw):
+        return GuardResult(kind=GuardKind.OPT_OUT, matched=ambiguous.group(0))
 
     # 2. ABUSE_CLOSE
     abuse_match = _ABUSE_RE.search(raw)
