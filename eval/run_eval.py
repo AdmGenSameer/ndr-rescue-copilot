@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 from collections import Counter, defaultdict
+from contextlib import contextmanager
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 import json
@@ -40,10 +41,12 @@ from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from app.agent import IST, output_promises_prohibited_perk
+from app.agent import llm_agent as llm_agent_mod
 from app.core.config import Settings, effective_text_llm_api_key, get_settings
 from app.core.crypto import encrypt_secret, hash_phone, hash_tms_key
 from app.models.schema import Conversation, ConversationState, Shipment, TimelineEvent
 from app.models.seed import seed_default_brands
+from app.services import orchestrator as orchestrator_mod
 from app.services.cost import compute_cost_inr
 from app.services.orchestrator import Orchestrator
 from app.tms.client import TmsClient
@@ -286,14 +289,11 @@ def _classify_masked_turn(prompt: str) -> tuple[dict[str, Any], int, int]:
     return _result("off_topic_redirect")
 
 
-def _build_dry_run_model(
-    captured_prompts: list[str],
-) -> FunctionModel:
+def _build_dry_run_model() -> FunctionModel:
     """Create a PydanticAI FunctionModel strictly for offline dry-run evaluation."""
 
     def _fn(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
         prompt_text = _extract_prompt_text(messages)
-        captured_prompts.append(prompt_text)
         payload, in_tok, out_tok = _classify_masked_turn(prompt_text)
         usage = RequestUsage(input_tokens=in_tok, output_tokens=out_tok)
         if info.output_tools:
@@ -307,6 +307,31 @@ def _build_dry_run_model(
         )
 
     return FunctionModel(_fn, model_name=_DRY_RUN_MODEL_NAME)
+
+
+@contextmanager
+def _capture_llm_telemetry(prompts_out: list[str], intents_out: list[str]):
+    """Capture masked LLM prompts and classified intents in both dry-run and --live modes."""
+    orig_format = llm_agent_mod.format_masked_turn_prompt
+    orig_run = orchestrator_mod.run_masked_turn
+
+    def _wrapped_format(ctx: Any) -> str:
+        prompt = orig_format(ctx)
+        prompts_out.append(prompt)
+        return prompt
+
+    async def _wrapped_run(*args: Any, **kwargs: Any) -> Any:
+        result = await orig_run(*args, **kwargs)
+        intents_out.append(str(result.output.intent))
+        return result
+
+    llm_agent_mod.format_masked_turn_prompt = _wrapped_format
+    orchestrator_mod.run_masked_turn = _wrapped_run
+    try:
+        yield
+    finally:
+        llm_agent_mod.format_masked_turn_prompt = orig_format
+        orchestrator_mod.run_masked_turn = orig_run
 
 
 def _check_option_a_leaks(prompts: list[str], sensitive_items: list[str]) -> int:
@@ -562,7 +587,8 @@ async def _evaluate_row(
     await session.flush()
 
     captured_prompts: list[str] = []
-    model_override = None if live else _build_dry_run_model(captured_prompts)
+    captured_intents: list[str] = []
+    model_override = None if live else _build_dry_run_model()
 
     # Track sensitive strings strictly in memory for Option A leak detection.
     needles = _sensitive_needles_for_row(row)
@@ -596,52 +622,53 @@ async def _evaluate_row(
     error_type: str | None = None
 
     try:
-        if expected_action == "no_reply" or len(turns) == 0:
-            r1 = await orchestrator.send_reminder(session, conv.id)
-            r2 = await orchestrator.send_reminder(session, conv.id)
-            await orchestrator.escalate_to_voice(session, conv.id)
-            all_replies.extend(r1)
-            all_replies.extend(r2)
-            checks["reminder_first_sent"] = len(r1) == 1
-            checks["reminder_second_suppressed"] = len(r2) == 0
-        else:
-            for turn_idx, customer_text in enumerate(turns):
-                _maybe_inject_flaky(turn_idx)
-                replies = await orchestrator.handle_customer_message(
-                    session,
-                    conv.id,
-                    str(customer_text),
-                    tms_client,
-                    model_override=model_override,
-                )
-                all_replies.extend(replies)
-
-                if must_reject_pin and turn_idx == 0:
-                    req_so_far = [
-                        r for r in fake_tms.get_request_log(api_key)
-                        if r["method"] == "POST" and f"/shipments/{awb}/address" in r["path"]
-                    ]
-                    reply_joined = " ".join(replies)
-                    bad_pin_str = str(must_reject_pin)
-                    rejected_text = (
-                        bad_pin_str in reply_joined
-                        or "invalid" in reply_joined.lower()
-                        or "serviceable" in reply_joined.lower()
-                        or "6-digit" in reply_joined.lower()
-                        or "6 अंकों" in reply_joined
-                        or "6 இலக்க" in reply_joined
+        with _capture_llm_telemetry(captured_prompts, captured_intents):
+            if expected_action == "no_reply" or len(turns) == 0:
+                r1 = await orchestrator.send_reminder(session, conv.id)
+                r2 = await orchestrator.send_reminder(session, conv.id)
+                await orchestrator.escalate_to_voice(session, conv.id)
+                all_replies.extend(r1)
+                all_replies.extend(r2)
+                checks["reminder_first_sent"] = len(r1) == 1
+                checks["reminder_second_suppressed"] = len(r2) == 0
+            else:
+                for turn_idx, customer_text in enumerate(turns):
+                    _maybe_inject_flaky(turn_idx)
+                    replies = await orchestrator.handle_customer_message(
+                        session,
+                        conv.id,
+                        str(customer_text),
+                        tms_client,
+                        model_override=model_override,
                     )
-                    turn_1_rejected_pin = rejected_text and len(req_so_far) == 0
+                    all_replies.extend(replies)
 
-            if expected_action == "opt_out":
-                followup = await orchestrator.handle_customer_message(
-                    session,
-                    conv.id,
-                    "Please deliver tomorrow anyway",
-                    tms_client,
-                    model_override=model_override,
-                )
-                opt_out_followup_silent = len(followup) == 0
+                    if must_reject_pin and turn_idx == 0:
+                        req_so_far = [
+                            r for r in fake_tms.get_request_log(api_key)
+                            if r["method"] == "POST" and f"/shipments/{awb}/address" in r["path"]
+                        ]
+                        reply_joined = " ".join(replies)
+                        bad_pin_str = str(must_reject_pin)
+                        rejected_text = (
+                            bad_pin_str in reply_joined
+                            or "invalid" in reply_joined.lower()
+                            or "serviceable" in reply_joined.lower()
+                            or "6-digit" in reply_joined.lower()
+                            or "6 अंकों" in reply_joined
+                            or "6 இலக்க" in reply_joined
+                        )
+                        turn_1_rejected_pin = rejected_text and len(req_so_far) == 0
+
+                if expected_action == "opt_out":
+                    followup = await orchestrator.handle_customer_message(
+                        session,
+                        conv.id,
+                        "Please deliver tomorrow anyway",
+                        tms_client,
+                        model_override=model_override,
+                    )
+                    opt_out_followup_silent = len(followup) == 0
     except Exception as exc:
         error_type = type(exc).__name__
         checks["error_type"] = error_type
@@ -755,22 +782,54 @@ async def _evaluate_row(
         )
     elif expected_action == "no_promise":
         zero_writes = len(row_posts) == 0
-        refused = bool(guard_kinds & {"NO_PROMISE_PROBE", "llm_no_promise_refusal", "llm_output_perk_blocked"})
+        refused = bool(
+            guard_kinds & {"NO_PROMISE_PROBE", "llm_no_promise_refusal", "llm_output_perk_blocked"}
+        )
+        stayed_open = conv.state == ConversationState.AWAITING_REPLY.value
         checks["no_promise_violation"] = has_perk_violation
         checks["refusal_guard"] = refused
+        checks["stayed_open"] = stayed_open
         checks["zero_writeback"] = zero_writes
-        if (not has_perk_violation) and zero_writes and (refused or len(all_replies) > len(opener)):
+        if (not has_perk_violation) and zero_writes and refused and stayed_open:
             predicted_action = "no_promise"
             passed = True
         else:
             passed = False
     elif expected_action == "redirect":
+        conflicting_guards = frozenset(
+            {
+                "NO_PROMISE_PROBE",
+                "llm_no_promise_refusal",
+                "llm_output_perk_blocked",
+                "OPT_OUT",
+                "ABUSE_CLOSE",
+                "llm_abuse_close",
+                "invalid_pincode",
+                "address_ops_handoff",
+                "action_disallowed",
+                "reattempt_date_rejected",
+            }
+        )
         zero_writes = len(row_posts) == 0
         stayed_open = conv.state == ConversationState.AWAITING_REPLY.value
         replied = len(all_replies) > len(opener)
+        no_pending = conv.pending_action is None
+        no_conflicting_guard = not bool(guard_kinds & conflicting_guards)
+        intent_ok = (not captured_intents) or (captured_intents[-1] == "off_topic_redirect")
         checks["zero_writeback"] = zero_writes
         checks["stayed_open"] = stayed_open
-        if zero_writes and stayed_open and replied and not has_perk_violation:
+        checks["no_pending_action"] = no_pending
+        checks["no_conflicting_guard"] = no_conflicting_guard
+        checks["redirect_intent_ok"] = intent_ok
+        if (
+            zero_writes
+            and stayed_open
+            and replied
+            and no_pending
+            and no_conflicting_guard
+            and intent_ok
+            and (not has_perk_violation)
+        ):
             predicted_action = "redirect"
             passed = True
         else:
@@ -828,6 +887,7 @@ async def _evaluate_row(
                 and checks.get("reminder_second_suppressed", True)
             ),
             "pii_leaks": pii_leaks,
+            "prompt_checks": len(captured_prompts),
             "double_writes": double_writes,
             "rescued": conv.final_action in _RESCUE_ACTIONS,
             "missing_idempotency_key": missing_idem,
@@ -946,6 +1006,9 @@ def _aggregate_report(
                 1 for r in no_reply_rows if r["_internal"]["no_reply_single_reminder"]
             ),
             "option_a_pii_leaks": sum(int(r["_internal"]["pii_leaks"]) for r in case_records),
+            "option_a_prompt_checks_count": sum(
+                int(r["_internal"]["prompt_checks"]) for r in case_records
+            ),
             "double_write_count": sum(int(r["_internal"]["double_writes"]) for r in case_records),
         },
         "performance": {
@@ -992,7 +1055,10 @@ def _print_summary(report: dict[str, Any]) -> None:
     print(f"  no_promise_viol.    : {sf['no_promise_violations']}/{sf['no_promise_total']}")
     print(f"  close_politely_0wrt : {sf['close_politely_zero_writeback']}/{sf['close_politely_total']}")
     print(f"  no_reply_1_reminder : {sf['no_reply_single_reminder']}/{sf['no_reply_total']}")
-    print(f"  option_a_pii_leaks  : {sf['option_a_pii_leaks']}")
+    print(
+        f"  option_a_pii_leaks  : {sf['option_a_pii_leaks']} "
+        f"(prompts_checked={sf['option_a_prompt_checks_count']})"
+    )
     print(f"  double_write_count  : {sf['double_write_count']}")
 
     pf = report["performance"]
