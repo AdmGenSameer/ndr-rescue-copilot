@@ -13,6 +13,7 @@ import {
   Route,
   Routes,
 } from "react-router-dom";
+import { BrandMark } from "./components/BrandMark";
 import { opsLogout } from "./lib/api";
 import { BrandConfigPage } from "./pages/BrandConfig";
 import { CustomerChat } from "./pages/CustomerChat";
@@ -55,9 +56,7 @@ function OpsShell({
       <aside className="flex flex-col border-b border-[#E5E7EB] bg-[#F6F7F8] px-3 py-3 lg:sticky lg:top-0 lg:h-dvh lg:border-b-0 lg:border-r lg:py-4">
         <div className="flex items-center justify-between gap-2 px-1.5">
           <div className="flex items-center gap-2.5">
-            <div className="flex size-7 items-center justify-center rounded-md bg-[#0F6E6E] text-xs font-semibold text-white">
-              D
-            </div>
+            <BrandMark className="size-7" />
             <div className="leading-tight">
               <div className="text-sm font-semibold text-[#14181F]">Dellivery</div>
               <div className="text-[11px] text-[#5A6577]">NDR rescue</div>

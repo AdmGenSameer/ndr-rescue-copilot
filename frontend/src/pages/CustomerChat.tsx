@@ -9,6 +9,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { LoginGate } from "../components/LoginGate";
+import { BrandMark } from "../components/BrandMark";
 import {
   ApiError,
   UnauthorizedError,
@@ -248,9 +249,7 @@ export function CustomerChat() {
         <div className="bg-[#075E54] px-4 py-3 text-white shadow-xs">
           <div className="mx-auto flex max-w-4xl items-center justify-between">
             <div className="flex items-center gap-3">
-              <div className="flex h-9 w-9 items-center justify-center rounded-full bg-[#25D366] font-bold text-slate-950">
-                D
-              </div>
+              <BrandMark className="h-9 w-9 ring-1 ring-white/20 rounded-lg" />
               <div>
                 <h1 className="text-sm font-semibold">Dellivery WhatsApp NDR Demo</h1>
                 <p className="text-xs text-emerald-100">
