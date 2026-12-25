@@ -3,31 +3,25 @@ interface BrandMarkProps {
 }
 
 /**
- * Geometric Dellivery NDR Rescue logo mark.
- * Combines a clean "D" parcel frame with a rescue checkmark on a 32x32 grid.
+ * Dellivery geometric brand mark ("Waybill Wing D" on a 48x48 grid).
+ * Uses currentColor and defaults to deep teal (#0F6E6E).
  */
 export function BrandMark({ className = "size-7" }: BrandMarkProps) {
   return (
     <svg
       xmlns="http://www.w3.org/2000/svg"
-      viewBox="0 0 32 32"
+      viewBox="0 0 48 48"
       fill="none"
       aria-hidden="true"
-      className={`shrink-0 ${className}`}
+      className={`shrink-0 text-[#0F6E6E] ${className}`}
     >
-      <rect width="32" height="32" rx="7" fill="#0F6E6E" />
       <path
-        d="M9 8.5H15.2C19.784 8.5 23.5 11.858 23.5 16C23.5 20.142 19.784 23.5 15.2 23.5H9V8.5Z"
-        stroke="#FFFFFF"
-        strokeWidth="2.5"
-        strokeLinejoin="round"
+        fill="currentColor"
+        d="M6 6H26.5C36.165 6 43 12.835 43 22V23.5H33V22C33 17.858 29.866 15 25.5 15H16V33H24.5L19.5 42H6V6Z"
       />
       <path
-        d="M12.8 16.1L14.9 18.2L19 13.9"
-        stroke="#FFFFFF"
-        strokeWidth="2.4"
-        strokeLinecap="round"
-        strokeLinejoin="round"
+        fill="currentColor"
+        d="M30 29H42.5L34.5 42H24.5L30 29Z"
       />
     </svg>
   );
