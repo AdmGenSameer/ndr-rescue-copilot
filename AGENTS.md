@@ -17,7 +17,7 @@ Read [the design spec](docs/superpowers/specs/2026-12-24-dellivery-ndr-rescue-de
 4. **Re-attempt dates:** Must be **today to +3 days in IST (`Asia/Kolkata`)**, **never Sunday** (`weekday() != 6`).
 5. **Address updates:** Reject pincodes not matching `^\d{6}$` **and** verify `GET /v1/pincodes/{pincode}` before confirming or writing.
 6. **Two-turn confirmation:** Always confirm with the customer before executing `reattempt`, `address_update`, `prepaid`, or `rto` write-backs.
-7. **`STOP` opt-out:** Immediately call `POST /v1/shipments/{awb}/opt-out` and permanently block outbound messages within `(tms_key_hash, phone_hash)`.
+7. **`STOP` opt-out:** Immediately call `POST /v1/shipments/{awb}/opt-out` and permanently block outbound messages within `(tms_key_hash, phone_hash)`. Exception: every NDR made with `POST /v1/sandbox/ndr` has the same phone, so shipments created by `/api/eval/*` use a stable per-AWB hash (`eval_phone_hash`) instead. It must stay deterministic (a restarted eval conversation stays blocked) and must never replace the hash on a row created by polling or webhook.
 8. **No promises:** Never promise discounts, refunds, or free delivery.
 9. **Reminders & worker isolation:** Send at most **1 reminder** on silence before voice/ops escalation. `worker.py` must strictly skip `is_eval=true` rows (plus `opted_out=true` and `HUMAN_TAKEOVER`).
 10. **Env-configured models & rates:** Never hardcode model IDs or INR rates. Read `TEXT_LLM_MODEL`, `TEXT_LLM_API_KEY` (falling back to `GEMINI_API_KEY`), `GEMINI_API_KEY`, `VOICE_LIVE_MODEL`, `LLM_INPUT_INR_PER_1M`, `LLM_OUTPUT_INR_PER_1M`, `VOICE_INR_PER_MIN` from environment/settings. Target `< ₹10` per rescued shipment.

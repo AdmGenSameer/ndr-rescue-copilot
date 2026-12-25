@@ -1,5 +1,6 @@
 """TMS webhook ingestion and reusable idempotent shipment upsert helpers."""
 
+import hashlib
 import json
 import logging
 import secrets
@@ -7,7 +8,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import ValidationError
-from sqlalchemy import select
+from sqlalchemy import case, func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -199,6 +200,16 @@ async def ingest_shipment_from_ndr(
     return existing, False
 
 
+def eval_phone_hash(awb: str) -> str:
+    """Opt-out hash for an eval shipment, unique per AWB and the same on every restart.
+
+    Every sandbox-created NDR has the same phone, so hashing the real one would let a
+    STOP in one eval conversation silence all later ones. It must not be random: a
+    restarted conversation has to stay blocked after a STOP.
+    """
+    return hashlib.sha256(f"eval-phone:{awb}".encode("utf-8")).hexdigest()
+
+
 async def upsert_eval_shipment(
     session: AsyncSession,
     event: TmsNdrEvent,
@@ -207,7 +218,11 @@ async def upsert_eval_shipment(
     encryption_key: str,
     tms_api_key: str,
 ) -> Shipment:
-    """Atomically upsert an eval shipment on (tms_key_hash, awb), guarding ndr_id conflicts."""
+    """Atomically upsert an eval shipment on (tms_key_hash, awb), guarding ndr_id conflicts.
+
+    A row created by real ingestion keeps its ``source`` and its real phone hash, so an
+    eval run can never detach a real customer from their opt-out.
+    """
     values = build_shipment_values(
         event,
         tms_key_hash,
@@ -215,7 +230,13 @@ async def upsert_eval_shipment(
         encryption_key=encryption_key,
         tms_api_key=tms_api_key,
     )
-    update_cols = {k: v for k, v in values.items() if k not in {"tms_key_hash", "awb"}}
+    synthetic_hash = eval_phone_hash(event.awb)
+    values["customer_phone_hash"] = synthetic_hash
+    update_cols = {
+        k: v
+        for k, v in values.items()
+        if k not in {"tms_key_hash", "awb", "source", "customer_phone_hash"}
+    }
 
     try:
         async with session.begin_nested():
@@ -224,7 +245,13 @@ async def upsert_eval_shipment(
                 .values(**values)
                 .on_conflict_do_update(
                     index_elements=["tms_key_hash", "awb"],
-                    set_=update_cols,
+                    set_={
+                        **update_cols,
+                        "customer_phone_hash": case(
+                            (Shipment.source == "eval", synthetic_hash),
+                            else_=func.coalesce(Shipment.customer_phone_hash, synthetic_hash),
+                        ),
+                    },
                 )
                 .returning(Shipment.id)
             )
@@ -243,6 +270,8 @@ async def upsert_eval_shipment(
         for key, val in update_cols.items():
             if key != "ndr_id":
                 setattr(existing, key, val)
+        if existing.source == "eval" or not existing.customer_phone_hash:
+            existing.customer_phone_hash = synthetic_hash
         await session.flush()
         return existing
 
