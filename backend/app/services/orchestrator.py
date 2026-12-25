@@ -451,6 +451,11 @@ def _repeat_open_question(
     return outcome
 
 
+def _needs_attention(payload: dict[str, Any]) -> tuple[TimelineActor, str, dict[str, Any]]:
+    """Flag a conversation for the ops desk without taking it over."""
+    return TimelineActor.SYSTEM, "needs_attention", payload
+
+
 def _state_after_side_reply(snap: _TurnSnapshot) -> str | None:
     """Keep an open confirmation open; otherwise the conversation waits for a reply."""
     if snap.state == ConversationState.AWAITING_CONFIRMATION.value:
@@ -1579,11 +1584,34 @@ class Orchestrator:
             latest_customer_message_masked=snap.body_masked,
         )
 
-        llm_res = await run_masked_turn(
-            turn_ctx,
-            model_override=model_override,
-            settings=self.settings,
-        )
+        try:
+            llm_res = await run_masked_turn(
+                turn_ctx,
+                model_override=model_override,
+                settings=self.settings,
+            )
+        except Exception as exc:
+            # Not HUMAN_TAKEOVER: that state is silent, so one hiccup would mute the chat.
+            logger.error(
+                "llm_turn_fallback conv_id=%s awb=%s error_type=%s",
+                snap.conv_id,
+                snap.awb,
+                type(exc).__name__,
+            )
+            reply = render_template("temporary_trouble", snap.language)
+            return _repeat_open_question(
+                snap,
+                snap.language,
+                _TurnOutcome(
+                    reply_text=reply,
+                    reply_masked=reply,
+                    new_state=_state_after_side_reply(snap),
+                    language=snap.language,
+                    timeline_events=[
+                        _needs_attention({"kind": "llm_failure", "error_type": type(exc).__name__})
+                    ],
+                ),
+            )
         output = llm_res.output
 
         # Keep script-locked Hindi/Tamil over model misdetection; otherwise accept model language.

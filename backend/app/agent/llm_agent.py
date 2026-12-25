@@ -1,5 +1,6 @@
 """Model-agnostic PydanticAI agent builder for Option A PII-masked NDR turns."""
 
+import asyncio
 from dataclasses import dataclass
 import inspect
 import logging
@@ -7,6 +8,7 @@ import time
 from typing import Any
 
 from pydantic_ai import Agent
+from pydantic_ai.exceptions import ModelHTTPError, UserError
 from pydantic_ai.models import Model, infer_model, parse_model_id
 from pydantic_ai.providers import infer_provider, infer_provider_class
 
@@ -20,6 +22,9 @@ logger = logging.getLogger(__name__)
 _PROVIDER_PREFIX_ALIASES: dict[str, str] = {
     "google-gla": "google",
 }
+
+_MAX_ATTEMPTS = 2
+_RETRY_DELAY_SECONDS = 0.5
 
 SYSTEM_PROMPT = """You are a warm, respectful, and supportive delivery coordinator for Dellivery helping Indian COD shoppers receive or manage their order smoothly over WhatsApp chat.
 
@@ -169,13 +174,24 @@ def format_masked_turn_prompt(ctx: MaskedTurnContext) -> str:
     return scrub_pii(prompt)
 
 
+def _is_worth_retrying(exc: Exception) -> bool:
+    """A rejected key or request fails the same way again; anything else may be transient."""
+    if isinstance(exc, ModelHTTPError):
+        return exc.status_code in (408, 429) or exc.status_code >= 500
+    return not isinstance(exc, UserError)
+
+
 async def run_masked_turn(
     ctx: MaskedTurnContext,
     *,
     model_override: Model | str | None = None,
     settings: Settings | None = None,
 ) -> LlmCallResult:
-    """Invoke the PydanticAI agent on strictly masked context and record token telemetry."""
+    """Invoke the PydanticAI agent on strictly masked context and record token telemetry.
+
+    Each attempt is cut off after ``LLM_TIMEOUT_SECONDS`` and a transient failure is retried once.
+    """
+    cfg = settings or get_settings()
     model, model_label = resolve_model(model_override=model_override, settings=settings)
     agent: Agent[None, AgentTurnResult] = Agent(
         model,
@@ -185,19 +201,25 @@ async def run_masked_turn(
     )
     prompt = format_masked_turn_prompt(ctx)
 
-    started = time.perf_counter()
-    try:
-        result = await agent.run(prompt)
-    except Exception as exc:
-        elapsed_ms = round((time.perf_counter() - started) * 1000, 1)
-        logger.warning(
-            "llm_turn_failed awb=%s model=%s error_type=%s duration_ms=%s",
-            ctx.awb,
-            model_label,
-            type(exc).__name__,
-            elapsed_ms,
-        )
-        raise
+    for attempt in range(1, _MAX_ATTEMPTS + 1):
+        started = time.perf_counter()
+        try:
+            async with asyncio.timeout(cfg.LLM_TIMEOUT_SECONDS):
+                result = await agent.run(prompt)
+            break
+        except Exception as exc:
+            logger.warning(
+                "llm_turn_failed awb=%s model=%s attempt=%d/%d error_type=%s duration_ms=%s",
+                ctx.awb,
+                model_label,
+                attempt,
+                _MAX_ATTEMPTS,
+                type(exc).__name__,
+                round((time.perf_counter() - started) * 1000, 1),
+            )
+            if attempt == _MAX_ATTEMPTS or not _is_worth_retrying(exc):
+                raise
+        await asyncio.sleep(_RETRY_DELAY_SECONDS)
 
     elapsed_ms = round((time.perf_counter() - started) * 1000, 1)
     usage = result.usage

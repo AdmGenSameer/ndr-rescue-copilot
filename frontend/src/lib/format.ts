@@ -88,6 +88,7 @@ export const EVENT_LABELS: Record<string, string> = {
   message_sent: "Message sent",
   message_received: "Message received",
   guard_triggered: "Safety guard triggered",
+  needs_attention: "Needs attention",
   pincode_checked: "Pincode checked",
   confirmation_requested: "Confirmation requested",
   tms_write_attempted: "TMS write attempted",

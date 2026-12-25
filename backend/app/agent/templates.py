@@ -262,6 +262,25 @@ TEMPLATES: dict[str, dict[Language, str]] = {
             "சரியான 6 இலக்க பின்கோடைச் சரிபார்த்துப் பகிர முடியுமா?"
         ),
     },
+    "temporary_trouble": {
+        Language.EN: (
+            "Sorry, I couldn't read your message just now because of a technical problem on our "
+            "side. Nothing on your order has changed. Could you send it again in a minute?"
+        ),
+        Language.HINGLISH: (
+            "Maaf kijiye ji, humari taraf se ek technical dikkat ki wajah se aapka message abhi "
+            "samajh nahi paaya. Aapke order mein koi badlaav nahi hua hai. Kripya ek minute baad "
+            "dobara bhej dein?"
+        ),
+        Language.HI: (
+            "माफ़ कीजिए जी, हमारी तरफ़ की एक तकनीकी दिक्कत के कारण आपका संदेश अभी समझ नहीं पाया। "
+            "आपके ऑर्डर में कोई बदलाव नहीं हुआ है। कृपया एक मिनट बाद दोबारा भेज दें?"
+        ),
+        Language.TA: (
+            "மன்னிக்கவும், எங்கள் தரப்பு தொழில்நுட்பக் கோளாறால் உங்கள் செய்தியை இப்போது படிக்க "
+            "முடியவில்லை. உங்கள் ஆர்டரில் எந்த மாற்றமும் இல்லை. ஒரு நிமிடம் கழித்து மீண்டும் அனுப்ப முடியுமா?"
+        ),
+    },
     "nothing_changed_yet": {
         Language.EN: (
             "Just to be clear, I haven't changed anything on your order ({awb}) yet. Would you like "
