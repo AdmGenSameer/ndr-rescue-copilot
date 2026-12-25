@@ -28,7 +28,7 @@ class ReattemptProposal(BaseModel):
         default=None,
         description=(
             "Relative day offset from today_ist (0=today, 1=tomorrow, 2=day after, 3=+3 days). "
-            "Null if not specified."
+            "Null unless the customer names a day: never assume tomorrow."
         ),
     )
     date: str | None = Field(
@@ -116,5 +116,7 @@ class MaskedTurnContext(BaseModel):
     today_ist: str
     today_weekday_ist: str
     pending_action_summary: str | None = None
+    # A date or slot already given for a re-attempt that isn't complete enough to confirm.
+    held_delivery_request: str | None = None
     recent_history: list[dict[str, str]] = Field(default_factory=list)
     latest_customer_message_masked: str

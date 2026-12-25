@@ -298,6 +298,24 @@ TEMPLATES: dict[str, dict[Language, str]] = {
             "அதற்குப் பதிலாக {suggested_date} உங்களுக்கு வசதியாக இருக்குமா?"
         ),
     },
+    "ask_delivery_day": {
+        Language.EN: (
+            "Which day would you like the delivery{slot_clause}? We can deliver between {today} "
+            "and {max_date}, except Sunday."
+        ),
+        Language.HINGLISH: (
+            "Aap delivery{slot_clause} kis din chahte hain ji? Hum {today} se {max_date} ke beech "
+            "(Sunday chhodkar) delivery kar sakte hain."
+        ),
+        Language.HI: (
+            "आप डिलीवरी{slot_clause} किस दिन चाहते हैं जी? हम {today} से {max_date} के बीच "
+            "(रविवार छोड़कर) डिलीवरी कर सकते हैं।"
+        ),
+        Language.TA: (
+            "எந்த நாளில் டெலிவரி{slot_clause} வேண்டும்? {today} முதல் {max_date} வரை "
+            "(ஞாயிறு தவிர) டெலிவரி செய்ய முடியும்."
+        ),
+    },
     "confirm_reattempt": {
         Language.EN: (
             "Got it! Shall I go ahead and schedule delivery for {date} during the {slot_label} slot? "

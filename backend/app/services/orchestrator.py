@@ -31,9 +31,11 @@ from app.agent import (
     redact_for_llm,
     render_template,
     resolve_reattempt_date,
+    slot_only_reply,
     validate_slot,
 )
 from app.agent.llm_agent import run_masked_turn
+from app.agent.validators import MAX_REATTEMPT_DAYS
 from app.agent.schemas import MaskedTurnContext
 from app.core.config import Settings, get_settings
 from app.core.crypto import decrypt_secret
@@ -237,6 +239,32 @@ def _extract_address_partial(pending: dict[str, Any] | None) -> dict[str, Any] |
     if isinstance(pending, dict) and pending.get("action") == "address_partial":
         return deepcopy(pending)
     return None
+
+
+def _held_reattempt(
+    state: str, pending: dict[str, Any] | None
+) -> tuple[str | None, str | None]:
+    """Return the ``(date, slot)`` already given for a re-attempt that isn't written yet."""
+    if isinstance(pending, dict) and (
+        pending.get("action") == "reattempt_partial"
+        or (pending.get("action") == "reattempt" and _is_confirmable_pending(state, pending))
+    ):
+        return pending.get("date"), pending.get("slot")
+    return None, None
+
+
+def _is_reattempt_partial(pending: dict[str, Any] | None) -> bool:
+    return isinstance(pending, dict) and pending.get("action") == "reattempt_partial"
+
+
+def _summarize_held_request(pending: dict[str, Any] | None) -> str | None:
+    if not _is_reattempt_partial(pending):
+        return None
+    assert pending is not None
+    return (
+        f"date {pending.get('date') or 'not chosen yet'}, "
+        f"slot {pending.get('slot') or 'not chosen yet'}"
+    )
 
 
 def _mask_pending_action(pending: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -453,6 +481,127 @@ def _prefix_perk_refusal(outcome: _TurnOutcome, fallback_language: Language) -> 
     masked = outcome.reply_masked if outcome.reply_masked is not None else scrub_pii(outcome.reply_text)
     outcome.reply_text = f"{refusal} {outcome.reply_text}"
     outcome.reply_masked = f"{refusal} {masked}"
+
+
+def _reattempt_outcome(
+    snap: _TurnSnapshot,
+    language: Language,
+    *,
+    now: datetime,
+    day_offset: int | None = None,
+    explicit_date: str | None = None,
+    slot: str | None = None,
+    perk_asked: bool = False,
+) -> _TurnOutcome:
+    """Turn what the customer said about a re-attempt into a confirmation or the missing question.
+
+    A part they didn't mention comes from the request still open, if there is one.
+    """
+    if "reattempt" not in snap.allowed_actions:
+        reply = _disallowed_action_reply(language, "reattempt", snap.allowed_actions)
+        return _TurnOutcome(
+            reply_text=reply,
+            reply_masked=reply,
+            new_state=ConversationState.AWAITING_REPLY.value,
+            pending_action=None,
+            language=language,
+            refuse_perk_first=perk_asked,
+            timeline_events=[
+                (
+                    TimelineActor.SYSTEM,
+                    "guard_triggered",
+                    {"kind": "action_disallowed", "action": "reattempt"},
+                )
+            ],
+        )
+
+    today_ist = now.astimezone(IST).date()
+    window = {
+        "today": today_ist.isoformat(),
+        "max_date": (today_ist + timedelta(days=MAX_REATTEMPT_DAYS)).isoformat(),
+    }
+    held_date, held_slot = _held_reattempt(snap.state, snap.pending_action)
+    valid_slot = validate_slot(slot) or validate_slot(held_slot)
+    target_date, err = resolve_reattempt_date(day_offset, explicit_date, now_utc=now)
+    if err == "missing_date" and held_date:
+        # Validated again, because the held date may have passed since it was given.
+        target_date, err = resolve_reattempt_date(None, held_date, now_utc=now)
+
+    if err is not None:
+        pending: dict[str, Any] | None = None
+        if err.startswith("sunday_not_allowed:"):
+            reply = render_template(
+                "sunday_rollover",
+                language,
+                requested_date=err.split(":")[1],
+                suggested_date=_parse_reason_kv(err, "suggested"),
+                slot=valid_slot or "",
+            )
+        elif err.startswith("date_out_of_range:"):
+            reply = render_template(
+                "date_out_of_range",
+                language,
+                suggested_date=_parse_reason_kv(err, "suggested"),
+                **window,
+            )
+        else:
+            reply = render_template("ask_delivery_day", language, slot=valid_slot or "", **window)
+            if valid_slot:
+                pending = {"action": "reattempt_partial", "date": None, "slot": valid_slot}
+        return _TurnOutcome(
+            reply_text=reply,
+            reply_masked=reply,
+            new_state=ConversationState.AWAITING_REPLY.value,
+            pending_action=pending,
+            language=language,
+            refuse_perk_first=perk_asked,
+            timeline_events=[
+                (
+                    TimelineActor.SYSTEM,
+                    "guard_triggered",
+                    {"kind": "reattempt_date_rejected", "reason": err},
+                )
+            ],
+        )
+
+    assert target_date is not None
+    if valid_slot is None:
+        reply = _ASK_SLOT_TEXT[language].format(date=target_date.isoformat())
+        return _TurnOutcome(
+            reply_text=reply,
+            reply_masked=reply,
+            new_state=ConversationState.AWAITING_REPLY.value,
+            pending_action={
+                "action": "reattempt_partial",
+                "date": target_date.isoformat(),
+                "slot": None,
+            },
+            language=language,
+            refuse_perk_first=perk_asked,
+        )
+
+    pending = {
+        "action": "reattempt",
+        "date": target_date.isoformat(),
+        "slot": valid_slot,
+        "note": "",
+    }
+    reply, masked = _render_confirmation(snap, language, pending)
+    return _TurnOutcome(
+        reply_text=reply,
+        reply_masked=masked,
+        new_state=ConversationState.AWAITING_CONFIRMATION.value,
+        pending_action=pending,
+        language=language,
+        refuse_perk_first=perk_asked,
+        timeline_events=[
+            (
+                TimelineActor.AGENT,
+                "confirmation_requested",
+                {"pending_action": _mask_pending_action(pending)},
+            )
+        ],
+    )
 
 
 def _parse_reason_kv(reason: str, key: str) -> str:
@@ -1296,8 +1445,13 @@ class Orchestrator:
                 outcome = await self._handle_confirm_pending(
                     session, snap, shipment, tms_client, snap.pending_action
                 )
-            elif guard.kind == GuardKind.CONFIRM_NO and _is_confirmable_pending(
-                snap.state, snap.pending_action
+            elif guard.kind == GuardKind.CONFIRM_YES and _is_reattempt_partial(
+                snap.pending_action
+            ):
+                outcome = _reattempt_outcome(snap, snap.language, now=now)
+            elif guard.kind == GuardKind.CONFIRM_NO and (
+                _is_confirmable_pending(snap.state, snap.pending_action)
+                or _is_reattempt_partial(snap.pending_action)
             ):
                 reply = _CONFIRM_CANCELLED_TEXT[snap.language]
                 outcome = _TurnOutcome(
@@ -1314,6 +1468,13 @@ class Orchestrator:
                         )
                     ],
                 )
+
+        if guard is None:
+            # "Evening" as a whole message can only complete or change the open request.
+            slot = slot_only_reply(text)
+            held_date, held_slot = _held_reattempt(snap.state, snap.pending_action)
+            if slot and held_date and slot != held_slot:
+                outcome = _reattempt_outcome(snap, snap.language, now=now, slot=slot)
 
         if outcome is None and parsed.has_address_intent:
             outcome = await self._handle_local_address(snap, parsed, active_partial, tms_client)
@@ -1348,7 +1509,6 @@ class Orchestrator:
     ) -> _TurnOutcome:
         today_ist_dt = now.astimezone(IST)
         today_ist = today_ist_dt.date()
-        max_date_ist = today_ist + timedelta(days=3)
 
         turn_ctx = MaskedTurnContext(
             awb=snap.awb,
@@ -1365,6 +1525,7 @@ class Orchestrator:
             today_ist=today_ist.isoformat(),
             today_weekday_ist=today_ist_dt.strftime("%A"),
             pending_action_summary=_summarize_pending_for_llm(snap.pending_action),
+            held_delivery_request=_summarize_held_request(snap.pending_action),
             recent_history=snap.recent_history,
             latest_customer_message_masked=snap.body_masked,
         )
@@ -1455,7 +1616,14 @@ class Orchestrator:
                 )
             )
 
-        if intent == "reject_pending" and _is_confirmable_pending(snap.state, snap.pending_action):
+        if intent == "confirm_pending" and _is_reattempt_partial(snap.pending_action):
+            # Nothing is complete enough to confirm yet, so this only supplies the missing part.
+            intent = "propose_reattempt"
+
+        if intent == "reject_pending" and (
+            _is_confirmable_pending(snap.state, snap.pending_action)
+            or _is_reattempt_partial(snap.pending_action)
+        ):
             reply = _CONFIRM_CANCELLED_TEXT[active_lang]
             return _with_usage(
                 _TurnOutcome(
@@ -1468,118 +1636,15 @@ class Orchestrator:
             )
 
         if intent == "propose_reattempt":
-            if "reattempt" not in snap.allowed_actions:
-                reply = _disallowed_action_reply(active_lang, "reattempt", snap.allowed_actions)
-                return _with_usage(
-                    _TurnOutcome(
-                        reply_text=reply,
-                        reply_masked=reply,
-                        new_state=ConversationState.AWAITING_REPLY.value,
-                        pending_action=None,
-                        language=active_lang,
-                        refuse_perk_first=perk_asked,
-                        timeline_events=[
-                            (
-                                TimelineActor.SYSTEM,
-                                "guard_triggered",
-                                {"kind": "action_disallowed", "action": "reattempt"},
-                            )
-                        ],
-                    )
-                )
-
-            target_date, err = resolve_reattempt_date(
-                output.reattempt.day_offset,
-                output.reattempt.date,
-                now_utc=now,
-            )
-            valid_slot = validate_slot(output.reattempt.slot)
-            if err is not None:
-                if err.startswith("sunday_not_allowed:"):
-                    parts = err.split(":")
-                    req_date = parts[1] if len(parts) > 1 else ""
-                    suggested = _parse_reason_kv(err, "suggested")
-                    reply = render_template(
-                        "sunday_rollover",
-                        active_lang,
-                        requested_date=req_date,
-                        suggested_date=suggested,
-                        slot=valid_slot or "",
-                    )
-                elif err.startswith("date_out_of_range:"):
-                    suggested = _parse_reason_kv(err, "suggested")
-                    reply = render_template(
-                        "date_out_of_range",
-                        active_lang,
-                        today=today_ist.isoformat(),
-                        max_date=max_date_ist.isoformat(),
-                        suggested_date=suggested,
-                    )
-                elif promises_perk:
-                    return _with_usage(_no_promise_outcome(snap, active_lang, perk_blocked_event))
-                else:
-                    reply = scrub_pii(output.reply_text.strip()) or render_template(
-                        "redirect", active_lang, awb=snap.awb
-                    )
-                return _with_usage(
-                    _TurnOutcome(
-                        reply_text=reply,
-                        reply_masked=reply,
-                        new_state=ConversationState.AWAITING_REPLY.value,
-                        pending_action=None,
-                        language=active_lang,
-                        refuse_perk_first=perk_asked,
-                        timeline_events=[
-                            (
-                                TimelineActor.SYSTEM,
-                                "guard_triggered",
-                                {"kind": "reattempt_date_rejected", "reason": err},
-                            )
-                        ],
-                    )
-                )
-
-            assert target_date is not None
-            if valid_slot is None:
-                reply = _ASK_SLOT_TEXT[active_lang].format(date=target_date.isoformat())
-                return _with_usage(
-                    _TurnOutcome(
-                        reply_text=reply,
-                        reply_masked=reply,
-                        new_state=ConversationState.AWAITING_REPLY.value,
-                        pending_action=None,
-                        language=active_lang,
-                        refuse_perk_first=perk_asked,
-                    )
-                )
-
-            pending_reattempt = {
-                "action": "reattempt",
-                "date": target_date.isoformat(),
-                "slot": valid_slot,
-                "note": "",
-            }
-            reply = render_template(
-                "confirm_reattempt",
-                active_lang,
-                date=pending_reattempt["date"],
-                slot=valid_slot,
-            )
             return _with_usage(
-                _TurnOutcome(
-                    reply_text=reply,
-                    reply_masked=reply,
-                    new_state=ConversationState.AWAITING_CONFIRMATION.value,
-                    pending_action=pending_reattempt,
-                    language=active_lang,
-                    refuse_perk_first=perk_asked,
-                    timeline_events=[
-                        (
-                            TimelineActor.AGENT,
-                            "confirmation_requested",
-                            {"pending_action": _mask_pending_action(pending_reattempt)},
-                        )
-                    ],
+                _reattempt_outcome(
+                    snap,
+                    active_lang,
+                    now=now,
+                    day_offset=output.reattempt.day_offset,
+                    explicit_date=output.reattempt.date,
+                    slot=output.reattempt.slot,
+                    perk_asked=perk_asked,
                 )
             )
 

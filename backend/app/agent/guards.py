@@ -513,6 +513,35 @@ def _is_plain_yes(normalized: str) -> bool:
     return True in states[-1]
 
 
+_SLOT_WORDS: dict[str, str] = {
+    **dict.fromkeys(("morning", "subah", "सुबह", "காலை", "காலையில்"), "morning"),
+    **dict.fromkeys(
+        ("afternoon", "dopahar", "dopeher", "दोपहर", "மதியம்", "மதியத்தில்"), "afternoon"
+    ),
+    **dict.fromkeys(("evening", "shaam", "sham", "शाम", "மாலை", "மாலையில்"), "evening"),
+}
+_SLOT_FILLERS = frozenset(
+    "in the slot time ko me mein ke liye is works fine hai को में के लिए समय है நேரம்".split()
+)
+
+
+def slot_only_reply(text: str) -> str | None:
+    """Return the slot if the message says nothing else, apart from a yes or politeness.
+
+    Any other word ("not", "tomorrow", "or evening") or a "?" leaves the message to the LLM.
+    """
+    words = _normalize_for_exact_confirm(text).split()
+    slots = {_SLOT_WORDS[word] for word in words if word in _SLOT_WORDS}
+    if len(slots) != 1:
+        return None
+    others = [word for word in words if word not in _SLOT_WORDS]
+    rest = [word for word in others if word not in _SLOT_FILLERS | _CONFIRM_FILLERS]
+    # "haan theek hai" is a yes only with its "hai", which is otherwise a filler.
+    if rest and not (_is_plain_yes(" ".join(rest)) or _is_plain_yes(" ".join(others))):
+        return None
+    return slots.pop()
+
+
 def check_pre_llm_guards(text: str, language: Language) -> GuardResult | None:
     """Run deterministic pre-LLM fast-path guards in strict safety priority order.
 

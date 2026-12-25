@@ -1,7 +1,14 @@
 """Option A deterministic parsers, guards, validators, and multilingual templates."""
 
 from app.agent.address_parser import ParsedAddress, parse_address_locally, redact_for_llm
-from app.agent.guards import GuardKind, GuardResult, check_pre_llm_guards, mentions_perk, output_promises_prohibited_perk
+from app.agent.guards import (
+    GuardKind,
+    GuardResult,
+    check_pre_llm_guards,
+    mentions_perk,
+    output_promises_prohibited_perk,
+    slot_only_reply,
+)
 from app.agent.language import detect_language, initial_language_for_shipment
 from app.agent.templates import TEMPLATES, opener_key_for_reason, render_template
 from app.agent.validators import (
@@ -31,6 +38,7 @@ __all__ = [
     "redact_for_llm",
     "render_template",
     "resolve_reattempt_date",
+    "slot_only_reply",
     "suggest_valid_reattempt_date",
     "validate_slot",
 ]
