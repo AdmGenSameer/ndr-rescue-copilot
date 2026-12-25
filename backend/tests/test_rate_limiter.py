@@ -206,14 +206,14 @@ async def test_fake_tms_dedupes_idempotency_key_and_simulates_lost_response() ->
             "/v1/shipments/AWB-1001/reattempt", json=payload, headers=headers
         )
         assert retry_resp.status_code == 200
-        assert retry_resp.headers.get("X-Idempotency-Replayed") == "true"
+        assert retry_resp.headers.get("idempotent-replay") == "true"
 
         shipment_resp = await client.get(
             "/v1/shipments/AWB-1001", headers={"Authorization": f"Bearer {api_key}"}
         )
         assert shipment_resp.status_code == 200
         shipment = TmsShipment.model_validate(shipment_resp.json())
-        reattempt_events = [e for e in shipment.timeline if e.get("action") == "reattempt"]
+        reattempt_events = [e for e in shipment.timeline if e.get("event") == "REATTEMPT_SCHEDULED"]
         assert len(reattempt_events) == 1
 
         # Without Idempotency-Key, a second write duplicates the timeline entry (real TMS behavior).
@@ -231,7 +231,7 @@ async def test_fake_tms_dedupes_idempotency_key_and_simulates_lost_response() ->
             ).json()
         )
         reattempt_events_after = [
-            e for e in shipment_after.timeline if e.get("action") == "reattempt"
+            e for e in shipment_after.timeline if e.get("event") == "REATTEMPT_SCHEDULED"
         ]
         assert len(reattempt_events_after) == 2
 
@@ -270,7 +270,7 @@ async def test_fake_tms_lost_response_504_mode_via_asgi_transport() -> None:
             headers=headers,
         )
         assert resp2.status_code == 200
-        assert len(fake.get_timeline(api_key, "AWB-504")) == 1
+        assert len(fake.get_write_events(api_key, "AWB-504")) == 1
 
 
 async def test_fake_tms_tenant_isolation_pagination_rate_limit_and_5xx() -> None:
@@ -303,7 +303,7 @@ async def test_fake_tms_tenant_isolation_pagination_rate_limit_and_5xx() -> None
             "status": "open",
         },
     )
-    fake.seed_pincode("999999", serviceable=False, city="Remote", state="NA")
+    fake.seed_pincode("999999", serviceable=False)
 
     async with httpx.AsyncClient(
         transport=fake.transport(), base_url="http://fake-tms.test"
@@ -336,7 +336,7 @@ async def test_fake_tms_tenant_isolation_pagination_rate_limit_and_5xx() -> None
             "/v1/ndr?awb=AWB-A-0", headers={"Authorization": f"Bearer {key_a}"}
         )
         assert by_awb.status_code == 200
-        assert by_awb.json()["items"][0]["brand_name"] == "Plum"
+        assert by_awb.json()["data"][0]["brand"] == "Plum"
 
         limited = await client.get(
             "/v1/ndr?status=open", headers={"Authorization": f"Bearer {key_a}"}
@@ -349,7 +349,7 @@ async def test_fake_tms_tenant_isolation_pagination_rate_limit_and_5xx() -> None
             "/v1/shipments/AWB-A-0", headers={"Authorization": f"Bearer {key_b}"}
         )
         assert b_ship.status_code == 200
-        assert b_ship.json()["brand_name"] == "Wakefit"
+        assert b_ship.json()["brand"] == "Wakefit"
 
         # Pincode check on key_b (serviceable vs unserviceable).
         good_pin = TmsPincodeResult.model_validate(
@@ -391,7 +391,7 @@ async def test_fake_tms_tenant_isolation_pagination_rate_limit_and_5xx() -> None
             json={"reason_code": "ADDRESS_ISSUE", "language": "hi", "customer_name": "Test User"},
             headers={"Authorization": f"Bearer {key_a}"},
         )
-        assert created.status_code == 200
+        assert created.status_code == 201
         created_event = TmsNdrEvent.model_validate(created.json())
 
         current_time += 61.0
@@ -419,7 +419,7 @@ async def test_fake_tms_tenant_isolation_pagination_rate_limit_and_5xx() -> None
 
         final_state = fake.get_shipment_state(key_a, created_event.awb)
         assert final_state is not None
-        assert final_state["payment_mode"] == "prepaid"
+        assert final_state["payment_mode"] == "PREPAID_PENDING"
         assert final_state["opted_out"] is True
-        assert final_state["status"] == "rto"
+        assert final_state["status"] == "RTO_CONFIRMED"
         assert Decimal(str(final_state["cod_amount"])) >= Decimal("0")

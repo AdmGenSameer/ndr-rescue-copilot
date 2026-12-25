@@ -4,7 +4,7 @@ from collections import deque
 from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 import math
 import re
 import time
@@ -17,6 +17,88 @@ from fastapi.responses import JSONResponse
 
 _PINCODE_RE = re.compile(r"^\d{6}$")
 _TIMEOUT_SENTINEL_HEADER = "X-Fake-Simulate-Timeout"
+
+
+def _iso_ms(moment: datetime) -> str:
+    """Format like the live TMS: ISO UTC with milliseconds and a trailing Z."""
+    return moment.astimezone(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def _wire_amount(raw: Any) -> int | float:
+    """The live TMS sends ``cod_amount`` as a JSON number, not a string."""
+    amount = float(raw)
+    return int(amount) if amount.is_integer() else amount
+
+
+def _error(status_code: int, code: str, message: str) -> JSONResponse:
+    return JSONResponse(
+        status_code=status_code, content={"error": {"code": code, "message": message}}
+    )
+
+
+def _wire_address(record: dict[str, Any], *, with_landmark: bool = True) -> dict[str, Any]:
+    address = {"line1": record["address_line1"]}
+    # ``landmark`` is absent (not null) until an address update sets one.
+    if with_landmark and record["landmark"]:
+        address["landmark"] = record["landmark"]
+    address["city"] = record["city"]
+    address["pincode"] = record["pincode"]
+    return address
+
+
+def _wire_ndr_row(record: dict[str, Any], *, with_status: bool = False) -> dict[str, Any]:
+    """One row of ``GET /v1/ndr`` (also the bare body of ``POST /v1/sandbox/ndr``)."""
+    row = {
+        "ndr_id": record["ndr_id"],
+        "awb": record["awb"],
+        "brand": record["brand_name"],
+        "reason_code": record["reason_code"],
+        "courier_remark": record["courier_remark"],
+        "attempt_no": record["attempt_no"],
+        "attempted_at": record["attempted_at"],
+        "payment_mode": record["ndr_payment_mode"],
+        "cod_amount": record["cod_amount"],
+        "customer": {
+            "name": record["customer_name"],
+            "phone": record["customer_phone"],
+            "preferred_language": record["preferred_language"],
+        },
+        "address": _wire_address(record, with_landmark=False),
+        "items": deepcopy(record["items"]),
+    }
+    if with_status:
+        row["status"] = record["ndr_status"]
+    return row
+
+
+def _wire_shipment(record: dict[str, Any]) -> dict[str, Any]:
+    """Body of ``GET /v1/shipments/{awb}``: no customer block and no top-level reason."""
+    body = {
+        "awb": record["awb"],
+        "brand": record["brand_name"],
+        "status": record["status"],
+        "payment_mode": record["payment_mode"],
+        "cod_amount": record["cod_amount"],
+        "address": _wire_address(record),
+        "next_attempt": deepcopy(record["next_attempt"]),
+        "opted_out": record["opted_out"],
+        "timeline": deepcopy(record["timeline"]),
+    }
+    if record["payment_link"]:
+        body["payment_link"] = record["payment_link"]
+    return body
+
+
+def _wire_write_response(record: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "awb": record["awb"],
+        "status": record["status"],
+        "next_attempt": deepcopy(record["next_attempt"]),
+        "address": _wire_address(record),
+        "payment_mode": record["payment_mode"],
+        "payment_link": record["payment_link"],
+        "opted_out": record["opted_out"],
+    }
 
 
 @dataclass
@@ -54,6 +136,9 @@ class _SimulatedTimeoutTransport(httpx.AsyncBaseTransport):
 class FakeTmsServer:
     """In-process FastAPI double for the flaky, rate-limited Dellivery TMS sandbox.
 
+    HTTP bodies copy the shapes observed on the live sandbox on 2026-12-25. The
+    ``seed_*`` / ``get_*`` helpers use a flat record instead, for tests only.
+
     Supports:
     - Multi-tenant isolation keyed by ``Authorization: Bearer <api_key>``
     - Sliding-window per-tenant rate limit (default 30 RPM, ``429`` + ``Retry-After``)
@@ -90,52 +175,52 @@ class FakeTmsServer:
             self._tenants[api_key] = _TenantState(api_key=api_key, name=name)
 
     def seed_shipment(self, api_key: str, shipment: dict[str, Any]) -> None:
-        """Seed or overwrite a shipment record for a tenant."""
+        """Seed or overwrite a shipment from flat fields; ``status`` is the NDR's open/closed."""
         tenant = self._require_registered(api_key)
         awb = shipment["awb"]
+        reason_code = shipment.get("reason_code", "CUSTOMER_NOT_REACHABLE")
+        attempted_at = shipment.get("attempted_at") or _iso_ms(
+            datetime.now(UTC) - timedelta(hours=1)
+        )
+        payment_mode = shipment.get("payment_mode", "COD")
         record: dict[str, Any] = {
             "awb": awb,
             "ndr_id": shipment.get("ndr_id", f"NDR-{uuid4().hex[:8].upper()}"),
+            "ndr_status": shipment.get("status", "open"),
+            "ndr_payment_mode": payment_mode,
             "brand_name": shipment.get("brand_name", "Unknown"),
-            "reason_code": shipment.get("reason_code", "CUSTOMER_NOT_REACHABLE"),
+            "reason_code": reason_code,
             "attempt_no": shipment.get("attempt_no", 1),
-            "attempted_at": shipment.get("attempted_at", datetime.now(UTC).isoformat()),
-            "payment_mode": shipment.get("payment_mode", "COD"),
-            "cod_amount": str(shipment.get("cod_amount", "0.00")),
+            "attempted_at": attempted_at,
+            "payment_mode": payment_mode,
+            "payment_link": None,
+            "cod_amount": _wire_amount(shipment.get("cod_amount", 0)),
             "courier_remark": shipment.get("courier_remark"),
             "customer_name": shipment.get("customer_name"),
             "customer_phone": shipment.get("customer_phone"),
             "city": shipment.get("city"),
             "pincode": shipment.get("pincode"),
             "address_line1": shipment.get("address_line1"),
-            "landmark": shipment.get("landmark"),
+            "landmark": None,
             "preferred_language": shipment.get("preferred_language"),
-            "item_summary": shipment.get("item_summary"),
-            "status": shipment.get("status", "open"),
-            "opted_out": bool(shipment.get("opted_out", False)),
-            "scheduled_reattempt": deepcopy(shipment.get("scheduled_reattempt")),
-            "timeline": deepcopy(shipment.get("timeline", [])),
+            "items": deepcopy(
+                shipment.get("items", [{"sku": "SKU0001", "name": "Test Item", "qty": 1}])
+            ),
+            "status": "NDR",
+            "opted_out": False,
+            "next_attempt": None,
+            "timeline": [
+                {"at": attempted_at, "event": "DELIVERY_FAILED", "detail": reason_code}
+            ],
         }
         tenant.shipments[awb] = record
 
-    def seed_pincode(
-        self,
-        pincode: str,
-        serviceable: bool = True,
-        *,
-        cod_available: bool = True,
-        city: str | None = None,
-        state: str | None = None,
-        message: str | None = None,
-    ) -> None:
-        """Seed pincode serviceability metadata."""
+    def seed_pincode(self, pincode: str, serviceable: bool = True) -> None:
+        """Seed pincode serviceability."""
         self._pincodes[pincode] = {
             "pincode": pincode,
+            "valid": True,
             "serviceable": serviceable,
-            "cod_available": cod_available,
-            "city": city,
-            "state": state,
-            "message": message,
         }
 
     def fail_next_5xx(self, count: int = 1, status_code: int = 500) -> None:
@@ -168,6 +253,10 @@ class FakeTmsServer:
         if state is None:
             return []
         return list(state.get("timeline", []))
+
+    def get_write_events(self, api_key: str, awb: str) -> list[dict[str, Any]]:
+        """Return timeline entries created by write-backs (not the original failure)."""
+        return [e for e in self.get_timeline(api_key, awb) if e["event"] != "DELIVERY_FAILED"]
 
     def get_request_log(self, api_key: str | None = None) -> list[dict[str, Any]]:
         """Return recorded requests (optionally filtered by tenant key)."""
@@ -255,9 +344,9 @@ class FakeTmsServer:
         request: Request,
         authorization: str | None,
         awb: str,
-        action: str,
+        event: str,
         idempotency_key: str | None,
-        mutate_fn: Callable[[dict[str, Any]], dict[str, Any]],
+        mutate_fn: Callable[[dict[str, Any]], str],
     ) -> JSONResponse:
         tenant, error = self._preflight(request, authorization)
         if error is not None:
@@ -266,40 +355,26 @@ class FakeTmsServer:
 
         shipment = tenant.shipments.get(awb)
         if shipment is None:
-            raise HTTPException(status_code=404, detail="Shipment not found")
+            return _error(404, "NOT_FOUND", "No such shipment")
 
         cache_key = (request.method, request.url.path, idempotency_key) if idempotency_key else None
         if cache_key is not None and cache_key in tenant.idempotency_cache:
             lost = self._maybe_lose_write_response()
             if lost is not None:
                 return lost
+            # The first response is replayed unchanged, even if state has moved on since.
             cached_status, cached_body = tenant.idempotency_cache[cache_key]
-            replay_body = deepcopy(cached_body)
-            replay_body["deduped"] = True
             return JSONResponse(
                 status_code=cached_status,
-                content=replay_body,
-                headers={"X-Idempotency-Replayed": "true"},
+                content=deepcopy(cached_body),
+                headers={"idempotent-replay": "true"},
             )
 
-        data = mutate_fn(shipment)
+        detail = mutate_fn(shipment)
         shipment["timeline"].append(
-            {
-                "action": action,
-                "timestamp": datetime.now(UTC).isoformat(),
-                "idempotency_key": idempotency_key,
-                "details": deepcopy(data),
-            }
+            {"at": _iso_ms(datetime.now(UTC)), "event": event, "detail": detail}
         )
-        body: dict[str, Any] = {
-            "ok": True,
-            "awb": awb,
-            "action": action,
-            "status": shipment["status"],
-            "idempotency_key": idempotency_key,
-            "deduped": False,
-            "data": data,
-        }
+        body = _wire_write_response(shipment)
         if cache_key is not None:
             tenant.idempotency_cache[cache_key] = (200, deepcopy(body))
 
@@ -333,21 +408,24 @@ class FakeTmsServer:
             assert tenant is not None
 
             items = list(tenant.shipments.values())
-            if status is not None:
-                items = [s for s in items if s.get("status") == status]
             if awb is not None:
-                items = [s for s in items if s.get("awb") == awb]
+                # Live behaviour: ?awb= ignores the status filter.
+                items = [s for s in items if s["awb"] == awb]
+            elif status is not None:
+                items = [s for s in items if s["ndr_status"] == status]
 
             total = len(items)
             start = (page - 1) * per_page
             end = start + per_page
-            slice_items = [deepcopy(s) for s in items[start:end]]
+            slice_items = [
+                _wire_ndr_row(s, with_status=awb is not None) for s in items[start:end]
+            ]
             next_page = page + 1 if end < total else None
 
             return JSONResponse(
                 status_code=200,
                 content={
-                    "items": slice_items,
+                    "data": slice_items,
                     "page": page,
                     "per_page": per_page,
                     "total": total,
@@ -368,8 +446,8 @@ class FakeTmsServer:
 
             shipment = tenant.shipments.get(awb)
             if shipment is None:
-                return JSONResponse(status_code=404, content={"detail": "Shipment not found"})
-            return JSONResponse(status_code=200, content=deepcopy(shipment))
+                return _error(404, "NOT_FOUND", "No such shipment")
+            return JSONResponse(status_code=200, content=_wire_shipment(shipment))
 
         @app.post("/v1/shipments/{awb}/reattempt")
         async def reattempt(
@@ -379,18 +457,16 @@ class FakeTmsServer:
             authorization: str | None = Header(default=None),
             idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
         ) -> JSONResponse:
-            def _apply(shipment: dict[str, Any]) -> dict[str, Any]:
-                details = {
-                    "date": payload.get("date"),
-                    "slot": payload.get("slot"),
-                    "note": payload.get("note", ""),
-                }
-                shipment["scheduled_reattempt"] = details
-                shipment["status"] = "reattempt_scheduled"
-                return details
+            def _apply(shipment: dict[str, Any]) -> str:
+                when = {"date": payload.get("date"), "slot": payload.get("slot")}
+                shipment["next_attempt"] = when
+                shipment["status"] = "REATTEMPT_SCHEDULED"
+                shipment["ndr_status"] = "closed"
+                note = payload.get("note")
+                return f"{when['date']} {when['slot']}" + (f": {note}" if note else "")
 
             return self._handle_write(
-                request, authorization, awb, "reattempt", idempotency_key, _apply
+                request, authorization, awb, "REATTEMPT_SCHEDULED", idempotency_key, _apply
             )
 
         @app.post("/v1/shipments/{awb}/address")
@@ -401,24 +477,20 @@ class FakeTmsServer:
             authorization: str | None = Header(default=None),
             idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
         ) -> JSONResponse:
-            def _apply(shipment: dict[str, Any]) -> dict[str, Any]:
-                details = {
-                    "line1": payload.get("line1"),
-                    "landmark": payload.get("landmark"),
-                    "city": payload.get("city"),
-                    "pincode": payload.get("pincode"),
-                }
-                shipment["address_line1"] = details["line1"]
-                shipment["landmark"] = details["landmark"]
-                if details["city"]:
-                    shipment["city"] = details["city"]
-                if details["pincode"]:
-                    shipment["pincode"] = details["pincode"]
-                shipment["status"] = "address_updated"
-                return details
+            def _apply(shipment: dict[str, Any]) -> str:
+                shipment["address_line1"] = payload.get("line1")
+                if payload.get("landmark"):
+                    shipment["landmark"] = payload["landmark"]
+                if payload.get("city"):
+                    shipment["city"] = payload["city"]
+                if payload.get("pincode"):
+                    shipment["pincode"] = payload["pincode"]
+                # UNVERIFIED on the live TMS: status after an address-only update. It is
+                # left unchanged here, so nothing should assert on it.
+                return f"{payload.get('line1')}, {payload.get('pincode')}"
 
             return self._handle_write(
-                request, authorization, awb, "address_update", idempotency_key, _apply
+                request, authorization, awb, "ADDRESS_UPDATED", idempotency_key, _apply
             )
 
         @app.post("/v1/shipments/{awb}/payment-mode")
@@ -429,14 +501,14 @@ class FakeTmsServer:
             authorization: str | None = Header(default=None),
             idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
         ) -> JSONResponse:
-            def _apply(shipment: dict[str, Any]) -> dict[str, Any]:
-                mode = str(payload.get("mode", "prepaid"))
-                shipment["payment_mode"] = mode
-                shipment["status"] = "payment_link_sent" if mode == "prepaid" else shipment["status"]
-                return {"mode": mode}
+            def _apply(shipment: dict[str, Any]) -> str:
+                link = f"https://pay.dellivery.example/{shipment['awb']}"
+                shipment["payment_mode"] = "PREPAID_PENDING"
+                shipment["payment_link"] = link
+                return link
 
             return self._handle_write(
-                request, authorization, awb, "payment_mode", idempotency_key, _apply
+                request, authorization, awb, "PAYMENT_LINK_SENT", idempotency_key, _apply
             )
 
         @app.post("/v1/shipments/{awb}/rto")
@@ -447,13 +519,13 @@ class FakeTmsServer:
             authorization: str | None = Header(default=None),
             idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
         ) -> JSONResponse:
-            def _apply(shipment: dict[str, Any]) -> dict[str, Any]:
-                reason = str(payload.get("reason", "customer_requested"))
-                shipment["status"] = "rto"
-                return {"reason": reason}
+            def _apply(shipment: dict[str, Any]) -> str:
+                shipment["status"] = "RTO_CONFIRMED"
+                shipment["ndr_status"] = "closed"
+                return str(payload.get("reason", ""))
 
             return self._handle_write(
-                request, authorization, awb, "rto", idempotency_key, _apply
+                request, authorization, awb, "RTO_CONFIRMED", idempotency_key, _apply
             )
 
         @app.post("/v1/shipments/{awb}/opt-out")
@@ -463,12 +535,12 @@ class FakeTmsServer:
             authorization: str | None = Header(default=None),
             idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
         ) -> JSONResponse:
-            def _apply(shipment: dict[str, Any]) -> dict[str, Any]:
+            def _apply(shipment: dict[str, Any]) -> str:
                 shipment["opted_out"] = True
-                return {"opted_out": True}
+                return ""
 
             return self._handle_write(
-                request, authorization, awb, "opt_out", idempotency_key, _apply
+                request, authorization, awb, "CUSTOMER_OPTED_OUT", idempotency_key, _apply
             )
 
         @app.get("/v1/pincodes/{pincode}")
@@ -482,10 +554,8 @@ class FakeTmsServer:
                 return error
 
             if not _PINCODE_RE.match(pincode):
-                return JSONResponse(
-                    status_code=400,
-                    content={"detail": "Invalid pincode format; expected 6 digits"},
-                )
+                # UNVERIFIED on the live TMS; the app validates the format before calling.
+                return _error(400, "BAD_PINCODE", "pincode must be 6 digits")
 
             if pincode in self._pincodes:
                 return JSONResponse(status_code=200, content=deepcopy(self._pincodes[pincode]))
@@ -494,11 +564,8 @@ class FakeTmsServer:
                 status_code=200,
                 content={
                     "pincode": pincode,
+                    "valid": True,
                     "serviceable": True,
-                    "cod_available": True,
-                    "city": None,
-                    "state": None,
-                    "message": None,
                 },
             )
 
@@ -540,15 +607,18 @@ class FakeTmsServer:
                 "reason_code": payload.get("reason_code", "CUSTOMER_NOT_REACHABLE"),
                 "attempt_no": int(payload.get("attempt_no", 1)),
                 "payment_mode": "COD",
-                "cod_amount": str(payload.get("cod_amount", "799.00")),
+                "cod_amount": (payload.get("cod_amount", "799.00")),
                 "customer_name": payload.get("customer_name"),
-                "customer_phone": payload.get("customer_phone"),
                 "city": payload.get("city", "Bengaluru"),
                 "pincode": payload.get("pincode", "560001"),
                 "preferred_language": payload.get("language"),
                 "status": "open",
+                "customer_phone": "9000000001",
+                "address_line1": "1, Test Lane",
             }
             self.seed_shipment(tenant.api_key, shipment)
-            return JSONResponse(status_code=200, content=deepcopy(tenant.shipments[awb]))
+            return JSONResponse(
+                status_code=201, content=_wire_ndr_row(tenant.shipments[awb])
+            )
 
         return app

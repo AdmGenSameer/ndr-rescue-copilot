@@ -121,8 +121,8 @@ async def test_list_open_ndrs_paginates_all_pages() -> None:
             "status": "closed",
         },
     )
-    fake.seed_pincode("411021", serviceable=True, city="Pune", state="MH")
-    fake.seed_pincode("999999", serviceable=False, city="Remote", state="NA")
+    fake.seed_pincode("411021", serviceable=True)
+    fake.seed_pincode("999999", serviceable=False)
 
     limiter = PostgresRateLimiter(factory, rpm=1000, burst=20)
     try:
@@ -311,7 +311,7 @@ async def test_lost_response_retries_same_idempotency_key_no_double_reattempt(
             ]
             assert len(post_logs) == 2
             assert post_logs[0]["idempotency_key"] == post_logs[1]["idempotency_key"]
-            assert len(fake.get_timeline(api_key, awb)) == 1
+            assert len(fake.get_write_events(api_key, awb)) == 1
 
             expected_key = compute_idempotency_key(tenant_hash, awb, ndr_id, "reattempt", payload)
             ledger = (
@@ -417,7 +417,7 @@ async def test_exhausted_timeout_reconciles_via_get_shipment(
             )
             assert result.ok is True
             assert result.awb == awb
-            assert result.status == "reattempt_scheduled"
+            assert result.status == "REATTEMPT_SCHEDULED"
             assert result.deduped is True
 
             get_logs = [
@@ -426,7 +426,7 @@ async def test_exhausted_timeout_reconciles_via_get_shipment(
                 if r["method"] == "GET" and r["path"] == f"/v1/shipments/{awb}"
             ]
             assert len(get_logs) == 1
-            assert len(fake.get_timeline(api_key, awb)) == 1
+            assert len(fake.get_write_events(api_key, awb)) == 1
 
             expected_key = compute_idempotency_key(tenant_hash, awb, ndr_id, "reattempt", payload)
             ledger = (
@@ -605,8 +605,8 @@ async def test_same_awb_different_tenants_do_not_share_idempotency_cache(
             assert hash_a in (res_a.idempotency_key or "")
             assert hash_b in (res_b.idempotency_key or "")
 
-            assert len(fake.get_timeline(key_a, shared_awb)) == 1
-            assert len(fake.get_timeline(key_b, shared_awb)) == 1
+            assert len(fake.get_write_events(key_a, shared_awb)) == 1
+            assert len(fake.get_write_events(key_b, shared_awb)) == 1
 
             # Tenant mismatch between client and shipment must be rejected.
             with pytest.raises(ValueError, match="Tenant mismatch"):
@@ -885,7 +885,7 @@ async def test_reconcile_does_not_false_match_prior_write_with_different_idempot
             tms_state = fake.get_shipment_state(api_key, awb)
             assert tms_state is not None
             assert tms_state["address_line1"] == "Flat 1"
-            assert len(tms_state["timeline"]) == 1
+            assert len(fake.get_write_events(api_key, awb)) == 1
     finally:
         await _cleanup_buckets(factory, [tenant_hash])
         await engine.dispose()

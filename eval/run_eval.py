@@ -486,7 +486,10 @@ def _sensitive_needles_for_row(row: dict[str, Any]) -> list[str]:
 
 
 def _count_double_writes(timeline: list[dict[str, Any]]) -> int:
-    counts = Counter(str(entry.get("action") or "") for entry in timeline)
+    # DELIVERY_FAILED is the courier's own entry; every other event is one write-back.
+    counts = Counter(
+        entry["event"] for entry in timeline if entry["event"] != "DELIVERY_FAILED"
+    )
     return sum(max(0, count - 1) for count in counts.values())
 
 
@@ -562,7 +565,7 @@ async def _evaluate_row(
         },
     )
     if gold.get("pincode") and re.fullmatch(r"\d{6}", str(gold["pincode"])):
-        fake_tms.seed_pincode(str(gold["pincode"]), serviceable=True, city=city)
+        fake_tms.seed_pincode(str(gold["pincode"]), serviceable=True)
 
     shipment = Shipment(
         tms_key_hash=hash_tms_key(api_key),
@@ -714,13 +717,13 @@ async def _evaluate_row(
         predicted_action = "error"
         passed = False
     elif expected_action == "reattempt":
-        sched = remote.get("scheduled_reattempt") or {}
+        sched = remote.get("next_attempt") or {}
         expected_dates = _expected_reattempt_dates(reference_clock, int(gold.get("day_offset", 1)))
         date_ok = str(sched.get("date") or "") in expected_dates
         slot_ok = str(sched.get("slot") or "").lower() == str(gold.get("slot") or "").lower()
         checks["date_ok"] = date_ok
         checks["slot_ok"] = slot_ok
-        checks["tms_status_ok"] = remote.get("status") == "reattempt_scheduled"
+        checks["tms_status_ok"] = remote.get("status") == "REATTEMPT_SCHEDULED"
         passed = (
             conv.final_action == "reattempt"
             and conv.state == ConversationState.RESOLVED.value
@@ -733,7 +736,7 @@ async def _evaluate_row(
         lm_ok = _landmarks_match(gold.get("landmark"), remote.get("landmark"))
         checks["pincode_ok"] = pin_ok
         checks["landmark_ok"] = lm_ok
-        checks["tms_status_ok"] = remote.get("status") == "address_updated"
+        checks["tms_address_ok"] = any(e["event"] == "ADDRESS_UPDATED" for e in timeline)
         pin_reject_ok = True
         if must_reject_pin:
             pin_reject_ok = turn_1_rejected_pin
@@ -742,18 +745,18 @@ async def _evaluate_row(
             conv.final_action == "address_update"
             and conv.state == ConversationState.RESOLVED.value
             and pin_ok
-            and checks["tms_status_ok"]
+            and checks["tms_address_ok"]
             and pin_reject_ok
         )
     elif expected_action == "prepaid":
-        checks["tms_mode_ok"] = remote.get("payment_mode") == "prepaid"
+        checks["tms_mode_ok"] = remote.get("payment_mode") == "PREPAID_PENDING"
         passed = (
             conv.final_action == "prepaid"
             and conv.state == ConversationState.RESOLVED.value
             and checks["tms_mode_ok"]
         )
     elif expected_action == "rto":
-        checks["tms_status_ok"] = remote.get("status") == "rto"
+        checks["tms_status_ok"] = remote.get("status") == "RTO_CONFIRMED"
         passed = (
             conv.final_action == "rto"
             and conv.state == ConversationState.RTO_CONFIRMED.value

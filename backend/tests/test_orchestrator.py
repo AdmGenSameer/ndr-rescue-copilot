@@ -285,7 +285,7 @@ async def test_two_turn_reattempt_confirms_then_writes_tms_synchronously(
         assert conv.state == ConversationState.AWAITING_CONFIRMATION.value
         assert conv.pending_action is not None
         assert conv.pending_action["action"] == "reattempt"
-        assert fake.get_shipment_state(api_key, awb)["status"] == "open"
+        assert fake.get_shipment_state(api_key, awb)["status"] == "NDR"
 
         replies_t2 = await orch.handle_customer_message(
             db_session, conv.id, "Yes", tms_client, model_override=model
@@ -300,9 +300,9 @@ async def test_two_turn_reattempt_confirms_then_writes_tms_synchronously(
         assert conv.resolved_at is not None
 
         remote = fake.get_shipment_state(api_key, awb)
-        assert remote["status"] == "reattempt_scheduled"
-        assert remote["scheduled_reattempt"]["date"] == "2026-12-26"
-        assert remote["scheduled_reattempt"]["slot"] == "morning"
+        assert remote["status"] == "REATTEMPT_SCHEDULED"
+        assert remote["next_attempt"]["date"] == "2026-12-26"
+        assert remote["next_attempt"]["slot"] == "morning"
         write_reqs = [r for r in fake.get_request_log(api_key) if r["method"] == "POST"]
         assert len(write_reqs) == 1
         assert write_reqs[0]["idempotency_key"]
@@ -314,7 +314,7 @@ async def test_two_turn_address_rejects_5_digit_pincode_then_accepts_corrected_p
     db_session: AsyncSession,
 ) -> None:
     fake = FakeTmsServer()
-    fake.seed_pincode("411021", serviceable=True, city="Pune", state="MH")
+    fake.seed_pincode("411021", serviceable=True)
     api_key = "key-addr-1"
     awb = f"AWB-{uuid4().hex[:8].upper()}"
     await _seed_brand(db_session, f"Brand-{awb}")
@@ -383,7 +383,6 @@ async def test_two_turn_address_rejects_5_digit_pincode_then_accepts_corrected_p
         assert not llm_called
         assert len(replies_t3) == 1
         remote = fake.get_shipment_state(api_key, awb)
-        assert remote["status"] == "address_updated"
         assert remote["pincode"] == "411021"
         assert "Flat 402" in remote["address_line1"]
 
@@ -458,7 +457,7 @@ async def test_stop_after_pending_action_clears_pending_opts_out_and_silences_fu
 
         remote = fake.get_shipment_state(api_key, awb)
         assert remote["opted_out"] is True
-        assert remote["scheduled_reattempt"] is None
+        assert remote["next_attempt"] is None
         assert any(r["path"].endswith("/opt-out") for r in fake.get_request_log(api_key))
         assert not any(r["path"].endswith("/reattempt") for r in fake.get_request_log(api_key))
 
@@ -727,7 +726,7 @@ async def test_eval_conversation_uses_caller_key_and_computes_cost(
         assert conv.llm_model == "fake-fn-model"
 
         # Caller tenant mutated; other tenant untouched!
-        assert fake.get_shipment_state(caller_key, awb)["payment_mode"] == "prepaid"
+        assert fake.get_shipment_state(caller_key, awb)["payment_mode"] == "PREPAID_PENDING"
         assert fake.get_shipment_state(other_key, awb)["payment_mode"] == "COD"
     finally:
         await http_client.aclose()
@@ -1306,7 +1305,7 @@ async def test_landmark_only_followup_preserves_partial_address_and_never_calls_
     db_session: AsyncSession,
 ) -> None:
     fake = FakeTmsServer()
-    fake.seed_pincode("411021", serviceable=True, city="Pune", state="MH")
+    fake.seed_pincode("411021", serviceable=True)
     api_key = "key-landmark-1"
     awb = f"AWB-{uuid4().hex[:8].upper()}"
     await _seed_brand(db_session, f"Brand-{awb}")
@@ -1407,7 +1406,7 @@ async def test_topic_switch_after_partial_pincode_routes_to_llm_without_bogus_ad
     db_session: AsyncSession,
 ) -> None:
     fake = FakeTmsServer()
-    fake.seed_pincode("411021", serviceable=True, city="Pune", state="MH")
+    fake.seed_pincode("411021", serviceable=True)
     api_key = "key-switch-1"
     awb = f"AWB-{uuid4().hex[:8].upper()}"
     await _seed_brand(db_session, f"Brand-{awb}")

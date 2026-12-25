@@ -245,7 +245,7 @@ async def test_eval_hooks_exact_contract_and_sync_writeback(
         assert set(turn1_data.keys()) == {"messages"}
         assert len(turn1_data["messages"]) == 1
         assert set(turn1_data["messages"][0].keys()) == {"text"}
-        assert fake_tms.get_shipment_state(tenant_key, awb)["status"] == "open"
+        assert fake_tms.get_shipment_state(tenant_key, awb)["status"] == "NDR"
 
         # Step 3: confirm -> TMS write-back MUST be committed synchronously before returning!
         turn2 = await client.post(
@@ -259,10 +259,10 @@ async def test_eval_hooks_exact_contract_and_sync_writeback(
         assert set(turn2_data["messages"][0].keys()) == {"text"}
 
         tms_state = fake_tms.get_shipment_state(tenant_key, awb)
-        assert tms_state["status"] == "reattempt_scheduled"
-        assert tms_state["scheduled_reattempt"] is not None
-        assert tms_state["scheduled_reattempt"]["slot"] == "morning"
-        assert len(fake_tms.get_timeline(tenant_key, awb)) == 1
+        assert tms_state["status"] == "REATTEMPT_SCHEDULED"
+        assert tms_state["next_attempt"] is not None
+        assert tms_state["next_attempt"]["slot"] == "morning"
+        assert len(fake_tms.get_write_events(tenant_key, awb)) == 1
 
 
 async def test_eval_hooks_never_leak_api_key_or_pii_in_response(
