@@ -300,19 +300,33 @@ export function useVoiceCall(
           setStatus("ended");
         }
       } else if (frame.type === "transcript") {
-        setTranscripts((prev) => [
-          ...prev,
-          {
-            id: `${Date.now()}-${prev.length}`,
-            role: frame.role,
-            text: frame.text,
-            timestamp: new Date().toLocaleTimeString([], {
-              hour: "2-digit",
-              minute: "2-digit",
-              second: "2-digit",
-            }),
-          },
-        ]);
+        setTranscripts((prev) => {
+          const last = prev[prev.length - 1];
+          const nowTime = new Date().toLocaleTimeString([], {
+            hour: "2-digit",
+            minute: "2-digit",
+            second: "2-digit",
+          });
+          if (last && last.role === frame.role) {
+            const sep =
+              last.text.endsWith(" ") || frame.text.startsWith(" ") ? "" : " ";
+            const merged = {
+              ...last,
+              text: `${last.text}${sep}${frame.text}`.trim(),
+              timestamp: nowTime,
+            };
+            return [...prev.slice(0, -1), merged];
+          }
+          return [
+            ...prev,
+            {
+              id: `${Date.now()}-${prev.length}`,
+              role: frame.role,
+              text: frame.text,
+              timestamp: nowTime,
+            },
+          ];
+        });
       } else if (frame.type === "tool") {
         setToolEvents((prev) => [
           ...prev,

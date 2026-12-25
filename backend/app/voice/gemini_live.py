@@ -1118,76 +1118,82 @@ async def ws_voice_endpoint(websocket: WebSocket, conversation_id: str) -> None:
                                         await live_session.send_realtime_input(text=safe_text)
 
                     async def _downstream() -> str:
-                        async for response in live_session.receive():
-                            content = getattr(response, "server_content", None)
-                            if content is not None:
-                                model_turn = getattr(content, "model_turn", None)
-                                if model_turn is not None and getattr(model_turn, "parts", None):
-                                    for part in model_turn.parts:
-                                        inline_data = getattr(part, "inline_data", None)
-                                        if inline_data is not None and getattr(inline_data, "data", None):
-                                            await websocket.send_bytes(inline_data.data)
-                                in_tx = getattr(content, "input_transcription", None)
-                                if in_tx is not None and getattr(in_tx, "text", None):
-                                    safe_in = _mask_transcript_text(in_tx.text)
-                                    if safe_in:
-                                        if len(transcripts) < _MAX_TRANSCRIPT_ENTRIES:
-                                            transcripts.append(("customer", in_tx.text))
+                        # google-genai AsyncSession.receive() yields one turn and breaks at
+                        # turn_complete=True; loop until the upstream stream yields nothing.
+                        while True:
+                            saw_any = False
+                            async for response in live_session.receive():
+                                saw_any = True
+                                content = getattr(response, "server_content", None)
+                                if content is not None:
+                                    model_turn = getattr(content, "model_turn", None)
+                                    if model_turn is not None and getattr(model_turn, "parts", None):
+                                        for part in model_turn.parts:
+                                            inline_data = getattr(part, "inline_data", None)
+                                            if inline_data is not None and getattr(inline_data, "data", None):
+                                                await websocket.send_bytes(inline_data.data)
+                                    in_tx = getattr(content, "input_transcription", None)
+                                    if in_tx is not None and getattr(in_tx, "text", None):
+                                        safe_in = _mask_transcript_text(in_tx.text)
+                                        if safe_in:
+                                            if len(transcripts) < _MAX_TRANSCRIPT_ENTRIES:
+                                                transcripts.append(("customer", in_tx.text))
+                                            await _send_ws_json_safe(
+                                                websocket,
+                                                {"type": "transcript", "role": "customer", "text": safe_in},
+                                            )
+                                    out_tx = getattr(content, "output_transcription", None)
+                                    if out_tx is not None and getattr(out_tx, "text", None):
+                                        safe_out = _mask_transcript_text(out_tx.text)
+                                        if safe_out:
+                                            if len(transcripts) < _MAX_TRANSCRIPT_ENTRIES:
+                                                transcripts.append(("agent", out_tx.text))
+                                            await _send_ws_json_safe(
+                                                websocket,
+                                                {"type": "transcript", "role": "agent", "text": safe_out},
+                                            )
+                                    if getattr(content, "interrupted", None) is True:
                                         await _send_ws_json_safe(
                                             websocket,
-                                            {"type": "transcript", "role": "customer", "text": safe_in},
+                                            {"type": "status", "status": "interrupted"},
                                         )
-                                out_tx = getattr(content, "output_transcription", None)
-                                if out_tx is not None and getattr(out_tx, "text", None):
-                                    safe_out = _mask_transcript_text(out_tx.text)
-                                    if safe_out:
-                                        if len(transcripts) < _MAX_TRANSCRIPT_ENTRIES:
-                                            transcripts.append(("agent", out_tx.text))
+
+                                tool_call = getattr(response, "tool_call", None)
+                                if tool_call is not None and getattr(tool_call, "function_calls", None):
+                                    fn_responses: list[types.FunctionResponse] = []
+                                    should_close_opt_out = False
+                                    for fc in tool_call.function_calls:
+                                        fc_name = str(getattr(fc, "name", "") or "")
+                                        fc_id = getattr(fc, "id", None)
+                                        fc_args = getattr(fc, "args", None)
+                                        res = await executor.execute_tool_call(fc_name, fc_args)
                                         await _send_ws_json_safe(
                                             websocket,
-                                            {"type": "transcript", "role": "agent", "text": safe_out},
+                                            {"type": "tool", "name": fc_name, "result": res},
                                         )
-                                if getattr(content, "interrupted", None) is True:
+                                        fn_responses.append(
+                                            types.FunctionResponse(
+                                                id=fc_id,
+                                                name=fc_name,
+                                                response=res,
+                                            )
+                                        )
+                                        if fc_name == "opt_out_customer" and res.get("ok"):
+                                            should_close_opt_out = True
+                                    await live_session.send_tool_response(
+                                        function_responses=fn_responses
+                                    )
+                                    if should_close_opt_out:
+                                        return "opt_out"
+
+                                if getattr(response, "go_away", None) is not None:
                                     await _send_ws_json_safe(
                                         websocket,
-                                        {"type": "status", "status": "interrupted"},
+                                        {"type": "status", "status": "go_away"},
                                     )
-
-                            tool_call = getattr(response, "tool_call", None)
-                            if tool_call is not None and getattr(tool_call, "function_calls", None):
-                                fn_responses: list[types.FunctionResponse] = []
-                                should_close_opt_out = False
-                                for fc in tool_call.function_calls:
-                                    fc_name = str(getattr(fc, "name", "") or "")
-                                    fc_id = getattr(fc, "id", None)
-                                    fc_args = getattr(fc, "args", None)
-                                    res = await executor.execute_tool_call(fc_name, fc_args)
-                                    await _send_ws_json_safe(
-                                        websocket,
-                                        {"type": "tool", "name": fc_name, "result": res},
-                                    )
-                                    fn_responses.append(
-                                        types.FunctionResponse(
-                                            id=fc_id,
-                                            name=fc_name,
-                                            response=res,
-                                        )
-                                    )
-                                    if fc_name == "opt_out_customer" and res.get("ok"):
-                                        should_close_opt_out = True
-                                await live_session.send_tool_response(
-                                    function_responses=fn_responses
-                                )
-                                if should_close_opt_out:
-                                    return "opt_out"
-
-                            if getattr(response, "go_away", None) is not None:
-                                await _send_ws_json_safe(
-                                    websocket,
-                                    {"type": "status", "status": "go_away"},
-                                )
-                                return "go_away"
-                        return "upstream_closed"
+                                    return "go_away"
+                            if not saw_any:
+                                return "upstream_closed"
 
                     up_task = asyncio.create_task(_upstream())
                     down_task = asyncio.create_task(_downstream())

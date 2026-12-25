@@ -949,3 +949,104 @@ def test_format_live_error_detail_surfaces_http_status_and_redacts_secrets() -> 
     assert "HTTP 404" in user_msg
     assert "v1beta" in user_msg
 
+
+async def test_voice_ws_continues_across_multiple_turns(
+    db_engine: AsyncEngine,
+) -> None:
+    """_downstream loops across multiple live_session.receive() turns instead of closing after turn 1."""
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+
+    from app.main import create_app
+
+    engine, factory = _make_nullpool_factory()
+    api_key = f"dlv_voice_mt_{uuid4().hex[:8]}"
+    tenant_hash = hash_tms_key(api_key)
+    fake_tms = FakeTmsServer(rpm_limit=60)
+    fake_tms.register_tenant(api_key)
+    settings = _make_settings(
+        GEMINI_API_KEY="fake-gemini-key",
+        VOICE_LIVE_MODEL="gemini-live-test",
+    )
+
+    try:
+        async with factory() as session:
+            shipment, conv, _ = await _seed_voice_fixture(session, api_key=api_key)
+            conv_id = conv.id
+
+        turns = [
+            [
+                SimpleNamespace(
+                    server_content=SimpleNamespace(
+                        model_turn=None,
+                        input_transcription=SimpleNamespace(text="Hello"),
+                        output_transcription=SimpleNamespace(text="Namaste!"),
+                        interrupted=False,
+                    ),
+                    tool_call=None,
+                    go_away=None,
+                )
+            ],
+            [
+                SimpleNamespace(
+                    server_content=SimpleNamespace(
+                        model_turn=None,
+                        input_transcription=SimpleNamespace(text="Tomorrow morning"),
+                        output_transcription=SimpleNamespace(text="Sure, confirming tomorrow morning."),
+                        interrupted=False,
+                    ),
+                    tool_call=None,
+                    go_away=None,
+                )
+            ],
+            [],
+        ]
+
+        class _MultiTurnSession:
+            def __init__(self) -> None:
+                self._turn_idx = 0
+
+            async def receive(self) -> AsyncGenerator[Any, None]:
+                if self._turn_idx < len(turns):
+                    batch = turns[self._turn_idx]
+                    self._turn_idx += 1
+                    for item in batch:
+                        yield item
+
+            async def send_realtime_input(self, **kwargs: Any) -> None:
+                pass
+
+            async def send_tool_response(self, **kwargs: Any) -> None:
+                pass
+
+        @asynccontextmanager
+        async def _fake_factory(model: str, config: Any) -> AsyncGenerator[Any, None]:
+            yield _MultiTurnSession()
+
+        app = create_app(
+            tms_client_factory=_build_tms_factory(fake_tms, db_engine),
+            settings_override=settings,
+        )
+        _override_db_factory(app, factory)
+        app.state.voice_session_factory = _fake_factory
+
+        received_agent: list[str] = []
+        with TestClient(app) as client:
+            with client.websocket_connect(f"/ws/voice/{conv_id}") as ws:
+                while True:
+                    try:
+                        frame = ws.receive_json()
+                    except WebSocketDisconnect:
+                        break
+                    if frame.get("type") == "transcript" and frame.get("role") == "agent":
+                        received_agent.append(frame["text"])
+
+        assert received_agent == [
+            "Namaste!",
+            "Sure, confirming tomorrow morning.",
+        ]
+    finally:
+        await _cleanup_tenant(factory, tenant_hash)
+        await engine.dispose()
+
+
