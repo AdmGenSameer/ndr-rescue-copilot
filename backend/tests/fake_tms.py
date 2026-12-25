@@ -4,7 +4,7 @@ from collections import deque
 from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 import math
 import re
 import time
@@ -356,6 +356,7 @@ class FakeTmsServer:
         event: str,
         idempotency_key: str | None,
         mutate_fn: Callable[[dict[str, Any]], str],
+        rejection: JSONResponse | None = None,
     ) -> JSONResponse:
         tenant, error = self._preflight(request, authorization)
         if error is not None:
@@ -378,6 +379,9 @@ class FakeTmsServer:
                 content=deepcopy(cached_body),
                 headers={"idempotent-replay": "true"},
             )
+
+        if rejection is not None:
+            return rejection
 
         detail = mutate_fn(shipment)
         shipment["timeline"].append(
@@ -475,8 +479,11 @@ class FakeTmsServer:
                 note = payload.get("note")
                 return f"{when['date']} {when['slot']}" + (f": {note}" if note else "")
 
+            rejection = None
+            if date.fromisoformat(str(payload.get("date"))).weekday() == 6:
+                rejection = _error(422, "SUNDAY", "No deliveries on Sunday")
             return self._handle_write(
-                request, authorization, awb, "REATTEMPT_SCHEDULED", idempotency_key, _apply
+                request, authorization, awb, "REATTEMPT_SCHEDULED", idempotency_key, _apply, rejection
             )
 
         @app.post("/v1/shipments/{awb}/address")
@@ -498,8 +505,11 @@ class FakeTmsServer:
                 # An address-only update leaves the status alone and the NDR open.
                 return f"{payload.get('line1')}, {payload.get('pincode')}"
 
+            rejection = None
+            if not self._pincodes.get(str(payload.get("pincode")), {"serviceable": True})["serviceable"]:
+                rejection = _error(422, "NOT_SERVICEABLE", "Pincode is not serviceable")
             return self._handle_write(
-                request, authorization, awb, "ADDRESS_UPDATED", idempotency_key, _apply
+                request, authorization, awb, "ADDRESS_UPDATED", idempotency_key, _apply, rejection
             )
 
         @app.post("/v1/shipments/{awb}/payment-mode")
