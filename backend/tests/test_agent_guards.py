@@ -600,3 +600,33 @@ def test_output_promise_filter_catches_discount_refund_free_delivery() -> None:
 
     with pytest.raises(KeyError):
         render_template("nonexistent_template_key", Language.EN)
+
+
+@pytest.mark.parametrize(
+    "lead",
+    [
+        "My address has changed: ",
+        "My address has changed, new one is ",
+        "The address changed. ",
+        "I have moved to ",
+        "I've shifted, new address is ",
+        "mera address badal gaya hai, ",
+        "mera address change ho gaya hai: ",
+        "pata badal dijiye, ",
+    ],
+)
+def test_words_about_the_change_are_not_part_of_the_address(lead: str) -> None:
+    assert parse_address_locally(f"{lead}Flat 12, Rose Street, 411021").line1 == "Flat 12, Rose Street"
+
+
+@pytest.mark.parametrize(
+    ("text", "line1"),
+    [
+        ("मेरा पता बदल गया है: फ्लैट 12, रोज़ स्ट्रीट, 411021", "फ्लैट 12, रोज़ स्ट्रीट"),
+        ("पता बदल दीजिए, फ्लैट 12, रोज़ स्ट्रीट, 411021", "फ्लैट 12, रोज़ स्ट्रीट"),
+        ("நான் வீடு மாறிவிட்டேன், பிளாட் 12, ரோஸ் தெரு, 411021", "பிளாட் 12, ரோஸ் தெரு"),
+        ("என் முகவரி மாறிவிட்டது, பிளாட் 12, ரோஸ் தெரு, 411021", "பிளாட் 12, ரோஸ் தெரு"),
+    ],
+)
+def test_indic_words_about_the_change_are_not_part_of_the_address(text: str, line1: str) -> None:
+    assert parse_address_locally(text).line1 == line1

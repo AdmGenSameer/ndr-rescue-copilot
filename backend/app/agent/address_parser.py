@@ -98,6 +98,17 @@ _LANDMARK_SUFFIX_RE = re.compile(
 
 _LEADING_PREAMBLE_RE = re.compile(
     r"(?i)^\s*(?:"
+    # "It has changed" / "please change it", said before the address itself. These come first,
+    # because the shorter "my address" below would leave "has changed" in the street line.
+    r"(?:(?:the|my)\s+)?address\s+(?:(?:has|is|was|have|been|got)\s+)*(?:changed|moved)\b[.।,:\-\s]*|"
+    r"i(?:\s+have|'ve)?\s+(?:just\s+)?(?:moved|shifted)\b(?:\s+(?:house|home))?(?:\s+to\b)?[.।,:\-\s]*|"
+    r"(?:the\s+|my\s+)?new\s+one\s+is\s*[:\-.,\s]*|"
+    r"(?:mera\s+)?(?:address|pata)\s+(?:badal|change)\s+(?:ho\s+)?g(?:a)?ya\b(?:\s+hai\b)?[.।,:\-\s]*|"
+    r"(?:mera\s+)?(?:address|pata)\s+(?:badal|change|update)\s+(?:kar\s*)?(?:do|dijiye|dena|dein|karo)\b[.।,:\-\s]*|"
+    r"(?:मेरा\s+)?पता\s+(?:बदल|चेंज\s+हो)\s+(?:गया|चुका)(?:\s+है)?[.।,:\-\s]*|"
+    r"(?:मेरा\s+)?पता\s+(?:बदल|(?:चेंज|अपडेट)\s+कर)\s+(?:दीजिए|दो|दें|देना)[.।,:\-\s]*|"
+    r"(?:என்\s+)?முகவரி\s+(?:மாறிவிட்டது|மாறியுள்ளது|மாறிடுச்சு)[.।,:\-\s]*|"
+    r"(?:நான்\s+|நாங்கள்\s+)?வீடு\s+(?:மாறிவிட்டேன்|மாறிவிட்டோம்|மாறிட்டேன்)[.।,:\-\s]*|"
     r"(?:the|my)\s+(?:address|old\s+address|current\s+address)\s+is\s+(?:wrong|incorrect|missing)[.।,:\s]*|"
     r"(?:house|flat)\s+(?:no\.?|number)\s+(?:is|was)\s+missing[.।,:\s]*|"
     r"(?:full|new|correct|updated|my(?:\s+new)?)\s+address(?:\s+is)?\s*[:\-.,\s]*|"
