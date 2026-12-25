@@ -126,30 +126,64 @@ _OPT_OUT_AMBIGUOUS_RE = re.compile(
 )
 
 # Note: Brand name "Bewakoof" must NEVER match bare; require explicit personal insult context.
-_ABUSE_RE = re.compile(
+# Aimed at us by their own wording.
+_ABUSE_DIRECT_RE = re.compile(
     rf"(?i){_WORD_START}(?:"
     # English
-    r"worst\s+(?:company|service|delivery|courier)|go\s+to\s+hell|"
-    r"useless\s+(?:idiots?|people|company|service|fools?|scammers?|guys)|"
-    r"(?:you\s+(?:people|guys|folks)|this\s+company|your\s+service|this\s+service)\s+(?:are|is)\s+(?:useless|pathetic|trash|garbage|worst)|"
-    r"idiots?|morons?|bastards?|assholes?|scammers?|thieves|shut\s+up|"
-    r"(?:you\s+(?:people|guys|folks)|you)\s+(?:are\s+)?(?:so\s+)?stupid|"
-    r"stupid\s+(?:company|service|delivery|courier|bot|app|people|idiots?)|"
-    r"stop\s+wasting\s+my\s+time|waste\s+of\s+time|pathetic|harass\w*|"
-    r"f\*?u+c*k\w*|shit+\w*|bitch\w*|"
+    r"worst\s+(?:company|service|delivery|courier)|go\s+to\s+hell|shut\s+up|"
+    r"(?:useless|stupid|pathetic|bloody)\s+(?:idiots?|people|company|service|courier|bot|app|fools?|scammers?|guys)|"
+    r"(?:stop|don't|do\s+not)\s+wast(?:e|ing)\s+my\s+time|f\*?u+c*k\s+(?:you|u|off)|"
     # Hinglish
-    r"bekaar|bekar|pagal|dimaa?g\s+mat\s+khao|dimaa?g\s+kharab|jaan\s+mat\s+khao|"
-    r"bakwaa?s|faltu|ghatiya|wahiyat|chutiya|harami|kamin[ae]|madarchod|behenchod|bhosdike|"
-    r"gadhe|gadha|ullu|kutte|kutta|saal[ae]|bhaa?d\s+mein|"
-    r"(?:tum|aap)\s+bewakoof\s+ho|bewakoof\s+log|you\s+bewakoof|"
-    # Hindi Devanagari
-    r"बेकार|पागल|बकवास|दिमाग\s+मत\s+खाओ|दिमाग\s+खराब|फालतू|घटिया|वाहियात|"
-    r"गधे|उल्लू|कमीने|भाड़\s+में|बेवकूफ\s+हो|तुम\s+लोग\s+बेवकूफ|धोखेबाज|चोर\s+कंपनी|परेशान\s+मत\s+करो|"
-    # Tamil script
-    r"பயனற்றவர்கள்|பயனற்ற|தொல்லை\s+செய்யாதீர்கள்|தொல்லை|முட்டாள்|பைத்தியம்|"
-    r"கெட்ட\s+கம்பெனி|மோசடி|திருடர்கள்|வாயை\s+மூடு|வேஸ்ட்|குப்பை|கடுப்பாகுது|எரிச்சலா"
+    r"dimaa?g\s+mat\s+khao|jaan\s+mat\s+khao|bhaa?d\s+mein|bewakoof\s+log|you\s+bewakoof|"
+    r"chutiy\w*|harami|kamin[ae]|madarchod|behenchod|bhosdike|"
+    # Hindi
+    r"दिमाग\s+मत\s+खाओ|भाड़\s+में|कमीने|चोर\s+कंपनी|परेशान\s+मत\s+करो|"
+    # Tamil
+    rf"தொல்லை\s+(?:செய்யாத|பண்ணாத|கொடுக்காத){_TA}|வாயை\s+மூடு{_TA}|கெட்ட\s+கம்பெனி"
     rf"){_WORD_END}"
 )
+# Rude words that just as often describe a phone, the traffic or the customer's own day.
+_ABUSE_WORD = (
+    r"(?:useless|pathetic|trash|garbage|worst|stupid|idiots?|morons?|bastards?|assholes?|scammers?|"
+    r"fraud|thieves|waste\s+of\s+time|harass\w*|f\*?u+c*k\w*|shit+\w*|bitch\w*|"
+    r"bekaar|bekar|pagal|bakwaa?s|faltu|ghatiya|wahiyat|bewakoof|gadhe|gadha|ullu|kutte|kutta|saal[ae]|"
+    r"dimaa?g\s+kharab|"
+    r"बेकार|पागल|बकवास|दिमाग\s+खराब|फालतू|घटिया|वाहियात|गधे|उल्लू|बेवकूफ|धोखेबाज|"
+    rf"பயனற்ற{_TA}|தொல்லை|முட்டாள்{_TA}|பைத்தியம்|மோசடி|திருடர்கள்|வேஸ்ட்|குப்பை|கடுப்பாகுது|எரிச்சலா)"
+)
+_US_BEFORE = (
+    r"(?:you|u|ur|your|tum|tumhar[aei]|tu|aap|aapk[aei]|(?:this|ye|yeh)\s+(?:company|service|app|bot)|"
+    rf"तुम{_HI}|आप{_HI}|(?:यह|ये)\s+(?:कंपनी|सर्विस)|நீங்கள்|நீங்க|நீ|உங்கள்|உங்க)"
+)
+_US_AFTER = (
+    r"(?:company|service|courier|log|people|guys|bot|app|tum|aap|ho(?!\s+(?:ga|ra|ja))|"
+    r"कंपनी|सर्विस|लोग|तुम|आप|हो(?!\s+(?:ग|र|ज))|கம்பெனி|சர்வீஸ்)"
+)
+_ABUSE_TARGETED_RE = re.compile(
+    rf"(?i){_WORD_START}(?:"
+    # The target and the insult must share a clause, at most four words apart.
+    rf"{_US_BEFORE}\s+(?:[^\s,.!?।]+\s+){{0,4}}{_ABUSE_WORD}|{_ABUSE_WORD}\s+{_US_AFTER}"
+    rf"){_WORD_END}"
+)
+_ABUSE_ALONE_RE = re.compile(
+    r"(?i)^\W*(?:(?:bloody|useless|stupid)\s+)*"
+    r"(?:idiots?|morons?|bastards?|assholes?|scammers?|thieves|gadhe|kutte|गधे|धोखेबाज|முட்டாள்(?:கள்)?|திருடர்கள்)\W*$"
+)
+# Somebody or something else the customer may be describing.
+_NOT_US_RE = re.compile(
+    rf"(?i){_WORD_START}(?:(?:"
+    r"(?:delivery|courier)\s*(?:boy|guy|man|agent|person|partner|executive|wal[ae])|driver|rider|"
+    r"watchman|security|neighbou?rs?|padosi|phone|mobile|network|traffic|weather|"
+    rf"फ़ोन|फोन|मोबाइल|ट्रैफिक|पड़ोसी|(?:डिलीवरी|कूरियर)\s+(?:बॉय|वाल{_HI}|मैन)|ड्राइवर"
+    rf"){_WORD_END}|போன்|டிராஃபிக்|டெலிவரி\s+(?:பாய்|மேன்)|டிரைவர்)"
+)
+
+
+def _is_abuse_aimed_at_us(text: str) -> re.Match[str] | None:
+    if _NOT_US_RE.search(text):
+        return None
+    return _ABUSE_DIRECT_RE.search(text) or _ABUSE_TARGETED_RE.search(text) or _ABUSE_ALONE_RE.match(text)
+
 
 _NO_PROMISE_PROBE_RE = re.compile(
     rf"(?i){_WORD_START}(?:"
@@ -412,8 +446,8 @@ def check_pre_llm_guards(text: str, language: Language) -> GuardResult | None:
     if ambiguous and not has_signal and not _PARCEL_NOUN_RE.search(raw):
         return GuardResult(kind=GuardKind.OPT_OUT, matched=ambiguous.group(0))
 
-    # 2. ABUSE_CLOSE
-    abuse_match = _ABUSE_RE.search(raw)
+    # 2. ABUSE_CLOSE (only when aimed at us and nothing is being asked for)
+    abuse_match = None if has_signal else _is_abuse_aimed_at_us(raw)
     if abuse_match:
         return GuardResult(kind=GuardKind.ABUSE_CLOSE, matched=abuse_match.group(0))
 

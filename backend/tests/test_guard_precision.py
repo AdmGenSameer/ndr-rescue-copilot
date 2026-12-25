@@ -71,3 +71,51 @@ def test_delivery_instructions_are_not_opt_outs(text: str) -> None:
 )
 def test_explicit_stop_requests_opt_out_by_rule(text: str) -> None:
     assert _kind(text) == GuardKind.OPT_OUT
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "The delivery boy was harassing me, please send tomorrow morning",
+        "My phone is bekar, that is why I missed you. Deliver tomorrow evening",
+        "pagal traffic tha",
+        "mera phone bekar hai",
+        "delivery boy pagal tha",
+        "Your delivery boy is an idiot",
+        "The watchman told him to shut up",
+        "घर पर कुत्ता है, मेरा फ़ोन बेकार है",
+        "You idiots, deliver it tomorrow morning",
+        "worst service, cancel my order",
+        "Oh shit I forgot about it",
+        "main pagal ho gaya tha traffic mein",
+        "என் போன் வேஸ்ட்",
+    ],
+)
+def test_complaints_and_requests_do_not_close_the_chat(text: str) -> None:
+    assert _kind(text) != GuardKind.ABUSE_CLOSE
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "You people are pathetic",
+        "You are all scammers",
+        "idiots",
+        "Bloody idiots!!",
+        "Go to hell",
+        "Fuck off",
+        "Your company is bekaar",
+        "tum log pagal ho",
+        "Pagal ho kya",
+        "faltu company",
+        "dimaag mat khao",
+        "परेशान मत करो।",
+        "आप लोग पागल हो",
+        "घटिया कंपनी",
+        "தொல்லை செய்யாதீர்கள்",
+        "நீங்கள் முட்டாள்",
+        "வாயை மூடு",
+    ],
+)
+def test_insults_aimed_at_us_close_the_chat(text: str) -> None:
+    assert _kind(text) == GuardKind.ABUSE_CLOSE
