@@ -1,6 +1,7 @@
 """UUID-scoped customer chat endpoints (no Ops token required)."""
 
 import logging
+import secrets
 from typing import Any
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Request, status
@@ -86,6 +87,10 @@ async def spawn_demo_conversation(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail="Invalid NDR response from TMS sandbox",
         ) from exc
+
+    # Isolate each interactive demo chat with a unique synthetic phone so
+    # testing STOP in one demo never pre-blocks subsequent spawned demos.
+    event.customer_phone = f"9{secrets.randbelow(900_000_000) + 100_000_000}"
 
     tms_key_hash = hash_tms_key(tms_api_key)
     shipment, _ = await ingest_shipment_from_ndr(

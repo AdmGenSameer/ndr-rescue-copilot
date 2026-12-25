@@ -1115,3 +1115,43 @@ async def test_spa_fallback_never_masks_api_404_or_path_traversal(
         # Path traversal attempt never returns files outside STATIC_DIR.
         traversal = await client.get("/..%2Fsecret.txt")
         assert "top-secret" not in traversal.text
+
+
+async def test_chat_spawn_isolates_demo_phone_after_prior_stop(
+    db_session: AsyncSession,
+    db_engine: AsyncEngine,
+) -> None:
+    from app.main import create_app
+
+    await seed_default_brands(db_session)
+    await db_session.commit()
+
+    tenant_key = "dlv_spawn_iso_key"
+    fake_tms = FakeTmsServer()
+    fake_tms.register_tenant(tenant_key)
+
+    settings = _make_settings(TMS_API_KEY=tenant_key, OPS_API_TOKEN="")
+    app = create_app(
+        tms_client_factory=_build_tms_factory(fake_tms, db_engine),
+        settings_override=settings,
+    )
+    _override_db(app, db_session)
+
+    async with _make_async_client(app) as client:
+        s1 = await client.post("/api/chat/spawn", json={"reason_code": "CUSTOMER_NOT_REACHABLE", "language": "en"})
+        assert s1.status_code == 200
+        d1 = s1.json()
+        assert d1["state"] == "AWAITING_REPLY"
+        assert len(d1["messages"]) == 1
+
+        # Opt out inside Demo #1
+        stop_resp = await client.post(f"/api/chat/{d1['conversation_id']}/messages", json={"text": "STOP"})
+        assert stop_resp.status_code == 200
+        assert stop_resp.json()["opted_out"] is True
+
+        # Demo #2 from the same sandbox endpoint MUST start fresh and NOT inherit Demo #1's STOP
+        s2 = await client.post("/api/chat/spawn", json={"reason_code": "CUSTOMER_NOT_REACHABLE", "language": "en"})
+        assert s2.status_code == 200
+        d2 = s2.json()
+        assert d2["state"] == "AWAITING_REPLY"
+        assert len(d2["messages"]) == 1
