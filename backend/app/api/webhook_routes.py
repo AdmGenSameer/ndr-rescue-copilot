@@ -123,6 +123,18 @@ def build_shipment_values(
     }
 
 
+def _reason_from_shipment(tms_shipment: TmsShipment) -> str:
+    """Resolve the NDR reason: the live shipment only carries it on ``DELIVERY_FAILED``."""
+    if tms_shipment.reason_code:
+        return tms_shipment.reason_code
+    for entry in reversed(tms_shipment.timeline):
+        detail = entry.get("detail")
+        if entry.get("event") == "DELIVERY_FAILED" and isinstance(detail, str) and detail.strip():
+            return detail.strip()
+    logger.warning("shipment_fallback_reason_unknown awb=%s", tms_shipment.awb)
+    return "CUSTOMER_NOT_REACHABLE"
+
+
 def ndr_event_from_shipment(tms_shipment: TmsShipment) -> TmsNdrEvent:
     """Construct a TmsNdrEvent fallback from GET /v1/shipments/{awb} metadata."""
     extra = dict(tms_shipment.model_extra or {})
@@ -130,7 +142,7 @@ def ndr_event_from_shipment(tms_shipment: TmsShipment) -> TmsNdrEvent:
         ndr_id=tms_shipment.ndr_id or f"NDR-{tms_shipment.awb}",
         awb=tms_shipment.awb,
         brand_name=tms_shipment.brand_name or "Unknown",
-        reason_code=tms_shipment.reason_code or "CUSTOMER_NOT_REACHABLE",
+        reason_code=_reason_from_shipment(tms_shipment),
         attempt_no=tms_shipment.attempt_no,
         payment_mode=tms_shipment.payment_mode or "COD",
         cod_amount=tms_shipment.cod_amount,

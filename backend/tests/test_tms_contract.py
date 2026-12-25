@@ -9,6 +9,7 @@ import pytest
 import pytest_asyncio
 from pydantic import ValidationError
 
+from app.api.webhook_routes import ndr_event_from_shipment
 from app.tms.client import TmsClient, TmsContractError
 from app.tms.schemas import TmsNdrPage, TmsShipment
 
@@ -152,3 +153,54 @@ async def test_contract_error_never_carries_customer_data(
         assert caught.value.__suppress_context__ is True
         for secret in (_NAME, _PHONE, _LINE1):
             assert secret not in str(caught.value)
+
+
+def _shipment_with_timeline(*timeline: dict[str, Any], **overrides: Any) -> TmsShipment:
+    return TmsShipment.model_validate(
+        {
+            "awb": "DLVT0002",
+            "brand": "Plum",
+            "status": "NDR",
+            "payment_mode": "COD",
+            "cod_amount": 450,
+            "address": {"line1": _LINE1, "city": "Chennai", "pincode": "600001"},
+            "next_attempt": None,
+            "opted_out": False,
+            "timeline": list(timeline),
+            **overrides,
+        }
+    )
+
+
+def test_shipment_fallback_takes_reason_from_last_delivery_failure() -> None:
+    event = ndr_event_from_shipment(
+        _shipment_with_timeline(
+            {"at": "2026-12-23T09:00:00.000Z", "event": "DELIVERY_FAILED", "detail": "DOOR_LOCKED"},
+            {
+                "at": "2026-12-24T09:00:00.000Z",
+                "event": "DELIVERY_FAILED",
+                "detail": "CUSTOMER_REFUSED",
+            },
+            {
+                "at": "2026-12-24T10:00:00.000Z",
+                "event": "PAYMENT_LINK_SENT",
+                "detail": "https://pay.example/x",
+            },
+        )
+    )
+    assert event.reason_code == "CUSTOMER_REFUSED"
+    assert event.address_line1 == _LINE1
+    assert event.pincode == "600001"
+
+
+def test_shipment_fallback_prefers_explicit_reason_and_warns_when_none(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    failed = {"at": "2026-12-24T09:00:00.000Z", "event": "DELIVERY_FAILED", "detail": "DOOR_LOCKED"}
+    explicit = _shipment_with_timeline(failed, reason_code="WRONG_ADDRESS")
+    assert ndr_event_from_shipment(explicit).reason_code == "WRONG_ADDRESS"
+    assert not caplog.records
+
+    unknown = ndr_event_from_shipment(_shipment_with_timeline())
+    assert unknown.reason_code == "CUSTOMER_NOT_REACHABLE"
+    assert "shipment_fallback_reason_unknown" in caplog.text
