@@ -9,7 +9,7 @@ from typing import Any
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import case, func, select
+from sqlalchemy import case, func, select, union
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.auth import (
@@ -569,6 +569,17 @@ async def ops_reply_conversation(
     }
 
 
+_NON_ESCALATABLE_STATES = frozenset(
+    {
+        ConversationState.HUMAN_TAKEOVER.value,
+        ConversationState.OPTED_OUT.value,
+        ConversationState.CLOSED_POLITE.value,
+        ConversationState.RESOLVED.value,
+        ConversationState.RTO_CONFIRMED.value,
+    }
+)
+
+
 @router.post("/conversations/{conversation_id}/voice-escalate")
 async def voice_escalate_conversation(
     conversation_id: str,
@@ -577,27 +588,62 @@ async def voice_escalate_conversation(
 ) -> dict[str, Any]:
     """Manually escalate a conversation to the voice bridge."""
     conv_uuid = parse_uuid_or_404(conversation_id, "Conversation")
-    conv = await session.get(Conversation, conv_uuid)
+    conv = (
+        await session.execute(
+            select(Conversation).where(Conversation.id == conv_uuid).with_for_update()
+        )
+    ).scalar_one_or_none()
     if conv is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Conversation not found",
         )
 
+    shipment = await session.get(Shipment, conv.shipment_id)
+    is_opted_out = (
+        conv.opted_out
+        or conv.state == ConversationState.OPTED_OUT.value
+        or (
+            shipment is not None
+            and await _is_phone_opted_out(
+                session, conv.tms_key_hash, shipment.customer_phone_hash
+            )
+        )
+    )
+    if is_opted_out:
+        await session.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Cannot escalate an opted-out conversation to voice",
+        )
+
+    if conv.state in _NON_ESCALATABLE_STATES:
+        state_val = conv.state
+        await session.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Cannot escalate conversation in state {state_val} to voice",
+        )
+
+    previous_state = conv.state
     orchestrator = get_orchestrator(request)
     await orchestrator.escalate_to_voice(session, conv_uuid)
     await session.refresh(conv)
 
-    await _broadcast(
-        request,
-        {
-            "event": "conversation_updated",
-            "action": "voice_escalate",
-            "conversation_id": str(conv.id),
-            "awb": conv.awb,
-            "state": conv.state,
-        },
-    )
+    if (
+        previous_state != ConversationState.VOICE_ESCALATED.value
+        and conv.state == ConversationState.VOICE_ESCALATED.value
+    ):
+        await _broadcast(
+            request,
+            {
+                "event": "conversation_updated",
+                "action": "voice_escalate",
+                "conversation_id": str(conv.id),
+                "awb": conv.awb,
+                "state": conv.state,
+            },
+        )
     return {"ok": True, "conversation_id": str(conv.id), "state": conv.state}
 
 
@@ -607,15 +653,31 @@ async def get_shipment_timeline(
     tms_key_hash: str | None = Query(default=None),
     session: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
-    """Return append-only masked audit timeline events for an AWB."""
-    filters = [TimelineEvent.awb == awb]
-    if tms_key_hash:
-        filters.append(TimelineEvent.tms_key_hash == tms_key_hash.strip())
+    """Return append-only masked audit timeline events for an AWB scoped to one tenant."""
+    if tms_key_hash and tms_key_hash.strip():
+        scoped_hash = tms_key_hash.strip()
+    else:
+        tenant_hashes_stmt = union(
+            select(Shipment.tms_key_hash).where(Shipment.awb == awb),
+            select(TimelineEvent.tms_key_hash).where(TimelineEvent.awb == awb),
+        )
+        tenant_hashes = list((await session.execute(tenant_hashes_stmt)).scalars().all())
+        if len(tenant_hashes) > 1:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    "Multiple tenants share this AWB; pass ?tms_key_hash=... "
+                    "to select a single tenant timeline"
+                ),
+            )
+        if not tenant_hashes:
+            return {"awb": awb, "events": []}
+        scoped_hash = tenant_hashes[0]
 
     events = (
         await session.execute(
             select(TimelineEvent)
-            .where(*filters)
+            .where(TimelineEvent.awb == awb, TimelineEvent.tms_key_hash == scoped_hash)
             .order_by(TimelineEvent.created_at.asc(), TimelineEvent.id.asc())
         )
     ).scalars().all()

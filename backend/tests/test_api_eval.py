@@ -798,3 +798,275 @@ def test_ws_ops_rejects_unauth_when_token_set_and_accepts_cookie() -> None:
             ws.send_text("ping")
             data = ws.receive_json()
             assert data == {"event": "pong"}
+
+
+async def test_chat_spawn_requires_ops_auth_when_token_set(
+    db_session: AsyncSession,
+    db_engine: AsyncEngine,
+) -> None:
+    from app.main import create_app
+
+    await seed_default_brands(db_session)
+    await db_session.commit()
+
+    ops_token = "ops-spawn-secret-123"
+    tenant_key = "dlv_spawn_tenant_key"
+    fake_tms = FakeTmsServer()
+    fake_tms.register_tenant(tenant_key, name="spawn-tenant")
+
+    app = create_app(
+        tms_client_factory=_build_tms_factory(fake_tms, db_engine),
+        settings_override=_make_settings(
+            OPS_API_TOKEN=ops_token,
+            TMS_API_KEY=tenant_key,
+        ),
+    )
+    _override_db(app, db_session)
+
+    async with _make_async_client(app) as client:
+        unauth = await client.post(
+            "/api/chat/spawn",
+            json={"reason_code": "DOOR_LOCKED", "language": "hi"},
+        )
+        assert unauth.status_code == 401
+
+        authed = await client.post(
+            "/api/chat/spawn",
+            json={
+                "reason_code": "DOOR_LOCKED",
+                "language": "hi",
+                "customer_name": "Priya Nair",
+            },
+            headers={"Authorization": f"Bearer {ops_token}"},
+        )
+        assert authed.status_code == 200
+        data = authed.json()
+        assert data["reason_code"] == "DOOR_LOCKED"
+        assert isinstance(data["conversation_id"], str)
+        assert isinstance(data["messages"], list)
+        assert len(data["messages"]) >= 1
+        assert tenant_key not in authed.text
+
+        sandbox_calls = [
+            req for req in fake_tms.get_request_log(tenant_key)
+            if req["method"] == "POST" and req["path"] == "/v1/sandbox/ndr"
+        ]
+        assert len(sandbox_calls) == 1
+
+
+async def test_voice_escalate_returns_409_on_opted_out_and_resolved_without_broadcast(
+    db_session: AsyncSession,
+    db_engine: AsyncEngine,
+) -> None:
+    from app.main import create_app
+
+    await seed_default_brands(db_session)
+    t_hash = hash_tms_key("dlv_voice_esc_key")
+
+    blocked_states = [
+        ("OPTED_OUT", True),
+        ("RESOLVED", False),
+        ("HUMAN_TAKEOVER", False),
+        ("CLOSED_POLITE", False),
+        ("RTO_CONFIRMED", False),
+    ]
+    conv_ids: dict[str, str] = {}
+    for state_name, opted_out in blocked_states:
+        awb = f"AWB-VE-{state_name[:4]}-{uuid4().hex[:5].upper()}"
+        ship = Shipment(
+            tms_key_hash=t_hash,
+            awb=awb,
+            ndr_id=f"NDR-{awb}",
+            brand_name="boAt",
+            reason_code="CUSTOMER_NOT_REACHABLE",
+            source="poll",
+        )
+        db_session.add(ship)
+        await db_session.flush()
+        conv = Conversation(
+            shipment_id=ship.id,
+            tms_key_hash=t_hash,
+            awb=awb,
+            state=state_name,
+            channel="whatsapp_web",
+            language="en",
+            opted_out=opted_out,
+        )
+        db_session.add(conv)
+        await db_session.flush()
+        conv_ids[state_name] = str(conv.id)
+
+    # One eligible AWAITING_REPLY conversation to confirm broadcast fires only on transition.
+    ok_awb = f"AWB-VE-OK-{uuid4().hex[:5].upper()}"
+    ok_ship = Shipment(
+        tms_key_hash=t_hash,
+        awb=ok_awb,
+        ndr_id=f"NDR-{ok_awb}",
+        brand_name="boAt",
+        reason_code="CUSTOMER_NOT_REACHABLE",
+        source="poll",
+    )
+    db_session.add(ok_ship)
+    await db_session.flush()
+    ok_conv = Conversation(
+        shipment_id=ok_ship.id,
+        tms_key_hash=t_hash,
+        awb=ok_awb,
+        state=ConversationState.AWAITING_REPLY.value,
+        channel="whatsapp_web",
+        language="en",
+        opted_out=False,
+    )
+    db_session.add(ok_conv)
+    await db_session.flush()
+    ok_conv_id = str(ok_conv.id)
+    await db_session.commit()
+
+    app = create_app(
+        tms_client_factory=_build_tms_factory(FakeTmsServer(), db_engine),
+        settings_override=_make_settings(OPS_API_TOKEN="ops-ve"),
+    )
+    _override_db(app, db_session)
+
+    broadcast_events: list[dict[str, Any]] = []
+
+    class _SpyWsManager:
+        async def broadcast(self, event: dict[str, Any]) -> None:
+            broadcast_events.append(event)
+
+    app.state.ws_manager = _SpyWsManager()
+    headers = {"Authorization": "Bearer ops-ve"}
+
+    async with _make_async_client(app) as client:
+        for state_name, _ in blocked_states:
+            resp = await client.post(
+                f"/api/conversations/{conv_ids[state_name]}/voice-escalate",
+                headers=headers,
+            )
+            assert resp.status_code == 409, f"Expected 409 for {state_name}, got {resp.status_code}"
+        assert broadcast_events == []
+
+        ok_resp = await client.post(
+            f"/api/conversations/{ok_conv_id}/voice-escalate",
+            headers=headers,
+        )
+        assert ok_resp.status_code == 200
+        assert ok_resp.json()["state"] == ConversationState.VOICE_ESCALATED.value
+        assert len(broadcast_events) == 1
+        assert broadcast_events[0]["action"] == "voice_escalate"
+
+        # Calling again when already VOICE_ESCALATED must not emit a duplicate broadcast.
+        repeat_resp = await client.post(
+            f"/api/conversations/{ok_conv_id}/voice-escalate",
+            headers=headers,
+        )
+        assert repeat_resp.status_code == 200
+        assert len(broadcast_events) == 1
+
+
+async def test_shipment_timeline_returns_409_when_multiple_tenants_share_awb_without_filter(
+    db_session: AsyncSession,
+    db_engine: AsyncEngine,
+) -> None:
+    from app.main import create_app
+
+    shared_awb = f"AWB-SHARED-{uuid4().hex[:6].upper()}"
+    hash_a = hash_tms_key("dlv_tenant_alpha")
+    hash_b = hash_tms_key("dlv_tenant_beta")
+
+    for t_hash, label in ((hash_a, "alpha"), (hash_b, "beta")):
+        ship = Shipment(
+            tms_key_hash=t_hash,
+            awb=shared_awb,
+            ndr_id=f"NDR-{label}-{shared_awb}",
+            brand_name="boAt",
+            reason_code="CUSTOMER_NOT_REACHABLE",
+            source="poll",
+        )
+        db_session.add(ship)
+        await db_session.flush()
+        db_session.add(
+            TimelineEvent(
+                shipment_id=ship.id,
+                tms_key_hash=t_hash,
+                awb=shared_awb,
+                actor="system",
+                event_type=f"event_{label}",
+                payload_masked={"tenant": label},
+            )
+        )
+
+    single_awb = f"AWB-SINGLE-{uuid4().hex[:6].upper()}"
+    single_ship = Shipment(
+        tms_key_hash=hash_a,
+        awb=single_awb,
+        ndr_id=f"NDR-single-{single_awb}",
+        brand_name="boAt",
+        reason_code="DOOR_LOCKED",
+        source="poll",
+    )
+    db_session.add(single_ship)
+    await db_session.flush()
+    db_session.add(
+        TimelineEvent(
+            shipment_id=single_ship.id,
+            tms_key_hash=hash_a,
+            awb=single_awb,
+            actor="system",
+            event_type="event_single",
+            payload_masked={"tenant": "alpha"},
+        )
+    )
+    await db_session.commit()
+
+    app = create_app(
+        tms_client_factory=_build_tms_factory(FakeTmsServer(), db_engine),
+        settings_override=_make_settings(OPS_API_TOKEN="ops-tl"),
+    )
+    _override_db(app, db_session)
+    headers = {"Authorization": "Bearer ops-tl"}
+
+    async with _make_async_client(app) as client:
+        # Shared AWB without filter -> 409 Conflict (never mix tenants!).
+        conflict = await client.get(
+            f"/api/shipments/{shared_awb}/timeline",
+            headers=headers,
+        )
+        assert conflict.status_code == 409
+        assert "tms_key_hash" in conflict.json()["detail"]
+
+        # Shared AWB with filter -> strictly that tenant's timeline.
+        tl_a = await client.get(
+            f"/api/shipments/{shared_awb}/timeline?tms_key_hash={hash_a}",
+            headers=headers,
+        )
+        assert tl_a.status_code == 200
+        events_a = tl_a.json()["events"]
+        assert len(events_a) == 1
+        assert events_a[0]["event_type"] == "event_alpha"
+
+        tl_b = await client.get(
+            f"/api/shipments/{shared_awb}/timeline?tms_key_hash={hash_b}",
+            headers=headers,
+        )
+        assert tl_b.status_code == 200
+        events_b = tl_b.json()["events"]
+        assert len(events_b) == 1
+        assert events_b[0]["event_type"] == "event_beta"
+
+        # Single-tenant AWB without filter -> works cleanly.
+        tl_single = await client.get(
+            f"/api/shipments/{single_awb}/timeline",
+            headers=headers,
+        )
+        assert tl_single.status_code == 200
+        assert len(tl_single.json()["events"]) == 1
+        assert tl_single.json()["events"][0]["event_type"] == "event_single"
+
+        # Unknown AWB without filter -> empty list.
+        tl_none = await client.get(
+            f"/api/shipments/AWB-MISSING-{uuid4().hex[:6]}/timeline",
+            headers=headers,
+        )
+        assert tl_none.status_code == 200
+        assert tl_none.json()["events"] == []

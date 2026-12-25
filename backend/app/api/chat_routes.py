@@ -14,6 +14,7 @@ from app.api.auth import (
     get_ws_manager,
     open_tms_client,
     parse_uuid_or_404,
+    require_ops_auth,
 )
 from app.api.webhook_routes import ingest_shipment_from_ndr
 from app.core.crypto import decrypt_secret, hash_tms_key
@@ -39,12 +40,13 @@ class SpawnSandboxRequest(BaseModel):
     brand_name: str | None = Field(default=None, max_length=160)
     reason_code: str | None = Field(default=None, max_length=64)
     language: str | None = Field(default=None, max_length=16)
+    customer_name: str | None = Field(default=None, max_length=120)
     city: str | None = Field(default=None, max_length=100)
     pincode: str | None = Field(default=None, max_length=12)
     cod_amount: str | None = Field(default=None, max_length=32)
 
 
-@router.post("/spawn")
+@router.post("/spawn", dependencies=[Depends(require_ops_auth)])
 async def spawn_demo_conversation(
     request: Request,
     body: SpawnSandboxRequest = Body(default_factory=SpawnSandboxRequest),
@@ -59,14 +61,16 @@ async def spawn_demo_conversation(
             detail="Demo spawning is unavailable: TMS_API_KEY is not configured",
         )
 
-    payload = {k: v for k, v in body.model_dump().items() if v is not None}
     try:
         async with open_tms_client(request, tms_api_key) as tms_client:
-            data, _, _ = await tms_client._request_json(
-                "POST",
-                "/v1/sandbox/ndr",
-                json_data=payload,
-                retry_safe=False,
+            data = await tms_client.create_sandbox_ndr(
+                reason_code=body.reason_code or "CUSTOMER_NOT_REACHABLE",
+                language=body.language or "en",
+                customer_name=body.customer_name or "Demo Customer",
+                brand_name=body.brand_name,
+                city=body.city,
+                pincode=body.pincode,
+                cod_amount=body.cod_amount,
             )
     except TmsError as exc:
         logger.warning("chat_spawn_tms_error status_code=%s", exc.status_code)

@@ -481,6 +481,40 @@ class TmsClient:
         )
         return data
 
+    async def create_sandbox_ndr(
+        self,
+        *,
+        reason_code: str,
+        language: str,
+        customer_name: str,
+        brand_name: str | None = None,
+        city: str | None = None,
+        pincode: str | None = None,
+        cod_amount: str | None = None,
+    ) -> dict[str, Any]:
+        """Create a sandbox NDR via ``POST /v1/sandbox/ndr`` (single attempt)."""
+        payload: dict[str, Any] = {
+            "reason_code": reason_code,
+            "language": language,
+            "customer_name": customer_name,
+        }
+        if brand_name is not None:
+            payload["brand_name"] = brand_name
+        if city is not None:
+            payload["city"] = city
+        if pincode is not None:
+            payload["pincode"] = pincode
+        if cod_amount is not None:
+            payload["cod_amount"] = cod_amount
+
+        data, _, _ = await self._request_json(
+            "POST",
+            "/v1/sandbox/ndr",
+            json_data=payload,
+            retry_safe=False,
+        )
+        return data
+
     async def _write_with_meta(
         self,
         method_path: str,
