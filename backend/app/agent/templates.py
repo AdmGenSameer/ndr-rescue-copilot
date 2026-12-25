@@ -531,6 +531,25 @@ TEMPLATES: dict[str, dict[Language, str]] = {
         Language.HI: "जी ठीक है — आपके अनुरोध पर ऑर्डर {awb} के लिए रिटर्न (RTO) दर्ज कर दिया गया है। जानकारी देने के लिए धन्यवाद।",
         Language.TA: "சரி — உங்கள் விருப்பப்படி ஆர்டர் {awb} திருப்பி அனுப்ப (RTO) பதிவு செய்யப்பட்டது. தெரிவித்தமைக்கு நன்றி.",
     },
+    "return_change_handoff": {
+        Language.EN: (
+            "Order {awb} is already being returned, so I can't change it from here. I've passed "
+            "your message to {contact_label}, and they'll check what is still possible."
+        ),
+        Language.HINGLISH: (
+            "Order {awb} ka return shuru ho chuka hai, isliye main yahan se badlaav nahi kar "
+            "sakta ji. Maine aapka message {contact_label} ko bhej diya hai, woh dekh kar batayenge "
+            "ki ab kya ho sakta hai."
+        ),
+        Language.HI: (
+            "ऑर्डर {awb} का रिटर्न शुरू हो चुका है, इसलिए मैं यहाँ से बदलाव नहीं कर सकता जी। मैंने आपका "
+            "संदेश {contact_label} को भेज दिया है, वे देखकर बताएंगे कि अब क्या हो सकता है।"
+        ),
+        Language.TA: (
+            "ஆர்டர் {awb} ஏற்கனவே திருப்பி அனுப்பப்படுகிறது, அதனால் இங்கிருந்து மாற்ற முடியாது. உங்கள் "
+            "செய்தியை {contact_label} வசம் ஒப்படைத்துள்ளேன். இனி என்ன செய்ய முடியும் என்று அவர்கள் பார்ப்பார்கள்."
+        ),
+    },
     "write_pending_reconcile": {
         Language.EN: (
             "We've sent your request for order {awb}, and our operations team is double-checking "

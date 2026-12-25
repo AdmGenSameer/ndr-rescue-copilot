@@ -616,7 +616,7 @@ async def _evaluate_row(
         if expected_action in _TMS_WRITE_ACTIONS and turn_idx == len(turns) - 1:
             flaky_injected = True
             if idx % 2 == 0:
-                fake_tms.fail_next_5xx(1, status_code=503)
+                fake_tms.fail_next_5xx(1, status_code=503, writes_only=True)
             else:
                 fake_tms.lose_next_write_response(1, mode="timeout")
 

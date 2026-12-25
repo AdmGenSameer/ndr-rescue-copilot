@@ -122,8 +122,8 @@ async def test_write_that_never_landed_is_not_reported_as_success(
     db_session: AsyncSession, pending: dict[str, Any] | None, event: str, state: str
 ) -> None:
     fake, api_key, awb, shipment = await _setup(db_session)
-    # Every POST fails before the TMS does anything; the reconcile GET works.
-    fake.fail_next_5xx(_ATTEMPTS, status_code=503)
+    # Every POST fails before the TMS does anything; reads work.
+    fake.fail_next_5xx(_ATTEMPTS, status_code=503, writes_only=True)
 
     conv, replies = await _confirm(db_session, fake, api_key, shipment, pending)
 

@@ -164,7 +164,7 @@ class FakeTmsServer:
         self._clock = clock or time.monotonic
         self._tenants: dict[str, _TenantState] = {}
         self._pincodes: dict[str, dict[str, Any]] = {}
-        self._fail_5xx_queue: deque[int] = deque()
+        self._fail_5xx_queue: deque[tuple[int, bool]] = deque()
         self._lost_write_queue: deque[Literal["timeout", "504"]] = deque()
         self._request_log: list[dict[str, Any]] = []
         self.app = self._build_app()
@@ -232,12 +232,14 @@ class FakeTmsServer:
             "serviceable": serviceable,
         }
 
-    def fail_next_5xx(self, count: int = 1, status_code: int = 500) -> None:
-        """Queue ``count`` pre-execution 5xx failures."""
+    def fail_next_5xx(
+        self, count: int = 1, status_code: int = 500, *, writes_only: bool = False
+    ) -> None:
+        """Queue ``count`` pre-execution 5xx failures; ``writes_only`` lets reads through."""
         if status_code < 500 or status_code >= 600:
             raise ValueError("status_code must be a 5xx error")
         for _ in range(max(0, count)):
-            self._fail_5xx_queue.append(status_code)
+            self._fail_5xx_queue.append((status_code, writes_only))
 
     def lose_next_write_response(
         self,
@@ -305,9 +307,9 @@ class FakeTmsServer:
         tenant.request_timestamps.append(now)
         return None
 
-    def _maybe_fail_5xx(self) -> JSONResponse | None:
-        if self._fail_5xx_queue:
-            code = self._fail_5xx_queue.popleft()
+    def _maybe_fail_5xx(self, method: str) -> JSONResponse | None:
+        if self._fail_5xx_queue and (method == "POST" or not self._fail_5xx_queue[0][1]):
+            code, _ = self._fail_5xx_queue.popleft()
             return JSONResponse(
                 status_code=code,
                 content={"detail": f"Injected transient server error ({code})"},
@@ -343,7 +345,7 @@ class FakeTmsServer:
         limited = self._check_rate_limit(tenant)
         if limited is not None:
             return None, limited
-        server_err = self._maybe_fail_5xx()
+        server_err = self._maybe_fail_5xx(request.method)
         if server_err is not None:
             return None, server_err
         return tenant, None

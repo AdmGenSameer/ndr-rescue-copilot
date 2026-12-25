@@ -59,6 +59,7 @@ from app.tms.writeback import (
     TmsWritePermanentError,
     TmsWriteUnknownOutcomeError,
     execute_idempotent_write,
+    successful_writes,
 )
 
 logger = logging.getLogger(__name__)
@@ -545,6 +546,36 @@ def _prefix_perk_refusal(outcome: _TurnOutcome, fallback_language: Language) -> 
     outcome.reply_masked = f"{refusal} {masked}"
 
 
+def _return_change_outcome(
+    snap: _TurnSnapshot, language: Language, requested: str
+) -> _TurnOutcome:
+    """Hand a change to the desk once the parcel is being returned.
+
+    The TMS accepts a re-attempt after a return and silently overwrites it, so nothing else
+    stops the agent from undoing one.
+    """
+    reply = render_template(
+        "return_change_handoff",
+        language,
+        awb=snap.awb,
+        escalation_contact=snap.escalation_contact or "",
+    )
+    return _TurnOutcome(
+        reply_text=reply,
+        reply_masked=reply,
+        new_state=ConversationState.HUMAN_TAKEOVER.value,
+        pending_action=None,
+        language=language,
+        timeline_events=[
+            (
+                TimelineActor.SYSTEM,
+                "guard_triggered",
+                {"kind": "change_after_return", "requested": requested},
+            )
+        ],
+    )
+
+
 def _confirmation_requested(
     pending: dict[str, Any],
 ) -> tuple[TimelineActor, str, dict[str, Any]]:
@@ -987,8 +1018,24 @@ class Orchestrator:
                 ],
             )
 
+        if action == "reattempt":
+            # The yes may come days after the question.
+            now = self._utcnow()
+            _, expired = resolve_reattempt_date(None, pending["date"], now_utc=now)
+            if expired:
+                return _reattempt_outcome(
+                    snap,
+                    snap.language,
+                    now=now,
+                    explicit_date=pending["date"],
+                    slot=pending["slot"],
+                )
+
         if not await self._recheck_eligible(session, snap.conv_id):
             return _TurnOutcome(reply_text=None)
+
+        if action != "rto" and await self._is_being_returned(session, shipment, tms_client):
+            return _return_change_outcome(snap, snap.language, action)
 
         act_name, endpoint, payload = _endpoint_and_payload(snap.awb, pending)
         try:
@@ -1083,6 +1130,24 @@ class Orchestrator:
             set_resolved=True,
             language=snap.language,
         )
+
+    async def _is_being_returned(
+        self, session: AsyncSession, shipment: Shipment, tms_client: TmsClient
+    ) -> bool:
+        """Ask the TMS, because the brand can start a return outside this app."""
+        try:
+            remote = await tms_client.get_shipment(shipment.awb)
+        except TmsError as exc:
+            logger.warning(
+                "return_check_failed awb=%s tms_key_hash=%s error=%s",
+                shipment.awb,
+                shipment.tms_key_hash,
+                exc.safe_detail,
+            )
+            plans = await successful_writes(session, shipment, "reattempt", "rto")
+            await session.commit()
+            return bool(plans) and plans[-1].action == "rto"
+        return remote.status.strip().upper() == "RTO_CONFIRMED"
 
     def _pincode_check_failed(
         self, snap: _TurnSnapshot, parsed: ParsedAddress, prior_attempts: int, exc: TmsError

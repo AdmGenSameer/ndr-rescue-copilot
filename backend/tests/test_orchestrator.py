@@ -1282,8 +1282,8 @@ async def test_address_ops_handoff_and_unknown_timeout_set_human_takeover_and_cl
         await orch.handle_customer_message(
             db_session, c2.id, "Retry tomorrow morning", tms_client, model_override=propose
         )
-        # Queue 5xx covering all POST attempts (max_retries=2 -> 3 attempts) + reconciliation GET
-        fake.fail_next_5xx(count=4, status_code=503)
+        # TMS fully down: 3 attempts each (max_retries=2) for the check, the write and the reconcile
+        fake.fail_next_5xx(count=9, status_code=503)
         reconcile_replies = await orch.handle_customer_message(
             db_session, c2.id, "Yes", tms_client, model_override=propose
         )
