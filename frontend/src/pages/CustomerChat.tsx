@@ -259,6 +259,9 @@ export function CustomerChat() {
                       </option>
                     ))}
                   </select>
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    TMS sandbox assigns the brand automatically (polled NDRs use all brands).
+                  </p>
                 </div>
 
                 <div>
