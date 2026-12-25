@@ -157,7 +157,7 @@ async def test_list_open_ndrs_paginates_all_pages() -> None:
             assert bad_pin.serviceable is False
 
             wh = await client.register_webhook("https://example.com/tms-hook")
-            assert wh["ok"] is True
+            assert wh == {"url": "https://example.com/tms-hook"}
     finally:
         await _cleanup_buckets(factory, [tenant_hash])
         await engine.dispose()

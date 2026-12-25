@@ -36,10 +36,10 @@ def _error(status_code: int, code: str, message: str) -> JSONResponse:
     )
 
 
-def _wire_address(record: dict[str, Any], *, with_landmark: bool = True) -> dict[str, Any]:
+def _wire_address(record: dict[str, Any]) -> dict[str, Any]:
     address = {"line1": record["address_line1"]}
     # ``landmark`` is absent (not null) until an address update sets one.
-    if with_landmark and record["landmark"]:
+    if record["landmark"]:
         address["landmark"] = record["landmark"]
     address["city"] = record["city"]
     address["pincode"] = record["pincode"]
@@ -49,8 +49,8 @@ def _wire_address(record: dict[str, Any], *, with_landmark: bool = True) -> dict
 def _wire_ndr_row(record: dict[str, Any], *, with_status: bool = False) -> dict[str, Any]:
     """One row of ``GET /v1/ndr`` (also the bare body of ``POST /v1/sandbox/ndr``).
 
-    UNVERIFIED on the live TMS: whether a row's payment_mode and address follow later
-    write-backs. Here payment_mode stays as first reported and address follows.
+    The address stays as first reported after an address update (checked live).
+    UNVERIFIED: that payment_mode also stays as first reported after a prepaid switch.
     """
     row = {
         "ndr_id": record["ndr_id"],
@@ -67,7 +67,7 @@ def _wire_ndr_row(record: dict[str, Any], *, with_status: bool = False) -> dict[
             "phone": record["customer_phone"],
             "preferred_language": record["preferred_language"],
         },
-        "address": _wire_address(record, with_landmark=False),
+        "address": deepcopy(record["ndr_address"]),
         "items": deepcopy(record["items"]),
     }
     if with_status:
@@ -192,6 +192,11 @@ class FakeTmsServer:
             "ndr_id": shipment.get("ndr_id", f"NDR-{uuid4().hex[:8].upper()}"),
             "ndr_status": shipment.get("status", "open"),
             "ndr_payment_mode": payment_mode,
+            "ndr_address": {
+                "line1": shipment.get("address_line1"),
+                "city": shipment.get("city"),
+                "pincode": shipment.get("pincode"),
+            },
             "brand_name": shipment.get("brand_name", "Unknown"),
             "reason_code": reason_code,
             "attempt_no": shipment.get("attempt_no", 1),
@@ -404,13 +409,14 @@ class FakeTmsServer:
             status: str | None = Query(default=None),
             awb: str | None = Query(default=None),
             page: int = Query(default=1, ge=1),
-            per_page: int = Query(default=50, ge=1, le=200),
+            per_page: int = Query(default=50, ge=1),
         ) -> JSONResponse:
             tenant, error = self._preflight(request, authorization)
             if error is not None:
                 return error
             assert tenant is not None
 
+            per_page = min(per_page, 50)  # The live TMS silently caps the page size.
             items = list(tenant.shipments.values())
             if awb is not None:
                 # Live behaviour: ?awb= ignores the status filter.
@@ -489,8 +495,7 @@ class FakeTmsServer:
                     shipment["city"] = payload["city"]
                 if payload.get("pincode"):
                     shipment["pincode"] = payload["pincode"]
-                # UNVERIFIED on the live TMS: status after an address-only update. It is
-                # left unchanged here, so nothing should assert on it.
+                # An address-only update leaves the status alone and the NDR open.
                 return f"{payload.get('line1')}, {payload.get('pincode')}"
 
             return self._handle_write(
@@ -558,8 +563,7 @@ class FakeTmsServer:
                 return error
 
             if not _PINCODE_RE.match(pincode):
-                # UNVERIFIED on the live TMS; the app validates the format before calling.
-                return _error(400, "BAD_PINCODE", "pincode must be 6 digits")
+                return _error(404, "NOT_FOUND", "No such route")
 
             if pincode in self._pincodes:
                 return JSONResponse(status_code=200, content=deepcopy(self._pincodes[pincode]))
@@ -584,11 +588,10 @@ class FakeTmsServer:
                 return error
             assert tenant is not None
 
-            url = str(payload.get("url", "")).strip()
-            if not url:
-                return JSONResponse(status_code=400, content={"detail": "url is required"})
+            # The live TMS takes only ``url``; a ``secret`` or ``headers`` field is ignored.
+            url = str(payload.get("url", ""))
             tenant.webhooks.append(url)
-            return JSONResponse(status_code=200, content={"ok": True, "url": url})
+            return JSONResponse(status_code=200, content={"url": url})
 
         @app.post("/v1/sandbox/ndr")
         async def create_sandbox_ndr(
