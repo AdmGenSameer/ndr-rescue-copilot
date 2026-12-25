@@ -46,13 +46,13 @@ export function ShipmentTimeline({ awb, events }: ShipmentTimelineProps) {
         <span className="font-mono text-[11px] text-[#7C8798]">{awb}</span>
       </div>
 
-      <div className="flex-1 overflow-y-auto px-4 py-4">
+      <div className="flex-1 overflow-y-auto overscroll-contain px-4 py-4">
         {events.length === 0 ? (
           <div className="py-10 text-center text-xs text-[#7C8798]">
             No events recorded for this shipment.
           </div>
         ) : (
-          <ol className="relative space-y-4 border-l border-[#E5E7EB] pl-4">
+          <ol className="relative min-w-0 space-y-4 border-l border-[#E5E7EB] pl-4">
             {events.map((evt) => {
               const entries = evt.payload_masked
                 ? Object.entries(evt.payload_masked).filter(
@@ -62,15 +62,15 @@ export function ShipmentTimeline({ awb, events }: ShipmentTimelineProps) {
               const showJson = Boolean(expandedJsonIds[evt.id]);
 
               return (
-                <li key={evt.id} className="relative">
+                <li key={evt.id} className="relative min-w-0">
                   <span
                     className={`absolute -left-[20px] top-1.5 size-2 rounded-full ring-2 ring-white ${eventDotColor(
                       evt.event_type,
                     )}`}
                   />
 
-                  <div className="flex items-baseline justify-between gap-2">
-                    <span className="text-xs font-medium text-[#14181F]">
+                  <div className="flex min-w-0 items-baseline justify-between gap-2">
+                    <span className="min-w-0 text-xs font-medium text-[#14181F]">
                       {formatLabel(EVENT_LABELS, evt.event_type)}
                     </span>
                     <span className="shrink-0 text-[11px] text-[#7C8798]">
@@ -83,25 +83,25 @@ export function ShipmentTimeline({ awb, events }: ShipmentTimelineProps) {
                   </div>
 
                   {entries.length > 0 && (
-                    <div className="mt-2 space-y-1 rounded-md bg-[#F6F7F8] px-2.5 py-2">
+                    <div className="mt-2 min-w-0 space-y-1 overflow-hidden rounded-md bg-[#F6F7F8] px-2.5 py-2">
                       {!showJson ? (
-                        <dl className="space-y-1 text-[11px]">
+                        <dl className="min-w-0 space-y-1.5 text-[11px]">
                           {entries.map(([key, value]) => (
                             <div
                               key={key}
-                              className="grid grid-cols-[minmax(0,96px)_1fr] gap-2"
+                              className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-3"
                             >
-                              <dt className="truncate text-[#7C8798]">
+                              <dt className="whitespace-nowrap text-[#7C8798]">
                                 {key.replace(/_/g, " ")}
                               </dt>
-                              <dd className="break-words font-mono text-[#14181F]">
+                              <dd className="min-w-0 break-all font-mono text-[#14181F]">
                                 {formatPayloadValue(value)}
                               </dd>
                             </div>
                           ))}
                         </dl>
                       ) : (
-                        <pre className="overflow-x-auto font-mono text-[11px] leading-relaxed text-[#14181F]">
+                        <pre className="max-w-full overflow-x-auto font-mono text-[11px] leading-relaxed text-[#14181F]">
                           {JSON.stringify(evt.payload_masked, null, 2)}
                         </pre>
                       )}

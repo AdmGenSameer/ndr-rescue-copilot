@@ -51,6 +51,13 @@ export function ChatThread({
   const isHumanTakeover = detail.state === "HUMAN_TAKEOVER";
   const voiceDisabled =
     isTerminalOrOptedOut(detail.state, detail.opted_out) || isHumanTakeover;
+  const stateLabel = formatLabel(STATE_LABELS, detail.state);
+  const outcomeLabel = detail.final_action
+    ? formatLabel(ACTION_LABELS, detail.final_action)
+    : null;
+  const showOutcomeBadge =
+    outcomeLabel !== null &&
+    outcomeLabel.toLowerCase() !== stateLabel.toLowerCase();
 
   const handleReplySubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -77,11 +84,11 @@ export function ChatThread({
               <span
                 className={`size-1.5 rounded-full ${getStateDotColor(detail.state)}`}
               />
-              {formatLabel(STATE_LABELS, detail.state)}
+              {stateLabel}
             </span>
-            {detail.final_action && (
+            {showOutcomeBadge && outcomeLabel && (
               <span className="rounded bg-[#EEF6F6] px-1.5 py-0.5 text-[11px] font-medium text-[#0F6E6E]">
-                {formatLabel(ACTION_LABELS, detail.final_action)}
+                {outcomeLabel}
               </span>
             )}
           </div>
@@ -140,7 +147,7 @@ export function ChatThread({
                   ? "Voice calls are disabled for opted-out, taken-over, or closed conversations"
                   : "Start Gemini Live outbound voice call"
               }
-              className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[#0F6E6E] px-2.5 text-xs font-medium text-white hover:bg-[#0B5656] disabled:cursor-not-allowed disabled:bg-[#CBD5E1] disabled:text-[#64748B]"
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-transparent bg-[#0F6E6E] px-2.5 text-xs font-medium text-white transition-colors hover:bg-[#0B5656] disabled:cursor-not-allowed disabled:border-[#E5E7EB] disabled:bg-[#F6F7F8] disabled:text-[#94A3B8]"
             >
               <PhoneCall className="size-3.5" />
               <span>Voice call</span>
@@ -149,35 +156,34 @@ export function ChatThread({
         </div>
 
         {/* Quiet Metadata + Inline Masked/Raw Switch */}
-        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-[#5A6577]">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <span>{detail.brand_name}</span>
-            <span>{formatLabel(REASON_LABELS, detail.reason_code)}</span>
-            <span>{formatLabel(LANGUAGE_LABELS, detail.language)}</span>
-            <span className="tabular-nums">
-              {detail.shipment.city || "—"} ({detail.shipment.pincode || "—"})
-            </span>
-            <span className="tabular-nums">
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 text-xs text-[#5A6577] sm:flex-nowrap">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-0.5 sm:flex-nowrap sm:overflow-hidden">
+            <span className="shrink-0 font-medium text-[#14181F]">{detail.brand_name}</span>
+            <span className="shrink-0">{formatLabel(REASON_LABELS, detail.reason_code)}</span>
+            <span className="shrink-0">{formatLabel(LANGUAGE_LABELS, detail.language)}</span>
+            <span className="shrink-0 tabular-nums">
               {detail.shipment.cod_amount !== null
                 ? `${formatInr(detail.shipment.cod_amount, 0)} COD`
                 : detail.shipment.payment_mode}
             </span>
-            <span className="tabular-nums text-[#7C8798]">
-              {formatInr(detail.estimated_cost_inr, 3)} /{" "}
-              {detail.input_tokens + detail.output_tokens} tok
-              {detail.voice_seconds > 0 ? ` / ${detail.voice_seconds}s voice` : ""}
+            <span
+              title={`${detail.shipment.city || "—"} (${detail.shipment.pincode || "—"}) — ${detail.input_tokens + detail.output_tokens} tok, ${detail.voice_seconds}s voice`}
+              className="truncate tabular-nums text-[#7C8798]"
+            >
+              {detail.shipment.city || "—"} ({detail.shipment.pincode || "—"}) ·{" "}
+              {formatInr(detail.estimated_cost_inr, 3)}
             </span>
           </div>
 
           <div
             role="group"
             aria-label="Message privacy view"
-            className="inline-flex rounded-md border border-[#E5E7EB] bg-[#F6F7F8] p-0.5 text-[11px] font-medium"
+            className="inline-flex shrink-0 rounded-md border border-[#E5E7EB] bg-[#F6F7F8] p-0.5 text-[11px] font-medium"
           >
             <button
               type="button"
               onClick={() => setViewMode("masked")}
-              className={`rounded px-2 py-0.5 transition-colors ${
+              className={`rounded-[4px] px-2 py-0.5 transition-colors ${
                 viewMode === "masked"
                   ? "bg-white text-[#14181F] shadow-2xs"
                   : "text-[#5A6577] hover:text-[#14181F]"
@@ -188,7 +194,7 @@ export function ChatThread({
             <button
               type="button"
               onClick={() => setViewMode("raw")}
-              className={`rounded px-2 py-0.5 transition-colors ${
+              className={`rounded-[4px] px-2 py-0.5 transition-colors ${
                 viewMode === "raw"
                   ? "bg-white text-[#14181F] shadow-2xs"
                   : "text-[#5A6577] hover:text-[#14181F]"
@@ -219,7 +225,7 @@ export function ChatThread({
       </div>
 
       {/* Airy Conversation Feed */}
-      <div className="flex-1 space-y-4 overflow-y-auto bg-[#FAFBFC] px-5 py-5">
+      <div className="flex-1 space-y-4 overflow-y-auto overscroll-contain bg-[#FAFBFC] px-5 py-5">
         {detail.messages.length === 0 ? (
           <div className="py-12 text-center text-sm text-[#7C8798]">
             No messages recorded yet.
@@ -253,8 +259,8 @@ export function ChatThread({
                     isInbound
                       ? "border border-[#E5E7EB] bg-white text-[#14181F]"
                       : isOps
-                        ? "border border-[#CBD5E1] bg-[#EEF6F6] text-[#14181F]"
-                        : "bg-[#14181F] text-white"
+                        ? "bg-[#0F6E6E] text-white"
+                        : "border border-[#CDE3E3] bg-[#EEF6F6] text-[#14181F]"
                   }`}
                 >
                   {displayedBody}

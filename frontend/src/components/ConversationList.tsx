@@ -194,7 +194,7 @@ export function ConversationList({
       </div>
 
       {/* Scrollable Queue Rows */}
-      <div className="flex-1 divide-y divide-[#F1F3F5] overflow-y-auto">
+      <div className="flex-1 divide-y divide-[#F1F3F5] overflow-y-auto overscroll-contain">
         {loading && items.length === 0 ? (
           <div className="space-y-3 p-4">
             {[0, 1, 2].map((n) => (
