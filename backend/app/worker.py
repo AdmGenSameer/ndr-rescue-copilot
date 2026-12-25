@@ -102,7 +102,7 @@ async def poll_once(
     return ingested_count
 
 
-async def _is_reminder_eligible(session: AsyncSession, conv_id: UUID) -> bool:
+async def _is_reminder_eligible(session: AsyncSession, conv_id: UUID, now: datetime) -> bool:
     row = (
         await session.execute(
             select(
@@ -110,6 +110,7 @@ async def _is_reminder_eligible(session: AsyncSession, conv_id: UUID) -> bool:
                 Conversation.opted_out,
                 Conversation.state,
                 Conversation.reminder_count,
+                Conversation.next_reminder_at,
             )
             .where(Conversation.id == conv_id)
             .with_for_update()
@@ -117,16 +118,18 @@ async def _is_reminder_eligible(session: AsyncSession, conv_id: UUID) -> bool:
     ).one_or_none()
     if row is None:
         return False
-    is_eval, opted_out, state, reminder_count = row
+    is_eval, opted_out, state, reminder_count, next_reminder_at = row
     return (
         (not is_eval)
         and (not opted_out)
         and (state not in _SKIP_TIMER_STATES)
         and (reminder_count == 0)
+        and (next_reminder_at is not None)
+        and (_ensure_utc(next_reminder_at) <= now)
     )
 
 
-async def _is_voice_eligible(session: AsyncSession, conv_id: UUID) -> bool:
+async def _is_voice_eligible(session: AsyncSession, conv_id: UUID, now: datetime) -> bool:
     row = (
         await session.execute(
             select(
@@ -134,6 +137,7 @@ async def _is_voice_eligible(session: AsyncSession, conv_id: UUID) -> bool:
                 Conversation.opted_out,
                 Conversation.state,
                 Conversation.reminder_count,
+                Conversation.next_voice_at,
             )
             .where(Conversation.id == conv_id)
             .with_for_update()
@@ -141,12 +145,14 @@ async def _is_voice_eligible(session: AsyncSession, conv_id: UUID) -> bool:
     ).one_or_none()
     if row is None:
         return False
-    is_eval, opted_out, state, reminder_count = row
+    is_eval, opted_out, state, reminder_count, next_voice_at = row
     return (
         (not is_eval)
         and (not opted_out)
         and (state == ConversationState.REMINDER_SENT.value)
         and (reminder_count == 1)
+        and (next_voice_at is not None)
+        and (_ensure_utc(next_voice_at) <= now)
     )
 
 
@@ -210,7 +216,7 @@ async def run_timers_once(
     for conv_id in reminder_ids:
         async with session_factory() as session:
             try:
-                if not await _is_reminder_eligible(session, conv_id):
+                if not await _is_reminder_eligible(session, conv_id, now):
                     await session.rollback()
                     continue
                 messages = await orchestrator.send_reminder(session, conv_id)
@@ -228,7 +234,7 @@ async def run_timers_once(
     for conv_id in voice_ids:
         async with session_factory() as session:
             try:
-                if not await _is_voice_eligible(session, conv_id):
+                if not await _is_voice_eligible(session, conv_id, now):
                     await session.rollback()
                     continue
                 await orchestrator.escalate_to_voice(session, conv_id)

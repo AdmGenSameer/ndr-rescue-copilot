@@ -28,7 +28,7 @@ from app.models.schema import (
 from app.services.orchestrator import Orchestrator
 from app.tms.client import TmsClient
 from app.tms.rate_limiter import PostgresRateLimiter
-from app.worker import main, poll_once, run_timers_once
+from app.worker import _is_reminder_eligible, main, poll_once, run_timers_once
 from tests.fake_tms import FakeTmsServer
 
 
@@ -535,3 +535,58 @@ async def test_main_skips_polling_when_tms_key_unset_and_shuts_down_cleanly(
     mock_poll.assert_not_awaited()
     mock_run_timers.assert_awaited_once()
     assert "tms_api_key_unset" in caplog.text
+
+
+async def test_run_timers_skips_reminder_when_timestamp_pushed_forward_before_lock() -> None:
+    """Re-checking next_reminder_at under FOR UPDATE skips rows updated after snapshot."""
+    engine, factory = _make_committed_session_factory()
+    tenant_hash = f"tr_{uuid4().hex[:13]}"
+    now = datetime(2026, 12, 25, 15, 0, 0, tzinfo=UTC)
+    pushed_forward = now + timedelta(minutes=30)
+    settings = _make_settings()
+    orchestrator = Orchestrator(settings, clock=lambda: now)
+
+    try:
+        _, conv_id = await _create_shipment_and_conv(
+            factory,
+            tms_key_hash=tenant_hash,
+            awb=f"AWB-TOCTOU-{uuid4().hex[:6]}",
+            state=ConversationState.AWAITING_REPLY.value,
+            is_eval=False,
+            opted_out=False,
+            reminder_count=0,
+            next_reminder_at=now - timedelta(minutes=2),
+        )
+
+        async def push_timestamp_then_check(
+            session: AsyncSession, cid: UUID, check_now: datetime
+        ) -> bool:
+            # Simulate a customer reply committing a new next_reminder_at after snapshot.
+            async with factory() as concurrent_session:
+                conv = await concurrent_session.get(Conversation, cid)
+                assert conv is not None
+                conv.next_reminder_at = pushed_forward
+                await concurrent_session.commit()
+            return await _is_reminder_eligible(session, cid, check_now)
+
+        with patch("app.worker._is_reminder_eligible", side_effect=push_timestamp_then_check):
+            rem_sent, voice_esc = await run_timers_once(factory, orchestrator, now_utc=now)
+
+        assert (rem_sent, voice_esc) == (0, 0)
+
+        async with factory() as session:
+            conv = await session.get(Conversation, conv_id)
+            assert conv is not None
+            assert conv.state == ConversationState.AWAITING_REPLY.value
+            assert conv.reminder_count == 0
+            assert conv.next_reminder_at == pushed_forward
+
+            msg_count = (
+                await session.execute(
+                    select(func.count(Message.id)).where(Message.conversation_id == conv_id)
+                )
+            ).scalar_one()
+            assert msg_count == 0
+    finally:
+        await _cleanup_tenant(factory, tenant_hash)
+        await engine.dispose()
