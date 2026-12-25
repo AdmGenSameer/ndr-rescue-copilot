@@ -1,5 +1,11 @@
-import { Activity } from "lucide-react";
-import { formatTimestamp } from "../lib/format";
+import { useState } from "react";
+import { ChevronDown, ChevronRight } from "lucide-react";
+import {
+  ACTOR_LABELS,
+  EVENT_LABELS,
+  formatLabel,
+  formatTimestamp,
+} from "../lib/format";
 import type { TimelineEvent } from "../lib/types";
 
 interface ShipmentTimelineProps {
@@ -7,68 +13,112 @@ interface ShipmentTimelineProps {
   events: TimelineEvent[];
 }
 
-function actorBadgeClass(actor: string): string {
-  switch (actor) {
-    case "tms":
-      return "bg-emerald-50 text-emerald-700 border-emerald-200";
-    case "voice_agent":
-      return "bg-violet-50 text-violet-700 border-violet-200";
-    case "ops":
-      return "bg-orange-50 text-orange-700 border-orange-200";
-    case "customer":
-      return "bg-sky-50 text-sky-700 border-sky-200";
-    case "agent":
-      return "bg-slate-100 text-slate-800 border-slate-200";
-    default:
-      return "bg-slate-50 text-slate-600 border-slate-200";
+function eventDotColor(eventType: string): string {
+  if (eventType === "tms_write_succeeded") return "bg-[#15803D]";
+  if (eventType === "tms_write_failed" || eventType === "opt_out") return "bg-[#B91C1C]";
+  if (eventType === "guard_triggered" || eventType === "voice_escalated") {
+    return "bg-[#B45309]";
   }
+  if (eventType === "human_takeover" || eventType === "human_release") {
+    return "bg-[#0F6E6E]";
+  }
+  return "bg-[#94A3B8]";
+}
+
+function formatPayloadValue(value: unknown): string {
+  if (value === null || value === undefined) return "—";
+  if (typeof value === "boolean") return value ? "Yes" : "No";
+  if (typeof value === "string" || typeof value === "number") return String(value);
+  return JSON.stringify(value);
 }
 
 export function ShipmentTimeline({ awb, events }: ShipmentTimelineProps) {
+  const [expandedJsonIds, setExpandedJsonIds] = useState<Record<string, boolean>>({});
+
+  const toggleJson = (id: string) => {
+    setExpandedJsonIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
   return (
-    <div className="flex h-full flex-col overflow-hidden rounded-xl border border-[#E9ECEF] bg-white shadow-2xs">
-      <div className="flex items-center justify-between border-b border-[#E9ECEF] bg-slate-50/70 px-4 py-3">
-        <div className="flex items-center gap-2">
-          <Activity className="h-4 w-4 text-slate-500" />
-          <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-700">
-            Audit Timeline
-          </h3>
-        </div>
-        <span className="font-mono text-[11px] text-slate-500">{awb}</span>
+    <div className="flex h-full min-h-0 flex-col bg-white">
+      <div className="flex items-center justify-between border-b border-[#E5E7EB] px-4 py-3">
+        <span className="text-sm font-medium text-[#14181F]">Audit trail</span>
+        <span className="font-mono text-[11px] text-[#7C8798]">{awb}</span>
       </div>
 
-      <div className="flex-1 overflow-y-auto p-4">
+      <div className="flex-1 overflow-y-auto px-4 py-4">
         {events.length === 0 ? (
-          <div className="py-8 text-center text-xs text-slate-500">
-            No timeline events recorded.
+          <div className="py-10 text-center text-xs text-[#7C8798]">
+            No events recorded for this shipment.
           </div>
         ) : (
-          <ol className="relative space-y-4 border-l border-slate-200 pl-4">
+          <ol className="relative space-y-4 border-l border-[#E5E7EB] pl-4">
             {events.map((evt) => {
-              const hasPayload =
-                evt.payload_masked && Object.keys(evt.payload_masked).length > 0;
+              const entries = evt.payload_masked
+                ? Object.entries(evt.payload_masked).filter(
+                    ([, v]) => v !== null && v !== undefined && v !== "",
+                  )
+                : [];
+              const showJson = Boolean(expandedJsonIds[evt.id]);
+
               return (
                 <li key={evt.id} className="relative">
-                  <span className="absolute -left-[21px] top-1.5 h-2.5 w-2.5 rounded-full border-2 border-white bg-slate-400" />
-                  <div className="flex flex-wrap items-center justify-between gap-1.5">
-                    <span className="text-xs font-semibold text-slate-900">
-                      {evt.event_type}
+                  <span
+                    className={`absolute -left-[20px] top-1.5 size-2 rounded-full ring-2 ring-white ${eventDotColor(
+                      evt.event_type,
+                    )}`}
+                  />
+
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className="text-xs font-medium text-[#14181F]">
+                      {formatLabel(EVENT_LABELS, evt.event_type)}
                     </span>
-                    <span
-                      className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold uppercase ${actorBadgeClass(
-                        evt.actor,
-                      )}`}
-                    >
-                      {evt.actor}
+                    <span className="shrink-0 text-[11px] text-[#7C8798]">
+                      {formatLabel(ACTOR_LABELS, evt.actor)}
                     </span>
                   </div>
-                  <div className="mt-0.5 text-[11px] text-slate-400 tabular-nums">
+
+                  <div className="mt-0.5 text-[11px] text-[#7C8798] tabular-nums">
                     {formatTimestamp(evt.created_at)}
                   </div>
-                  {hasPayload && (
-                    <pre className="mt-1.5 overflow-x-auto rounded-lg border border-slate-200 bg-slate-50 p-2 font-mono text-[11px] leading-relaxed text-slate-700">
-                      {JSON.stringify(evt.payload_masked, null, 2)}
-                    </pre>
+
+                  {entries.length > 0 && (
+                    <div className="mt-2 space-y-1 rounded-md bg-[#F6F7F8] px-2.5 py-2">
+                      {!showJson ? (
+                        <dl className="space-y-1 text-[11px]">
+                          {entries.map(([key, value]) => (
+                            <div
+                              key={key}
+                              className="grid grid-cols-[minmax(0,96px)_1fr] gap-2"
+                            >
+                              <dt className="truncate text-[#7C8798]">
+                                {key.replace(/_/g, " ")}
+                              </dt>
+                              <dd className="break-words font-mono text-[#14181F]">
+                                {formatPayloadValue(value)}
+                              </dd>
+                            </div>
+                          ))}
+                        </dl>
+                      ) : (
+                        <pre className="overflow-x-auto font-mono text-[11px] leading-relaxed text-[#14181F]">
+                          {JSON.stringify(evt.payload_masked, null, 2)}
+                        </pre>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => toggleJson(evt.id)}
+                        className="mt-1 inline-flex items-center gap-0.5 text-[10px] font-medium text-[#5A6577] hover:text-[#14181F]"
+                      >
+                        {showJson ? (
+                          <ChevronDown className="size-3" />
+                        ) : (
+                          <ChevronRight className="size-3" />
+                        )}
+                        <span>{showJson ? "Summary" : "Raw JSON"}</span>
+                      </button>
+                    </div>
                   )}
                 </li>
               );

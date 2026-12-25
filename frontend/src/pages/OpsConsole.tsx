@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { RefreshCw, Wifi, WifiOff } from "lucide-react";
+import { ArrowLeft, RefreshCw } from "lucide-react";
 import { ChatThread } from "../components/ChatThread";
 import { ConversationList } from "../components/ConversationList";
 import { LoginGate } from "../components/LoginGate";
@@ -45,6 +45,7 @@ export function OpsConsole({ onAuthChanged }: OpsConsoleProps) {
   const [total, setTotal] = useState(0);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<ConversationDetail | null>(null);
+  const [compactAuditOpen, setCompactAuditOpen] = useState(false);
 
   const [loadingList, setLoadingList] = useState(true);
   const [loadingDetail, setLoadingDetail] = useState(false);
@@ -84,7 +85,7 @@ export function OpsConsole({ onAuthChanged }: OpsConsoleProps) {
       if (err instanceof UnauthorizedError) {
         handleUnauthorized();
       } else {
-        setLoadError(err instanceof Error ? err.message : "Failed to load Ops data");
+        setLoadError(err instanceof Error ? err.message : "Failed to load operations data.");
       }
     } finally {
       setLoadingList(false);
@@ -103,7 +104,7 @@ export function OpsConsole({ onAuthChanged }: OpsConsoleProps) {
           handleUnauthorized();
         } else {
           setActionError(
-            err instanceof Error ? err.message : "Failed to load conversation detail",
+            err instanceof Error ? err.message : "Failed to load conversation detail.",
           );
         }
       } finally {
@@ -178,7 +179,7 @@ export function OpsConsole({ onAuthChanged }: OpsConsoleProps) {
       } else if (err instanceof ApiError) {
         setActionError(err.detail);
       } else {
-        setActionError("Failed to initiate voice escalation.");
+        setActionError("Failed to start voice call.");
       }
     } finally {
       setActionPending(false);
@@ -187,47 +188,56 @@ export function OpsConsole({ onAuthChanged }: OpsConsoleProps) {
 
   if (authRequired) {
     return (
-      <LoginGate
-        onSuccess={() => {
-          setAuthRequired(false);
-          onAuthChanged?.(true);
-          void loadDashboard();
-        }}
-      />
+      <div className="px-5 py-8">
+        <LoginGate
+          onSuccess={() => {
+            setAuthRequired(false);
+            onAuthChanged?.(true);
+            void loadDashboard();
+          }}
+        />
+      </div>
     );
   }
 
   return (
-    <div className="space-y-5">
-      {/* Top Action & Socket Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-lg font-bold tracking-tight text-slate-900">
-            NDR Operations Console
+    <div className="flex min-h-dvh flex-col lg:h-dvh lg:overflow-hidden">
+      {/* Top Bar */}
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E5E7EB] bg-white px-5 py-3">
+        <div className="flex items-center gap-3">
+          <h1 className="text-base font-semibold text-[#14181F] text-balance">
+            Operations queue
           </h1>
-          <p className="text-xs text-slate-500">
-            Real-time COD rescue queue with Option A zero-PII audit inspection & Gemini
-            Live escalation
-          </p>
+          <span className="inline-flex items-center gap-1.5 text-xs text-[#5A6577]">
+            <span
+              className={`size-1.5 rounded-full ${
+                wsStatus === "connected"
+                  ? "bg-[#15803D]"
+                  : wsStatus === "reconnecting" || wsStatus === "connecting"
+                    ? "bg-[#B45309]"
+                    : "bg-[#94A3B8]"
+              }`}
+            />
+            {wsStatus === "connected"
+              ? "Live"
+              : wsStatus === "connecting"
+                ? "Connecting"
+                : wsStatus === "reconnecting"
+                  ? "Reconnecting"
+                  : "Offline"}
+          </span>
         </div>
 
-        <div className="flex items-center gap-2.5">
-          <span
-            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium ${
-              wsStatus === "connected"
-                ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                : wsStatus === "reconnecting" || wsStatus === "connecting"
-                  ? "border-amber-200 bg-amber-50 text-amber-700"
-                  : "border-slate-200 bg-white text-slate-600"
-            }`}
-          >
-            {wsStatus === "connected" ? (
-              <Wifi className="h-3.5 w-3.5" />
-            ) : (
-              <WifiOff className="h-3.5 w-3.5" />
-            )}
-            <span>WS: {wsStatus}</span>
-          </span>
+        <div className="flex items-center gap-3">
+          <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-[#5A6577]">
+            <input
+              type="checkbox"
+              checked={includeEval}
+              onChange={(e) => handleToggleIncludeEval(e.target.checked)}
+              className="size-3.5 rounded border-[#CBD5E1] accent-[#0F6E6E]"
+            />
+            <span>Include eval runs</span>
+          </label>
 
           <button
             type="button"
@@ -235,36 +245,34 @@ export function OpsConsole({ onAuthChanged }: OpsConsoleProps) {
               void loadDashboard();
               if (selectedId) void loadDetail(selectedId);
             }}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[#E5E7EB] bg-white px-2.5 text-xs font-medium text-[#14181F] hover:bg-[#F6F7F8]"
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${loadingList ? "animate-spin" : ""}`} />
+            <RefreshCw className={`size-3.5 text-[#5A6577] ${loadingList ? "animate-spin" : ""}`} />
             <span>Refresh</span>
           </button>
         </div>
-      </div>
+      </header>
 
       {loadError && (
-        <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-700">
+        <div className="border-b border-[#FECACA] bg-[#FEF2F2] px-5 py-2 text-xs text-[#B91C1C]">
           {loadError}
         </div>
       )}
 
-      {/* KPI Metrics Bar */}
-      <MetricsBar
-        metrics={metrics}
-        includeEval={includeEval}
-        onToggleIncludeEval={handleToggleIncludeEval}
-        loading={loadingList}
-      />
+      {/* Flat Hairline KPI Ledger */}
+      <MetricsBar metrics={metrics} loading={loadingList} />
 
-      {/* Split Operational Workspace */}
-      <div className="grid grid-cols-1 gap-4 lg:h-[calc(100vh-300px)] lg:min-h-[540px] lg:grid-cols-12">
-        <div className="lg:col-span-4 lg:h-full lg:min-h-0">
+      {/* Edge-to-Edge Split Operational Workspace */}
+      <div className="grid flex-1 grid-cols-1 divide-y divide-[#E5E7EB] lg:min-h-0 lg:grid-cols-[316px_minmax(0,1fr)] lg:divide-x lg:divide-y-0 xl:grid-cols-[316px_minmax(0,1fr)_328px]">
+        <div className="min-h-[280px] lg:min-h-0">
           <ConversationList
             items={conversations}
             total={total}
             selectedId={selectedId}
-            onSelect={setSelectedId}
+            onSelect={(id) => {
+              setSelectedId(id);
+              setCompactAuditOpen(false);
+            }}
             filters={filters}
             onFiltersChange={setFilters}
             brands={brands}
@@ -272,34 +280,59 @@ export function OpsConsole({ onAuthChanged }: OpsConsoleProps) {
           />
         </div>
 
-        <div className="lg:col-span-5 lg:h-full lg:min-h-0">
+        {/* Center Pane (Conversation; switches to Audit Trail on <xl screens) */}
+        <div className="min-h-[460px] lg:min-h-0">
           {detail ? (
-            <ChatThread
-              detail={detail}
-              onTakeover={() => runAction(() => takeoverConversation(detail.id).then(() => undefined))}
-              onRelease={() => runAction(() => releaseConversation(detail.id).then(() => undefined))}
-              onSendReply={(text) =>
-                runAction(() => sendOpsReply(detail.id, text).then(() => undefined))
-              }
-              onOpenVoiceModal={() => void handleStartVoiceCall()}
-              actionPending={actionPending || loadingDetail}
-              actionError={actionError}
-            />
+            compactAuditOpen ? (
+              <div className="flex h-full min-h-0 flex-col bg-white xl:hidden">
+                <div className="border-b border-[#E5E7EB] px-4 py-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setCompactAuditOpen(false)}
+                    className="inline-flex items-center gap-1.5 text-xs font-medium text-[#0F6E6E] hover:underline"
+                  >
+                    <ArrowLeft className="size-3.5" />
+                    <span>Back to conversation</span>
+                  </button>
+                </div>
+                <div className="flex-1 min-h-0">
+                  <ShipmentTimeline awb={detail.awb} events={detail.timeline_events} />
+                </div>
+              </div>
+            ) : (
+              <ChatThread
+                detail={detail}
+                onTakeover={() =>
+                  runAction(() => takeoverConversation(detail.id).then(() => undefined))
+                }
+                onRelease={() =>
+                  runAction(() => releaseConversation(detail.id).then(() => undefined))
+                }
+                onSendReply={(text) =>
+                  runAction(() => sendOpsReply(detail.id, text).then(() => undefined))
+                }
+                onOpenVoiceModal={() => void handleStartVoiceCall()}
+                onShowAuditTab={() => setCompactAuditOpen(true)}
+                actionPending={actionPending || loadingDetail}
+                actionError={actionError}
+              />
+            )
           ) : (
-            <div className="flex h-full min-h-[320px] items-center justify-center rounded-xl border border-[#E9ECEF] bg-white p-6 text-center text-sm text-slate-500">
+            <div className="flex h-full min-h-[320px] items-center justify-center bg-[#FAFBFC] p-6 text-center text-sm text-[#5A6577]">
               {loadingDetail
                 ? "Loading conversation…"
-                : "Select a conversation from the queue to inspect messages and timeline."}
+                : "Select a shipment from the queue to view messages and take action."}
             </div>
           )}
         </div>
 
-        <div className="lg:col-span-3 lg:h-full lg:min-h-0">
+        {/* Wide-screen side-by-side Audit Trail */}
+        <div className="hidden min-h-0 xl:block">
           {detail ? (
             <ShipmentTimeline awb={detail.awb} events={detail.timeline_events} />
           ) : (
-            <div className="flex h-full min-h-[240px] items-center justify-center rounded-xl border border-[#E9ECEF] bg-white p-6 text-center text-xs text-slate-400">
-              Shipment audit timeline appears here
+            <div className="flex h-full items-center justify-center bg-white p-6 text-center text-xs text-[#7C8798]">
+              Audit trail appears when a shipment is selected.
             </div>
           )}
         </div>

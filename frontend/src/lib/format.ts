@@ -45,6 +45,72 @@ export const LANGUAGE_LABELS: Record<string, string> = {
   ta: "Tamil",
 };
 
+export const REASON_LABELS: Record<string, string> = {
+  CUSTOMER_NOT_REACHABLE: "Unreachable",
+  ADDRESS_ISSUE: "Address issue",
+  FUTURE_DELIVERY_REQUESTED: "Future slot",
+  CUSTOMER_REFUSED: "Refused",
+  COD_NOT_READY: "Cash not ready",
+};
+
+export const STATE_LABELS: Record<string, string> = {
+  OPEN: "Open",
+  AWAITING_REPLY: "Awaiting reply",
+  AWAITING_CONFIRMATION: "Awaiting confirm",
+  REMINDER_SENT: "Reminder sent",
+  VOICE_ESCALATED: "Voice escalated",
+  HUMAN_TAKEOVER: "Human takeover",
+  RESOLVED: "Resolved",
+  RTO_CONFIRMED: "RTO confirmed",
+  OPTED_OUT: "Opted out",
+  CLOSED_POLITE: "Closed politely",
+};
+
+export const CHANNEL_LABELS: Record<string, string> = {
+  whatsapp_web: "WhatsApp chat",
+  voice: "Voice call",
+  voice_live: "Voice call",
+  eval: "Eval runner",
+  ops: "Ops operator",
+  chat: "Chat",
+};
+
+export const ACTION_LABELS: Record<string, string> = {
+  reattempt: "Re-attempt",
+  address_update: "Address update",
+  prepaid: "Switch to prepaid",
+  rto: "Return to origin",
+  opt_out: "Opted out",
+};
+
+export const EVENT_LABELS: Record<string, string> = {
+  ndr_ingested: "NDR ingested",
+  message_sent: "Message sent",
+  message_received: "Message received",
+  guard_triggered: "Safety guard triggered",
+  pincode_checked: "Pincode checked",
+  confirmation_requested: "Confirmation requested",
+  tms_write_attempted: "TMS write attempted",
+  tms_write_succeeded: "TMS write succeeded",
+  tms_write_failed: "TMS write failed",
+  reminder_sent: "Reminder sent",
+  voice_escalated: "Escalated to voice",
+  voice_call_started: "Voice call started",
+  voice_call_ended: "Voice call ended",
+  human_takeover: "Human takeover",
+  human_release: "Released to AI",
+  opt_out: "Customer opted out",
+};
+
+export const ACTOR_LABELS: Record<string, string> = {
+  agent: "AI agent",
+  voice_agent: "Voice agent",
+  customer: "Customer",
+  ops: "Ops",
+  system: "System",
+  tms: "TMS",
+};
+
 export const REASON_CODES = [
   "CUSTOMER_NOT_REACHABLE",
   "ADDRESS_ISSUE",
@@ -66,26 +132,47 @@ export const CONVERSATION_STATES = [
   "CLOSED_POLITE",
 ] as const;
 
-export function getStateBadgeClasses(state: string): string {
+export function formatLabel(map: Record<string, string>, key: string | null | undefined): string {
+  if (!key) return "—";
+  if (map[key]) return map[key];
+  const cleaned = key.replace(/_/g, " ").trim();
+  return cleaned ? cleaned.charAt(0).toUpperCase() + cleaned.slice(1).toLowerCase() : "—";
+}
+
+export function getStateDotColor(state: string): string {
   switch (state) {
     case "RESOLVED":
-      return "bg-emerald-50 text-emerald-700 border-emerald-200";
+      return "bg-[#15803D]";
     case "RTO_CONFIRMED":
-      return "bg-amber-50 text-amber-800 border-amber-200";
+      return "bg-[#B45309]";
     case "OPTED_OUT":
-      return "bg-rose-50 text-rose-700 border-rose-200";
-    case "CLOSED_POLITE":
-      return "bg-slate-100 text-slate-700 border-slate-300";
-    case "VOICE_ESCALATED":
-      return "bg-violet-50 text-violet-700 border-violet-200";
+      return "bg-[#B91C1C]";
     case "HUMAN_TAKEOVER":
-      return "bg-orange-50 text-orange-700 border-orange-200";
+    case "VOICE_ESCALATED":
+      return "bg-[#0F6E6E]";
     case "AWAITING_CONFIRMATION":
-      return "bg-sky-50 text-sky-700 border-sky-200";
     case "REMINDER_SENT":
-      return "bg-indigo-50 text-indigo-700 border-indigo-200";
+      return "bg-[#475569]";
+    case "CLOSED_POLITE":
+      return "bg-[#94A3B8]";
     default:
-      return "bg-blue-50 text-blue-700 border-blue-200";
+      return "bg-[#64748B]";
+  }
+}
+
+export function getStateTextColor(state: string): string {
+  switch (state) {
+    case "RESOLVED":
+      return "text-[#15803D]";
+    case "RTO_CONFIRMED":
+      return "text-[#B45309]";
+    case "OPTED_OUT":
+      return "text-[#B91C1C]";
+    case "HUMAN_TAKEOVER":
+    case "VOICE_ESCALATED":
+      return "text-[#0F6E6E]";
+    default:
+      return "text-[#5A6577]";
   }
 }
 

@@ -1,12 +1,17 @@
-import { PhoneCall, Search, ShieldOff, UserCheck } from "lucide-react";
+import { useState } from "react";
+import { Search, SlidersHorizontal, X } from "lucide-react";
 import type { ConversationFilters } from "../lib/api";
 import {
+  CHANNEL_LABELS,
   CONVERSATION_STATES,
   LANGUAGE_LABELS,
   REASON_CODES,
+  REASON_LABELS,
+  STATE_LABELS,
   formatInr,
+  formatLabel,
   formatTimeOnly,
-  getStateBadgeClasses,
+  getStateDotColor,
 } from "../lib/format";
 import type { BrandConfig, ConversationSummary } from "../lib/types";
 
@@ -31,6 +36,18 @@ export function ConversationList({
   brands,
   loading,
 }: ConversationListProps) {
+  const [filtersOpen, setFiltersOpen] = useState(false);
+
+  const activeFilterCount = [
+    filters.state,
+    filters.reason_code,
+    filters.language,
+    filters.brand,
+    filters.channel,
+  ].filter(Boolean).length;
+
+  const hasAnyFilter = activeFilterCount > 0 || Boolean(filters.q);
+
   const updateFilter = <K extends keyof ConversationFilters>(
     key: K,
     value: ConversationFilters[K],
@@ -41,125 +58,170 @@ export function ConversationList({
     });
   };
 
+  const resetFilters = () => {
+    onFiltersChange({
+      include_eval: filters.include_eval,
+      limit: filters.limit,
+    });
+  };
+
+  const selectClass =
+    "w-full rounded-md border border-[#E5E7EB] bg-white px-2.5 py-1.5 text-xs text-[#14181F] focus:border-[#0F6E6E] focus:outline-none";
+
   return (
-    <div className="flex h-full flex-col overflow-hidden rounded-xl border border-[#E9ECEF] bg-white shadow-2xs">
-      {/* Filter Controls */}
-      <div className="space-y-2.5 border-b border-[#E9ECEF] bg-slate-50/70 p-3.5">
-        <div className="flex items-center justify-between">
-          <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-600">
-            Conversations ({total})
-          </h3>
-          {(filters.state ||
-            filters.reason_code ||
-            filters.language ||
-            filters.brand ||
-            filters.channel ||
-            filters.q) && (
+    <div className="flex h-full min-h-0 flex-col bg-white">
+      {/* Compact Search + Filter Header */}
+      <div className="border-b border-[#E5E7EB] px-4 py-3">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-sm font-medium text-[#14181F] tabular-nums">
+            Queue <span className="font-normal text-[#7C8798]">({total})</span>
+          </span>
+
+          <div className="flex items-center gap-1.5">
+            {hasAnyFilter && (
+              <button
+                type="button"
+                onClick={resetFilters}
+                className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-[#5A6577] hover:bg-[#F6F7F8] hover:text-[#14181F]"
+              >
+                <X className="size-3" />
+                <span>Clear</span>
+              </button>
+            )}
             <button
               type="button"
-              onClick={() =>
-                onFiltersChange({
-                  include_eval: filters.include_eval,
-                })
-              }
-              className="text-xs font-medium text-slate-600 underline hover:text-slate-900"
+              aria-expanded={filtersOpen}
+              onClick={() => setFiltersOpen((prev) => !prev)}
+              className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs font-medium transition-colors ${
+                filtersOpen || activeFilterCount > 0
+                  ? "border-[#0F6E6E] bg-[#EEF6F6] text-[#0F6E6E]"
+                  : "border-[#E5E7EB] bg-white text-[#5A6577] hover:bg-[#F6F7F8] hover:text-[#14181F]"
+              }`}
             >
-              Reset filters
+              <SlidersHorizontal className="size-3.5" />
+              <span>Filters</span>
+              {activeFilterCount > 0 && (
+                <span className="rounded bg-[#0F6E6E] px-1 text-[10px] font-semibold text-white tabular-nums">
+                  {activeFilterCount}
+                </span>
+              )}
             </button>
-          )}
+          </div>
         </div>
 
-        <div className="relative">
-          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+        <div className="relative mt-2.5">
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-[#7C8798]" />
           <input
             type="search"
             value={filters.q ?? ""}
             onChange={(e) => updateFilter("q", e.target.value)}
-            placeholder="Search AWB (e.g. DLVR...)"
-            className="w-full rounded-lg border border-slate-200 bg-white py-1.5 pl-8 pr-2.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus:outline-none"
+            placeholder="Search by AWB"
+            className="w-full rounded-md border border-[#E5E7EB] bg-[#F6F7F8] py-1.5 pl-8 pr-2.5 text-xs text-[#14181F] placeholder:text-[#7C8798] focus:border-[#0F6E6E] focus:bg-white focus:outline-none"
           />
         </div>
 
-        <div className="grid grid-cols-2 gap-2">
-          <select
-            aria-label="Filter by state"
-            value={filters.state ?? ""}
-            onChange={(e) => updateFilter("state", e.target.value)}
-            className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-700 focus:border-slate-900 focus:outline-none"
-          >
-            <option value="">All States</option>
-            {CONVERSATION_STATES.map((st) => (
-              <option key={st} value={st}>
-                {st}
-              </option>
-            ))}
-          </select>
+        {filtersOpen && (
+          <div className="mt-2.5 grid grid-cols-2 gap-2 pt-1">
+            <select
+              aria-label="Filter by state"
+              value={filters.state ?? ""}
+              onChange={(e) => updateFilter("state", e.target.value)}
+              className={selectClass}
+            >
+              <option value="">All states</option>
+              {CONVERSATION_STATES.map((st) => (
+                <option key={st} value={st}>
+                  {formatLabel(STATE_LABELS, st)}
+                </option>
+              ))}
+            </select>
 
-          <select
-            aria-label="Filter by reason code"
-            value={filters.reason_code ?? ""}
-            onChange={(e) => updateFilter("reason_code", e.target.value)}
-            className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-700 focus:border-slate-900 focus:outline-none"
-          >
-            <option value="">All Reasons</option>
-            {REASON_CODES.map((rc) => (
-              <option key={rc} value={rc}>
-                {rc}
-              </option>
-            ))}
-          </select>
+            <select
+              aria-label="Filter by reason"
+              value={filters.reason_code ?? ""}
+              onChange={(e) => updateFilter("reason_code", e.target.value)}
+              className={selectClass}
+            >
+              <option value="">All reasons</option>
+              {REASON_CODES.map((rc) => (
+                <option key={rc} value={rc}>
+                  {formatLabel(REASON_LABELS, rc)}
+                </option>
+              ))}
+            </select>
 
-          <select
-            aria-label="Filter by language"
-            value={filters.language ?? ""}
-            onChange={(e) => updateFilter("language", e.target.value)}
-            className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-700 focus:border-slate-900 focus:outline-none"
-          >
-            <option value="">All Languages</option>
-            {Object.entries(LANGUAGE_LABELS).map(([code, label]) => (
-              <option key={code} value={code}>
-                {label}
-              </option>
-            ))}
-          </select>
+            <select
+              aria-label="Filter by language"
+              value={filters.language ?? ""}
+              onChange={(e) => updateFilter("language", e.target.value)}
+              className={selectClass}
+            >
+              <option value="">All languages</option>
+              {Object.entries(LANGUAGE_LABELS).map(([code, label]) => (
+                <option key={code} value={code}>
+                  {label}
+                </option>
+              ))}
+            </select>
 
-          <select
-            aria-label="Filter by brand"
-            value={filters.brand ?? ""}
-            onChange={(e) => updateFilter("brand", e.target.value)}
-            className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-700 focus:border-slate-900 focus:outline-none"
-          >
-            <option value="">All Brands</option>
-            {brands.map((b) => (
-              <option key={b.id} value={b.brand_name}>
-                {b.brand_name}
-              </option>
-            ))}
-          </select>
-        </div>
+            <select
+              aria-label="Filter by brand"
+              value={filters.brand ?? ""}
+              onChange={(e) => updateFilter("brand", e.target.value)}
+              className={selectClass}
+            >
+              <option value="">All brands</option>
+              {brands.map((b) => (
+                <option key={b.id} value={b.brand_name}>
+                  {b.brand_name}
+                </option>
+              ))}
+            </select>
 
-        <select
-          aria-label="Filter by channel"
-          value={filters.channel ?? ""}
-          onChange={(e) => updateFilter("channel", e.target.value)}
-          className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-700 focus:border-slate-900 focus:outline-none"
-        >
-          <option value="">All Channels</option>
-          <option value="whatsapp_web">whatsapp_web</option>
-          <option value="voice">voice</option>
-          <option value="eval">eval</option>
-        </select>
+            <select
+              aria-label="Filter by channel"
+              value={filters.channel ?? ""}
+              onChange={(e) => updateFilter("channel", e.target.value)}
+              className={`${selectClass} col-span-2`}
+            >
+              <option value="">All channels</option>
+              <option value="whatsapp_web">{CHANNEL_LABELS.whatsapp_web}</option>
+              <option value="voice">{CHANNEL_LABELS.voice}</option>
+              <option value="eval">{CHANNEL_LABELS.eval}</option>
+            </select>
+          </div>
+        )}
       </div>
 
-      {/* Scrollable List */}
-      <div className="flex-1 divide-y divide-slate-100 overflow-y-auto">
+      {/* Scrollable Queue Rows */}
+      <div className="flex-1 divide-y divide-[#F1F3F5] overflow-y-auto">
         {loading && items.length === 0 ? (
-          <div className="p-6 text-center text-xs text-slate-500">
-            Loading conversations…
+          <div className="space-y-3 p-4">
+            {[0, 1, 2].map((n) => (
+              <div key={n} className="space-y-2 py-1">
+                <div className="h-3.5 w-32 animate-pulse rounded bg-[#ECEEF0]" />
+                <div className="h-3 w-48 animate-pulse rounded bg-[#F1F3F5]" />
+                <div className="h-3 w-full animate-pulse rounded bg-[#F6F7F8]" />
+              </div>
+            ))}
           </div>
         ) : items.length === 0 ? (
-          <div className="p-6 text-center text-xs text-slate-500">
-            No conversations match the selected filters.
+          <div className="px-6 py-12 text-center">
+            <p className="text-sm font-medium text-[#14181F]">No conversations yet</p>
+            <p className="mt-1 text-xs text-[#5A6577] text-pretty">
+              {hasAnyFilter
+                ? "Try clearing your filters to see all shipments."
+                : "New NDR events from polling or the customer demo appear here."}
+            </p>
+            {hasAnyFilter && (
+              <button
+                type="button"
+                onClick={resetFilters}
+                className="mt-3 rounded-md border border-[#E5E7EB] px-3 py-1.5 text-xs font-medium text-[#14181F] hover:bg-[#F6F7F8]"
+              >
+                Reset filters
+              </button>
+            )}
           </div>
         ) : (
           items.map((item) => {
@@ -169,65 +231,50 @@ export function ConversationList({
                 key={item.id}
                 type="button"
                 onClick={() => onSelect(item.id)}
-                className={`w-full px-3.5 py-3 text-left transition hover:bg-slate-50 ${
+                className={`block w-full border-l-2 px-4 py-3 text-left transition-colors ${
                   isSelected
-                    ? "border-l-4 border-l-slate-900 bg-slate-50/90"
-                    : "border-l-4 border-l-transparent"
+                    ? "border-l-[#0F6E6E] bg-[#EEF6F6]/60"
+                    : "border-l-transparent hover:bg-[#F6F7F8]"
                 }`}
               >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <span className="truncate font-mono text-xs font-semibold text-slate-900">
-                        {item.awb}
-                      </span>
-                      {item.is_eval && (
-                        <span className="rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-slate-700">
-                          eval
-                        </span>
-                      )}
-                    </div>
-                    <div className="mt-0.5 truncate text-xs text-slate-600">
-                      {item.brand_name} · {item.city || "Unknown city"}
-                    </div>
-                  </div>
-                  <div className="shrink-0 text-right">
-                    <span className="text-[11px] text-slate-400 tabular-nums">
-                      {formatTimeOnly(item.updated_at || item.created_at)}
+                <div className="flex items-baseline justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <span className="truncate font-mono text-[13px] font-medium text-[#14181F]">
+                      {item.awb}
                     </span>
-                    <div className="mt-0.5 text-[11px] font-medium text-slate-600 tabular-nums">
-                      {formatInr(item.estimated_cost_inr, 2)}
-                    </div>
+                    {item.is_eval && (
+                      <span className="rounded bg-[#ECEEF0] px-1.5 py-0.5 text-[10px] font-medium text-[#5A6577]">
+                        Eval
+                      </span>
+                    )}
                   </div>
+                  <span className="shrink-0 text-[11px] text-[#7C8798] tabular-nums">
+                    {formatTimeOnly(item.updated_at || item.created_at)}
+                  </span>
                 </div>
 
-                <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                  <span
-                    className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${getStateBadgeClasses(
-                      item.state,
-                    )}`}
-                  >
-                    {item.state === "VOICE_ESCALATED" && (
-                      <PhoneCall className="h-2.5 w-2.5" />
-                    )}
-                    {item.state === "OPTED_OUT" && <ShieldOff className="h-2.5 w-2.5" />}
-                    {item.state === "HUMAN_TAKEOVER" && (
-                      <UserCheck className="h-2.5 w-2.5" />
-                    )}
-                    <span>{item.state}</span>
+                <div className="mt-0.5 flex items-center justify-between gap-2 text-xs text-[#5A6577]">
+                  <span className="truncate">
+                    {item.brand_name} — {formatLabel(REASON_LABELS, item.reason_code)}
                   </span>
+                  <span className="shrink-0 text-[11px] text-[#7C8798] tabular-nums">
+                    {formatInr(item.estimated_cost_inr, 2)}
+                  </span>
+                </div>
 
-                  <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium uppercase text-slate-700">
-                    {item.language}
+                <div className="mt-1.5 flex items-center gap-2 text-[11px] text-[#5A6577]">
+                  <span className="inline-flex items-center gap-1.5 font-medium text-[#14181F]">
+                    <span
+                      className={`size-1.5 rounded-full ${getStateDotColor(item.state)}`}
+                    />
+                    {formatLabel(STATE_LABELS, item.state)}
                   </span>
-
-                  <span className="truncate rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
-                    {item.reason_code}
-                  </span>
+                  <span className="text-[#C5CBD3]">/</span>
+                  <span>{formatLabel(LANGUAGE_LABELS, item.language)}</span>
                 </div>
 
                 {item.preview_masked && (
-                  <p className="mt-1.5 line-clamp-2 text-xs text-slate-500">
+                  <p className="mt-1.5 line-clamp-1 text-xs text-[#5A6577]">
                     {item.preview_masked}
                   </p>
                 )}

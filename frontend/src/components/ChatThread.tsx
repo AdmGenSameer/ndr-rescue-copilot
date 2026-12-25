@@ -1,19 +1,24 @@
 import { useState, type FormEvent } from "react";
 import {
+  Activity,
   Bot,
   ExternalLink,
-  Eye,
-  EyeOff,
   PhoneCall,
   Send,
-  ShieldCheck,
   ShieldOff,
   UserCheck,
 } from "lucide-react";
 import {
+  ACTION_LABELS,
+  CHANNEL_LABELS,
+  LANGUAGE_LABELS,
+  REASON_LABELS,
+  STATE_LABELS,
   formatInr,
+  formatLabel,
   formatTimestamp,
-  getStateBadgeClasses,
+  getStateDotColor,
+  getStateTextColor,
   isTerminalOrOptedOut,
 } from "../lib/format";
 import type { ConversationDetail } from "../lib/types";
@@ -24,6 +29,7 @@ interface ChatThreadProps {
   onRelease: () => Promise<void>;
   onSendReply: (text: string) => Promise<void>;
   onOpenVoiceModal: () => void;
+  onShowAuditTab?: () => void;
   actionPending: boolean;
   actionError: string | null;
 }
@@ -34,6 +40,7 @@ export function ChatThread({
   onRelease,
   onSendReply,
   onOpenVoiceModal,
+  onShowAuditTab,
   actionPending,
   actionError,
 }: ChatThreadProps) {
@@ -54,99 +61,72 @@ export function ChatThread({
   };
 
   return (
-    <div className="flex h-full flex-col overflow-hidden rounded-xl border border-[#E9ECEF] bg-white shadow-2xs">
-      {/* Detail Header */}
-      <div className="border-b border-[#E9ECEF] bg-white p-4">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="font-mono text-base font-bold text-slate-900">
-                {detail.awb}
-              </h2>
+    <div className="flex h-full min-h-0 flex-col bg-white">
+      {/* Clean Two-Line Thread Header */}
+      <div className="border-b border-[#E5E7EB] px-5 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+            <h2 className="font-mono text-sm font-semibold text-[#14181F]">
+              {detail.awb}
+            </h2>
+            <span
+              className={`inline-flex items-center gap-1.5 text-xs font-medium ${getStateTextColor(
+                detail.state,
+              )}`}
+            >
               <span
-                className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold ${getStateBadgeClasses(
-                  detail.state,
-                )}`}
-              >
-                {detail.state}
+                className={`size-1.5 rounded-full ${getStateDotColor(detail.state)}`}
+              />
+              {formatLabel(STATE_LABELS, detail.state)}
+            </span>
+            {detail.final_action && (
+              <span className="rounded bg-[#EEF6F6] px-1.5 py-0.5 text-[11px] font-medium text-[#0F6E6E]">
+                {formatLabel(ACTION_LABELS, detail.final_action)}
               </span>
-              <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium uppercase text-slate-700">
-                {detail.language}
-              </span>
-              {detail.final_action && (
-                <span className="rounded-md bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-700">
-                  Outcome: {detail.final_action}
-                </span>
-              )}
-            </div>
-
-            <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600">
-              <span>
-                Brand: <strong className="text-slate-900">{detail.brand_name}</strong>
-              </span>
-              <span>
-                Reason: <strong className="text-slate-900">{detail.reason_code}</strong>
-              </span>
-              <span>
-                Location:{" "}
-                <strong className="text-slate-900">
-                  {detail.shipment.city || "—"} ({detail.shipment.pincode || "—"})
-                </strong>
-              </span>
-              <span>
-                COD:{" "}
-                <strong className="text-slate-900 tabular-nums">
-                  {detail.shipment.cod_amount !== null
-                    ? formatInr(detail.shipment.cod_amount, 2)
-                    : detail.shipment.payment_mode}
-                </strong>
-              </span>
-              <span>
-                Cost:{" "}
-                <strong className="text-slate-900 tabular-nums">
-                  {formatInr(detail.estimated_cost_inr, 3)}
-                </strong>{" "}
-                ({detail.input_tokens + detail.output_tokens} tok, {detail.voice_seconds}s
-                voice)
-              </span>
-            </div>
-
-            {detail.shipment.courier_remark && (
-              <p className="mt-1 text-xs text-slate-500">
-                Courier remark: {detail.shipment.courier_remark}
-              </p>
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             <a
               href={`/chat/${detail.id}`}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              aria-label="Open customer chat in new tab"
+              title="Open customer chat"
+              className="inline-flex size-8 items-center justify-center rounded-md border border-[#E5E7EB] text-[#5A6577] hover:bg-[#F6F7F8] hover:text-[#14181F]"
             >
-              <ExternalLink className="h-3.5 w-3.5" />
-              <span>Customer Chat</span>
+              <ExternalLink className="size-3.5" />
             </a>
+
+            {onShowAuditTab && (
+              <button
+                type="button"
+                onClick={onShowAuditTab}
+                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[#E5E7EB] px-2.5 text-xs font-medium text-[#5A6577] hover:bg-[#F6F7F8] hover:text-[#14181F] xl:hidden"
+              >
+                <Activity className="size-3.5" />
+                <span>Audit ({detail.timeline_events.length})</span>
+              </button>
+            )}
 
             {!isHumanTakeover ? (
               <button
                 type="button"
                 disabled={isOptedOut || actionPending}
                 onClick={() => void onTakeover()}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-orange-200 bg-orange-50 px-3 py-1.5 text-xs font-semibold text-orange-800 hover:bg-orange-100 disabled:cursor-not-allowed disabled:opacity-50"
+                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[#E5E7EB] bg-white px-2.5 text-xs font-medium text-[#14181F] hover:bg-[#F6F7F8] disabled:cursor-not-allowed disabled:opacity-45"
               >
-                <UserCheck className="h-3.5 w-3.5" />
-                <span>Take Over</span>
+                <UserCheck className="size-3.5 text-[#5A6577]" />
+                <span>Take over</span>
               </button>
             ) : (
               <button
                 type="button"
                 disabled={isOptedOut || actionPending}
                 onClick={() => void onRelease()}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-3 py-1.5 text-xs font-semibold text-sky-800 hover:bg-sky-100 disabled:cursor-not-allowed disabled:opacity-50"
+                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[#0F6E6E] bg-[#EEF6F6] px-2.5 text-xs font-medium text-[#0F6E6E] hover:bg-[#E1F0F0] disabled:cursor-not-allowed disabled:opacity-45"
               >
-                <Bot className="h-3.5 w-3.5" />
+                <Bot className="size-3.5" />
                 <span>Release to AI</span>
               </button>
             )}
@@ -157,122 +137,127 @@ export function ChatThread({
               onClick={onOpenVoiceModal}
               title={
                 voiceDisabled
-                  ? "Voice calls are disabled for opted-out, taken-over, or terminal conversations"
+                  ? "Voice calls are disabled for opted-out, taken-over, or closed conversations"
                   : "Start Gemini Live outbound voice call"
               }
-              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-45"
+              className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[#0F6E6E] px-2.5 text-xs font-medium text-white hover:bg-[#0B5656] disabled:cursor-not-allowed disabled:bg-[#CBD5E1] disabled:text-[#64748B]"
             >
-              <PhoneCall className="h-3.5 w-3.5" />
-              <span>Start AI Voice Call</span>
+              <PhoneCall className="size-3.5" />
+              <span>Voice call</span>
             </button>
           </div>
         </div>
 
-        {/* Option A Masked vs Raw Toggle */}
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
-          <div className="flex items-center gap-2 text-xs text-slate-600">
-            <ShieldCheck className="h-4 w-4 text-emerald-600" />
-            <span>
-              {viewMode === "masked" ? (
-                <>
-                  <strong>Masked (LLM View)</strong> — Option A zero-PII redaction
-                  verified (`body_masked`).
-                </>
-              ) : (
-                <>
-                  <strong>Raw (Ops View)</strong> — Full customer text (`body_raw`, never
-                  sent to LLM).
-                </>
-              )}
+        {/* Quiet Metadata + Inline Masked/Raw Switch */}
+        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-[#5A6577]">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span>{detail.brand_name}</span>
+            <span>{formatLabel(REASON_LABELS, detail.reason_code)}</span>
+            <span>{formatLabel(LANGUAGE_LABELS, detail.language)}</span>
+            <span className="tabular-nums">
+              {detail.shipment.city || "—"} ({detail.shipment.pincode || "—"})
+            </span>
+            <span className="tabular-nums">
+              {detail.shipment.cod_amount !== null
+                ? `${formatInr(detail.shipment.cod_amount, 0)} COD`
+                : detail.shipment.payment_mode}
+            </span>
+            <span className="tabular-nums text-[#7C8798]">
+              {formatInr(detail.estimated_cost_inr, 3)} /{" "}
+              {detail.input_tokens + detail.output_tokens} tok
+              {detail.voice_seconds > 0 ? ` / ${detail.voice_seconds}s voice` : ""}
             </span>
           </div>
 
           <div
             role="group"
-            aria-label="Message view mode"
-            className="inline-flex rounded-md border border-slate-200 bg-white p-0.5"
+            aria-label="Message privacy view"
+            className="inline-flex rounded-md border border-[#E5E7EB] bg-[#F6F7F8] p-0.5 text-[11px] font-medium"
           >
             <button
               type="button"
               onClick={() => setViewMode("masked")}
-              className={`inline-flex items-center gap-1 rounded px-2.5 py-1 text-xs font-medium transition ${
+              className={`rounded px-2 py-0.5 transition-colors ${
                 viewMode === "masked"
-                  ? "bg-slate-900 text-white"
-                  : "text-slate-600 hover:text-slate-900"
+                  ? "bg-white text-[#14181F] shadow-2xs"
+                  : "text-[#5A6577] hover:text-[#14181F]"
               }`}
             >
-              <EyeOff className="h-3 w-3" />
-              <span>Masked (LLM View)</span>
+              Masked
             </button>
             <button
               type="button"
               onClick={() => setViewMode("raw")}
-              className={`inline-flex items-center gap-1 rounded px-2.5 py-1 text-xs font-medium transition ${
+              className={`rounded px-2 py-0.5 transition-colors ${
                 viewMode === "raw"
-                  ? "bg-slate-900 text-white"
-                  : "text-slate-600 hover:text-slate-900"
+                  ? "bg-white text-[#14181F] shadow-2xs"
+                  : "text-[#5A6577] hover:text-[#14181F]"
               }`}
             >
-              <Eye className="h-3 w-3" />
-              <span>Raw (Ops View)</span>
+              Raw
             </button>
           </div>
         </div>
 
         {detail.pending_action && (
-          <div className="mt-2 rounded-lg border border-sky-200 bg-sky-50 px-3 py-1.5 text-xs text-sky-900">
-            <span className="font-semibold">Pending Confirmation: </span>
-            <code className="font-mono text-[11px]">
-              {JSON.stringify(detail.pending_action)}
-            </code>
+          <div className="mt-2 rounded-md border border-[#E5E7EB] bg-[#F6F7F8] px-3 py-1.5 text-xs text-[#14181F]">
+            <span className="font-medium">Pending confirmation: </span>
+            <span className="text-[#5A6577]">
+              {Object.entries(detail.pending_action)
+                .filter(([, v]) => v !== null && v !== undefined && v !== "")
+                .map(([k, v]) => `${k.replace(/_/g, " ")}: ${String(v)}`)
+                .join(", ")}
+            </span>
           </div>
         )}
 
         {actionError && (
-          <div className="mt-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs text-rose-700">
+          <div className="mt-2 rounded-md border border-[#FECACA] bg-[#FEF2F2] px-3 py-1.5 text-xs text-[#B91C1C]">
             {actionError}
           </div>
         )}
       </div>
 
-      {/* Messages Feed */}
-      <div className="flex-1 space-y-3 overflow-y-auto bg-[#F8F9FA] p-4">
+      {/* Airy Conversation Feed */}
+      <div className="flex-1 space-y-4 overflow-y-auto bg-[#FAFBFC] px-5 py-5">
         {detail.messages.length === 0 ? (
-          <div className="py-10 text-center text-xs text-slate-500">
+          <div className="py-12 text-center text-sm text-[#7C8798]">
             No messages recorded yet.
           </div>
         ) : (
           detail.messages.map((msg) => {
             const isInbound = msg.direction === "inbound";
+            const isOps = !isInbound && msg.channel === "ops";
             const displayedBody =
               viewMode === "masked" ? msg.body_masked : msg.body_raw;
+
             return (
               <div
                 key={msg.id}
-                className={`flex ${isInbound ? "justify-start" : "justify-end"}`}
+                className={`flex flex-col ${isInbound ? "items-start" : "items-end"}`}
               >
+                <div className="mb-1 flex items-center gap-2 text-[11px] text-[#7C8798]">
+                  <span className="font-medium text-[#5A6577]">
+                    {isInbound
+                      ? "Customer"
+                      : isOps
+                        ? "Ops operator"
+                        : "AI agent"}
+                  </span>
+                  <span>{formatLabel(CHANNEL_LABELS, msg.channel)}</span>
+                  <span className="tabular-nums">{formatTimestamp(msg.created_at)}</span>
+                </div>
+
                 <div
-                  className={`max-w-[82%] rounded-xl border px-3.5 py-2.5 shadow-2xs ${
+                  className={`max-w-[76ch] rounded-lg px-3.5 py-2.5 text-sm leading-relaxed text-pretty whitespace-pre-wrap sm:max-w-[80%] ${
                     isInbound
-                      ? "border-slate-200 bg-white text-slate-900"
-                      : msg.channel === "ops"
-                        ? "border-orange-200 bg-orange-50 text-slate-900"
-                        : "border-slate-800 bg-slate-900 text-white"
+                      ? "border border-[#E5E7EB] bg-white text-[#14181F]"
+                      : isOps
+                        ? "border border-[#CBD5E1] bg-[#EEF6F6] text-[#14181F]"
+                        : "bg-[#14181F] text-white"
                   }`}
                 >
-                  <div className="mb-1 flex items-center justify-between gap-4 text-[10px] opacity-75">
-                    <span className="font-semibold uppercase tracking-wide">
-                      {isInbound
-                        ? `Customer (${msg.channel})`
-                        : msg.channel === "ops"
-                          ? "Ops Operator"
-                          : `AI Agent (${msg.channel})`}
-                    </span>
-                    <span className="tabular-nums">{formatTimestamp(msg.created_at)}</span>
-                  </div>
-                  <p className="whitespace-pre-wrap text-sm leading-relaxed">
-                    {displayedBody}
-                  </p>
+                  {displayedBody}
                 </div>
               </div>
             );
@@ -280,14 +265,14 @@ export function ChatThread({
         )}
       </div>
 
-      {/* Manual Ops Reply Composer */}
-      <div className="border-t border-[#E9ECEF] bg-white p-3">
+      {/* Composer */}
+      <div className="border-t border-[#E5E7EB] bg-white px-5 py-3">
         {isOptedOut ? (
-          <div className="flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
-            <ShieldOff className="h-4 w-4 shrink-0" />
+          <div className="flex items-center gap-2 text-xs text-[#B91C1C]">
+            <ShieldOff className="size-4 shrink-0" />
             <span>
-              Customer sent STOP / opted out. Outbound messages and voice calls are
-              permanently blocked for this tenant + phone.
+              Customer opted out. Outbound messages and voice calls are permanently
+              blocked for this phone.
             </span>
           </div>
         ) : (
@@ -297,19 +282,31 @@ export function ChatThread({
               value={replyText}
               onChange={(e) => setReplyText(e.target.value)}
               disabled={actionPending}
-              placeholder="Send manual Ops reply (persisted & scrubbed)…"
-              className="flex-1 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus:bg-white focus:outline-none disabled:opacity-60"
+              placeholder="Write a manual ops reply…"
+              className="flex-1 rounded-md border border-[#E5E7EB] bg-[#F6F7F8] px-3 py-2 text-sm text-[#14181F] placeholder:text-[#7C8798] focus:border-[#0F6E6E] focus:bg-white focus:outline-none disabled:opacity-60"
             />
             <button
               type="submit"
               disabled={!replyText.trim() || actionPending}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex h-9 items-center gap-1.5 rounded-md bg-[#0F6E6E] px-3.5 text-sm font-medium text-white hover:bg-[#0B5656] disabled:cursor-not-allowed disabled:opacity-45"
             >
-              <Send className="h-4 w-4" />
+              <Send className="size-3.5" />
               <span>Send</span>
             </button>
           </form>
         )}
+        <div className="mt-1.5 flex items-center justify-between text-[11px] text-[#7C8798]">
+          <span>
+            {viewMode === "masked"
+              ? "Showing redacted text sent to AI."
+              : "Showing original text visible only to ops."}
+          </span>
+          {detail.shipment.courier_remark && (
+            <span className="truncate pl-4">
+              Courier note: {detail.shipment.courier_remark}
+            </span>
+          )}
+        </div>
       </div>
     </div>
   );

@@ -11,8 +11,8 @@ interface LoginGateProps {
 
 export function LoginGate({
   onSuccess,
-  title = "Ops Console Authentication",
-  subtitle = "Enter the configured OPS_API_TOKEN to unlock the Operations Console, Brand Config, and Eval Report.",
+  title = "Sign in to operations",
+  subtitle = "Enter the configured ops API token to access the queue, brand rules, and evaluation report.",
   onCancel,
 }: LoginGateProps) {
   const [token, setToken] = useState("");
@@ -23,7 +23,7 @@ export function LoginGate({
     e.preventDefault();
     const cleaned = token.trim();
     if (!cleaned) {
-      setError("Please enter your Ops API token.");
+      setError("Enter your ops API token to continue.");
       return;
     }
     setSubmitting(true);
@@ -34,7 +34,7 @@ export function LoginGate({
       onSuccess();
     } catch (err) {
       if (err instanceof ApiError) {
-        setError(err.detail || "Invalid Ops API token.");
+        setError(err.detail || "Invalid ops API token.");
       } else {
         setError("Unable to reach authentication service.");
       }
@@ -45,29 +45,31 @@ export function LoginGate({
 
   return (
     <div className="flex min-h-[420px] items-center justify-center p-6">
-      <div className="w-full max-w-md rounded-xl border border-[#E9ECEF] bg-white p-6 shadow-sm">
-        <div className="mb-5 flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-slate-900 text-white">
-            <Lock className="h-5 w-5" />
+      <div className="w-full max-w-sm rounded-lg border border-[#E5E7EB] bg-white p-6">
+        <div className="mb-4 flex items-center gap-3">
+          <div className="flex size-9 items-center justify-center rounded-md bg-[#EEF6F6] text-[#0F6E6E]">
+            <Lock className="size-4" />
           </div>
           <div>
-            <h2 className="text-base font-semibold text-slate-900">{title}</h2>
-            <p className="text-xs text-slate-500">HttpOnly Cookie Session (`ops_session`)</p>
+            <h2 className="text-base font-semibold text-[#14181F] text-balance">{title}</h2>
+            <p className="text-xs text-[#5A6577]">HttpOnly cookie session</p>
           </div>
         </div>
 
-        <p className="mb-4 text-sm leading-relaxed text-slate-600">{subtitle}</p>
+        <p className="mb-5 text-sm leading-relaxed text-[#5A6577] text-pretty">
+          {subtitle}
+        </p>
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
             <label
               htmlFor="ops-token-input"
-              className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-slate-600"
+              className="mb-1.5 block text-xs font-medium text-[#14181F]"
             >
-              Ops API Token
+              Ops API token
             </label>
             <div className="relative">
-              <KeyRound className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <KeyRound className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-[#7C8798]" />
               <input
                 id="ops-token-input"
                 type="password"
@@ -76,14 +78,14 @@ export function LoginGate({
                 value={token}
                 onChange={(e) => setToken(e.target.value)}
                 placeholder="Paste OPS_API_TOKEN"
-                className="w-full rounded-lg border border-slate-200 bg-slate-50 py-2.5 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus:bg-white focus:outline-none"
+                className="w-full rounded-md border border-[#E5E7EB] bg-[#F6F7F8] py-2 pl-9 pr-3 text-sm text-[#14181F] placeholder:text-[#7C8798] focus:border-[#0F6E6E] focus:bg-white focus:outline-none"
               />
             </div>
           </div>
 
           {error && (
-            <div className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
-              <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
+            <div className="flex items-start gap-2 rounded-md border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-xs text-[#B91C1C]">
+              <ShieldAlert className="mt-0.5 size-4 shrink-0" />
               <span>{error}</span>
             </div>
           )}
@@ -93,7 +95,7 @@ export function LoginGate({
               <button
                 type="button"
                 onClick={onCancel}
-                className="rounded-lg border border-slate-200 px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                className="rounded-md border border-[#E5E7EB] px-3 py-2 text-sm font-medium text-[#5A6577] hover:bg-[#F6F7F8] hover:text-[#14181F]"
               >
                 Cancel
               </button>
@@ -101,9 +103,9 @@ export function LoginGate({
             <button
               type="submit"
               disabled={submitting}
-              className="inline-flex items-center justify-center rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
+              className="inline-flex items-center justify-center rounded-md bg-[#0F6E6E] px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-[#0B5656] disabled:cursor-not-allowed disabled:opacity-60"
             >
-              {submitting ? "Signing in…" : "Unlock Ops Console"}
+              {submitting ? "Signing in…" : "Sign in"}
             </button>
           </div>
         </form>
