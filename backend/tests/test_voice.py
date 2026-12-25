@@ -923,3 +923,29 @@ async def test_voice_execute_tool_call_rolls_back_on_db_error_and_persist_succee
     await db_session.refresh(conv)
     assert conv.voice_seconds == 30
     assert conv.estimated_cost_inr == Decimal("3.0000")
+
+
+def test_format_live_error_detail_surfaces_http_status_and_redacts_secrets() -> None:
+    """InvalidStatus exposes HTTP status and api_version without leaking API keys or PII."""
+    from types import SimpleNamespace
+
+    from app.voice.gemini_live import _format_live_error_detail
+
+    fake_exc = Exception("handshake failed")
+    fake_exc.response = SimpleNamespace(  # type: ignore[attr-defined]
+        status_code=404,
+        reason_phrase="Not Found",
+        body=b"bad key AIzaSecretKey123 phone 9876543210",
+    )
+    log_detail, user_msg = _format_live_error_detail(
+        fake_exc,
+        api_key="AIzaSecretKey123",
+        api_version="v1beta",
+    )
+    assert "http_status=404" in log_detail
+    assert "api_version=v1beta" in log_detail
+    assert "AIzaSecretKey123" not in log_detail
+    assert "9876543210" not in log_detail
+    assert "HTTP 404" in user_msg
+    assert "v1beta" in user_msg
+

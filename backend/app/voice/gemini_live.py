@@ -277,6 +277,38 @@ def build_voice_tools() -> list[types.Tool]:
     return [types.Tool(function_declarations=declarations)]
 
 
+def _format_live_error_detail(exc: Exception, *, api_key: str = "", api_version: str = "") -> tuple[str, str]:
+    """Return scrubbed (log_detail, user_message) for a Gemini Live session exception."""
+    response = getattr(exc, "response", None)
+    status_code = getattr(response, "status_code", None)
+    reason_raw = getattr(response, "reason_phrase", None) or ""
+    body_raw = getattr(response, "body", None)
+    body_text = ""
+    if isinstance(body_raw, (bytes, bytearray)):
+        body_text = body_raw.decode("utf-8", errors="replace")
+    elif isinstance(body_raw, str):
+        body_text = body_raw
+    snippet = " ".join(part for part in (str(reason_raw).strip(), body_text.strip()) if part)
+    if api_key:
+        snippet = snippet.replace(api_key, "[REDACTED]")
+    snippet = scrub_pii(snippet)[:200].strip()
+
+    if status_code is not None:
+        log_detail = f"http_status={status_code} api_version={api_version}"
+        if snippet:
+            log_detail = f"{log_detail} reason={snippet!r}"
+        user_msg = (
+            f"Gemini Live rejected the handshake (HTTP {status_code}) on {api_version or 'default'}. "
+            "Verify VOICE_LIVE_MODEL, VOICE_LIVE_API_VERSION (v1beta/v1alpha), and GEMINI_API_KEY access."
+        )
+        return log_detail, user_msg
+
+    log_detail = f"api_version={api_version}"
+    if snippet:
+        log_detail = f"{log_detail} detail={snippet!r}"
+    return log_detail, "Voice session terminated unexpectedly"
+
+
 def build_live_connect_config(system_instruction: str) -> types.LiveConnectConfig:
     """Build LiveConnectConfig using google-genai types without deprecated options."""
     return types.LiveConnectConfig(
@@ -1022,12 +1054,16 @@ async def ws_voice_endpoint(websocket: WebSocket, conversation_id: str) -> None:
             )
 
             voice_session_factory = getattr(websocket.app.state, "voice_session_factory", None)
+            voice_api_version = (settings.VOICE_LIVE_API_VERSION or "").strip() or "v1beta"
             genai_client: genai.Client | None = None
             try:
                 if voice_session_factory is not None:
                     live_ctx = voice_session_factory(model=model, config=live_config)
                 else:
-                    genai_client = genai.Client(api_key=api_key)
+                    genai_client = genai.Client(
+                        api_key=api_key,
+                        http_options=types.HttpOptions(api_version=voice_api_version),
+                    )
                     live_ctx = genai_client.aio.live.connect(model=model, config=live_config)
 
                 async with live_ctx as live_session:
@@ -1180,18 +1216,24 @@ async def ws_voice_endpoint(websocket: WebSocket, conversation_id: str) -> None:
                 end_reason = "client_disconnect"
             except Exception as exc:
                 end_reason = f"error:{type(exc).__name__}"
+                log_detail, user_message = _format_live_error_detail(
+                    exc,
+                    api_key=api_key,
+                    api_version=voice_api_version,
+                )
                 logger.error(
-                    "voice_live_session_error conv_id=%s awb=%s error_type=%s",
+                    "voice_live_session_error conv_id=%s awb=%s error_type=%s %s",
                     conv.id,
                     shipment.awb,
                     type(exc).__name__,
+                    log_detail,
                 )
                 await _send_ws_json_safe(
                     websocket,
                     {
                         "type": "error",
                         "code": "voice_session_error",
-                        "message": "Voice session terminated unexpectedly",
+                        "message": user_message,
                     },
                 )
             finally:

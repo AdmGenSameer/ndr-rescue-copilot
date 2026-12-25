@@ -26,6 +26,7 @@ class Settings(BaseSettings):
     TEXT_LLM_API_KEY: str = ""
     GEMINI_API_KEY: str = ""
     VOICE_LIVE_MODEL: str = ""
+    VOICE_LIVE_API_VERSION: str = "v1beta"
 
     LLM_INPUT_INR_PER_1M: float = 0.0
     LLM_OUTPUT_INR_PER_1M: float = 0.0
