@@ -7,6 +7,7 @@ Server-side state transitions, validators, and two-turn confirmations enforce sa
 from dataclasses import dataclass
 from enum import StrEnum
 import re
+import unicodedata
 
 from app.models.schema import Language
 
@@ -243,6 +244,16 @@ _CONFIRM_YES_SET = frozenset(
         "done",
         "fine",
         "agreed",
+        "perfect",
+        "absolutely",
+        "its correct",
+        "its right",
+        "thats right",
+        "i confirm",
+        "i agree",
+        "👍",
+        "👌",
+        "✅",
         # Hinglish
         "haan",
         "han",
@@ -276,6 +287,7 @@ _CONFIRM_YES_SET = frozenset(
         "हां",
         "जी",
         "जी हाँ",
+        "हाँ जी",
         "हाँ सही है",
         "हां सही है",
         "सही है",
@@ -299,6 +311,8 @@ _CONFIRM_YES_SET = frozenset(
         "சரி",
         "ஆம் சரி",
         "சரிதான்",
+        "சரியானது",
+        "சரியாக உள்ளது",
         "சரி தான்",
         "சரி உறுதி",
         "உறுதி",
@@ -312,9 +326,40 @@ _CONFIRM_YES_SET = frozenset(
     }
 )
 
+# Politeness that may surround a yes, but is never a yes by itself.
+_CONFIRM_FILLERS = frozenset(
+    {
+        "please",
+        "pls",
+        "thanks",
+        "thank you",
+        "thank you so much",
+        "thankyou",
+        "thx",
+        "sir",
+        "madam",
+        "maam",
+        "ji",
+        "bhai",
+        "bhaiya",
+        "dhanyavaad",
+        "dhanyawad",
+        "shukriya",
+        "जी",
+        "धन्यवाद",
+        "शुक्रिया",
+        "भैया",
+        "நன்றி",
+        "சார்",
+        "🙏",
+    }
+)
+_MAX_CONFIRM_WORDS = 8
+
 _CONFIRM_NO_SET = frozenset(
     {
         # English
+        "👎",
         "no",
         "nope",
         "nah",
@@ -418,10 +463,42 @@ _NEGATION_CUE_RE = re.compile(
 )
 
 
+_EMOJI_MODIFIER_RE = re.compile("[\U0001F3FB-\U0001F3FF\uFE0F\u200D]")
+_CONFIRM_EMOJI_RE = re.compile("([👍👌✅👎🙏])")
+
+
 def _normalize_for_exact_confirm(text: str) -> str:
     """Lowercase and strip non-question punctuation for strict standalone confirmation matching."""
-    cleaned = re.sub(r"[.,!।;:'\"’`\-]+", " ", (text or "").lower())
+    cleaned = unicodedata.normalize("NFC", (text or "").lower())
+    cleaned = _EMOJI_MODIFIER_RE.sub("", cleaned)
+    cleaned = _CONFIRM_EMOJI_RE.sub(r" \1 ", cleaned)
+    cleaned = re.sub(r"['’`]", "", cleaned)  # "that's" -> "thats", as in the allowlists
+    cleaned = re.sub(r"[.,!।;:\"\-]+", " ", cleaned)
+    cleaned = cleaned.replace("हां", "हाँ")
     return re.sub(r"\s+", " ", cleaned).strip()
+
+
+def _is_plain_yes(normalized: str) -> bool:
+    """True if the whole message is yes-phrases plus politeness, with at least one yes.
+
+    Any other word ("but", "evening", "nahi") or a "?" makes it a qualified reply for the LLM.
+    """
+    if normalized in _CONFIRM_YES_SET:
+        return True
+    words = normalized.split()
+    if not words or len(words) > _MAX_CONFIRM_WORDS or set(words) == {"ha"}:  # "ha ha" is laughter
+        return False
+    # states[i]: which of {no yes yet, yes seen} are reachable after consuming the first i words.
+    states: list[set[bool]] = [set() for _ in range(len(words) + 1)]
+    states[0].add(False)
+    for start in range(len(words)):
+        for end in range(start + 1, len(words) + 1):
+            phrase = " ".join(words[start:end])
+            if phrase in _CONFIRM_FILLERS:
+                states[end] |= states[start]
+            elif phrase in _CONFIRM_YES_SET and states[start]:
+                states[end].add(True)
+    return True in states[-1]
 
 
 def check_pre_llm_guards(text: str, language: Language) -> GuardResult | None:
@@ -458,7 +535,7 @@ def check_pre_llm_guards(text: str, language: Language) -> GuardResult | None:
 
     # 4. CONFIRM_YES / 5. CONFIRM_NO (strict anchored full-string allowlists)
     normalized = _normalize_for_exact_confirm(raw)
-    if normalized in _CONFIRM_YES_SET:
+    if _is_plain_yes(normalized):
         return GuardResult(kind=GuardKind.CONFIRM_YES, matched=normalized)
     if normalized in _CONFIRM_NO_SET:
         return GuardResult(kind=GuardKind.CONFIRM_NO, matched=normalized)

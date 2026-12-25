@@ -119,3 +119,58 @@ def test_complaints_and_requests_do_not_close_the_chat(text: str) -> None:
 )
 def test_insults_aimed_at_us_close_the_chat(text: str) -> None:
     assert _kind(text) == GuardKind.ABUSE_CLOSE
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "haan ji sahi hai",
+        "yes thank you",
+        "Yes, that's correct",
+        "yes please confirm",
+        "ok thanks",
+        "Theek hai bhaiya",
+        "yes sir 🙏",
+        "👍",
+        "👍🏽👍🏽",
+        "👍️",
+        "yes 👍",
+        "हाँ जी",
+        "हां जी, सही है।",
+        "जी हाँ धन्यवाद",
+        "ஆம், சரியானது",
+        "சரி நன்றி",
+    ],
+)
+def test_plain_yes_variants_confirm_locally(text: str) -> None:
+    assert _kind(text) == GuardKind.CONFIRM_YES
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "yes but in the evening",
+        "yes, tomorrow evening",
+        "Yes?",
+        "ok, confirm?",
+        "yes no",
+        "haan sahi nahi hai",
+        "cancel kar do",
+        "ha ha",
+        "ha ha ha",
+        "thank you",
+        "thanks ji",
+        "🙏",
+        "please",
+        "ok wait",
+        "👍👎",
+        "ஆம் ஆனால் மாலை",
+    ],
+)
+def test_qualified_or_unclear_replies_do_not_confirm(text: str) -> None:
+    assert _kind(text) != GuardKind.CONFIRM_YES
+
+
+@pytest.mark.parametrize("text", ["don't confirm", "No, that's wrong", "👎"])
+def test_plain_no_variants_reject_locally(text: str) -> None:
+    assert _kind(text) == GuardKind.CONFIRM_NO
