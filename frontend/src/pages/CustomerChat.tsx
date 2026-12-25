@@ -13,6 +13,7 @@ import {
   ApiError,
   UnauthorizedError,
   getCustomerChat,
+  listConversations,
   postCustomerMessage,
   spawnSandboxConversation,
 } from "../lib/api";
@@ -69,6 +70,8 @@ export function CustomerChat() {
   const [spawnError, setSpawnError] = useState<string | null>(null);
   const [spawnAuthNeeded, setSpawnAuthNeeded] = useState(false);
   const [existingUuid, setExistingUuid] = useState("");
+  const [lookingUpExisting, setLookingUpExisting] = useState(false);
+  const [existingError, setExistingError] = useState<string | null>(null);
 
   const fetchChat = useCallback(async (id: string) => {
     setLoadingChat(true);
@@ -183,11 +186,58 @@ export function CustomerChat() {
     }
   };
 
-  const handleOpenExisting = (e: FormEvent) => {
+  const handleOpenExisting = async (e: FormEvent) => {
     e.preventDefault();
     const cleaned = existingUuid.trim();
-    if (cleaned) {
+    if (!cleaned || lookingUpExisting) return;
+    setExistingError(null);
+
+    const uuidRegex =
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const urlMatch = cleaned.match(
+      /\/chat\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i,
+    );
+    if (urlMatch) {
+      navigate(`/chat/${urlMatch[1]}`);
+      return;
+    }
+    if (uuidRegex.test(cleaned)) {
       navigate(`/chat/${cleaned}`);
+      return;
+    }
+
+    // Fallback: treat input as an AWB and resolve via authenticated Ops API
+    // so customer chat URLs remain strictly unenumerable by unauthenticated users.
+    setLookingUpExisting(true);
+    try {
+      const res = await listConversations({
+        q: cleaned,
+        include_eval: true,
+        limit: 10,
+      });
+      const exact = res.items.find(
+        (item) => item.awb.toLowerCase() === cleaned.toLowerCase(),
+      );
+      const match = exact ?? (res.items.length === 1 ? res.items[0] : undefined);
+      if (!match) {
+        setExistingError(
+          `No conversation found for "${cleaned}". Check the AWB or paste the conversation UUID from the Ops Console.`,
+        );
+        return;
+      }
+      navigate(`/chat/${match.id}`);
+    } catch (err) {
+      if (err instanceof UnauthorizedError) {
+        setExistingError(
+          "Sign in to the Ops Console to look up by AWB, or paste the full conversation UUID / chat link directly.",
+        );
+      } else if (err instanceof ApiError) {
+        setExistingError(err.detail);
+      } else {
+        setExistingError("Unable to look up that conversation.");
+      }
+    } finally {
+      setLookingUpExisting(false);
     }
   };
 
@@ -356,31 +406,37 @@ export function CustomerChat() {
           )}
 
           <form
-            onSubmit={handleOpenExisting}
+            onSubmit={(e) => void handleOpenExisting(e)}
             className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs"
           >
             <h3 className="text-sm font-semibold text-slate-900">
               Open Existing Conversation Link
             </h3>
             <p className="mt-0.5 text-xs text-slate-500">
-              Paste a conversation UUID to open the unauthenticated customer chat view.
+              Paste a conversation UUID, chat URL, or AWB (AWB lookup uses your Ops session).
             </p>
             <div className="mt-3 flex gap-2">
               <input
                 type="text"
                 value={existingUuid}
-                onChange={(e) => setExistingUuid(e.target.value)}
-                placeholder="e.g. 550e8400-e29b-41d4-a716-446655440000"
+                onChange={(e) => {
+                  setExistingUuid(e.target.value);
+                  if (existingError) setExistingError(null);
+                }}
+                placeholder="UUID, /chat/… link, or AWB (e.g. DLVS11F7E2DF)"
                 className="flex-1 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-xs text-slate-900 focus:border-[#075E54] focus:bg-white focus:outline-none"
               />
               <button
                 type="submit"
-                disabled={!existingUuid.trim()}
+                disabled={!existingUuid.trim() || lookingUpExisting}
                 className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
               >
-                Open Chat
+                {lookingUpExisting ? "Opening…" : "Open Chat"}
               </button>
             </div>
+            {existingError && (
+              <p className="mt-2 text-xs text-rose-700">{existingError}</p>
+            )}
           </form>
         </div>
       </div>

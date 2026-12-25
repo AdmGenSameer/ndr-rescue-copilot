@@ -2,7 +2,10 @@ import { useState, type FormEvent } from "react";
 import {
   Activity,
   Bot,
+  Check,
+  Copy,
   ExternalLink,
+  Link2,
   PhoneCall,
   Send,
   ShieldOff,
@@ -46,6 +49,23 @@ export function ChatThread({
 }: ChatThreadProps) {
   const [viewMode, setViewMode] = useState<"masked" | "raw">("masked");
   const [replyText, setReplyText] = useState("");
+  const [copiedId, setCopiedId] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
+
+  const handleCopyText = async (value: string, kind: "id" | "link") => {
+    try {
+      await navigator.clipboard.writeText(value);
+      if (kind === "id") {
+        setCopiedId(true);
+        window.setTimeout(() => setCopiedId(false), 1500);
+      } else {
+        setCopiedLink(true);
+        window.setTimeout(() => setCopiedLink(false), 1500);
+      }
+    } catch {
+      // Clipboard API may be unavailable in restricted contexts; ignore silently.
+    }
+  };
 
   const isOptedOut = detail.opted_out || detail.state === "OPTED_OUT";
   const isHumanTakeover = detail.state === "HUMAN_TAKEOVER";
@@ -76,6 +96,20 @@ export function ChatThread({
             <h2 className="font-mono text-sm font-semibold text-[#14181F]">
               {detail.awb}
             </h2>
+            <button
+              type="button"
+              onClick={() => void handleCopyText(detail.id, "id")}
+              title={`Copy conversation UUID: ${detail.id}`}
+              aria-label={`Copy conversation UUID ${detail.id}`}
+              className="inline-flex items-center gap-1 rounded border border-[#E5E7EB] bg-[#F6F7F8] px-1.5 py-0.5 font-mono text-[11px] text-[#5A6577] transition-colors hover:border-[#CBD5E1] hover:text-[#14181F]"
+            >
+              <span>{copiedId ? "Copied" : `${detail.id.slice(0, 8)}…`}</span>
+              {copiedId ? (
+                <Check className="size-3 text-[#0F6E6E]" />
+              ) : (
+                <Copy className="size-3" />
+              )}
+            </button>
             <span
               className={`inline-flex items-center gap-1.5 text-xs font-medium ${getStateTextColor(
                 detail.state,
@@ -94,6 +128,24 @@ export function ChatThread({
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() =>
+                void handleCopyText(
+                  `${window.location.origin}/chat/${detail.id}`,
+                  "link",
+                )
+              }
+              aria-label="Copy customer chat link"
+              title={copiedLink ? "Chat link copied" : "Copy customer chat link"}
+              className="inline-flex size-8 items-center justify-center rounded-md border border-[#E5E7EB] text-[#5A6577] hover:bg-[#F6F7F8] hover:text-[#14181F]"
+            >
+              {copiedLink ? (
+                <Check className="size-3.5 text-[#0F6E6E]" />
+              ) : (
+                <Link2 className="size-3.5" />
+              )}
+            </button>
             <a
               href={`/chat/${detail.id}`}
               target="_blank"
