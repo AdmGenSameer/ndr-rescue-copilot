@@ -1,0 +1,22 @@
+# Dellivery NDR Rescue
+
+> Multilingual AI COD failed-delivery recovery across English, Hinglish, Hindi (Devanagari), and Tamil script, with strict zero-address-to-LLM privacy, resilient idempotent TMS write-backs, Gemini Live outbound voice fallback, and a real-time Ops Console.
+
+## Documentation
+- [README.md](../README.md): Setup, Docker Compose & Dokploy deploy, environment variables, `/api/eval/*` contract, smoke tests
+- [docs/discovery.md](discovery.md): M1 discovery note, users, baseline process, pilot & Week-1 metrics, scope, risks, walkthrough notes
+- [docs/architecture.md](architecture.md): System diagram, module map, state machine, PostgreSQL schema, Option A security model, ADRs
+- [docs/api-reference.md](api-reference.md): Complete REST API & WebSocket protocol reference, auth boundaries, curl examples
+- [docs/runbook.md](runbook.md): Health checks, log inspection, troubleshooting table, rollback, and eval verification SOP
+
+## Core Code Paths
+- `backend/app/main.py`: FastAPI entrypoint and SPA static hosting
+- `backend/app/core/`: Settings (`config.py`), Fernet crypto (`crypto.py`), PII scrubber (`logging.py`)
+- `backend/app/models/schema.py`: SQLAlchemy 2.0 PostgreSQL schema (8 tables)
+- `backend/app/tms/`: Resilient TMS client, shared Postgres token bucket, idempotent write-back executor
+- `backend/app/agent/`: Local Option A address parser, IST/pincode validators, 4-language templates, PydanticAI agent
+- `backend/app/services/orchestrator.py`: Conversation state machine, two-turn confirmation, `STOP` opt-out, cost accounting
+- `backend/app/voice/gemini_live.py`: Gemini Live bidirectional WebSocket bridge (`v1beta` default, multi-turn loop)
+- `backend/app/worker.py`: Open NDR poller, max 1 silence reminder, voice escalation
+- `frontend/src/`: React + Vite + Tailwind Ops Console, Brand Rules, Eval Report, Customer Chat, Waybill Wing D logo
+- `eval/run_eval.py`: G1 300-conversation evaluation harness

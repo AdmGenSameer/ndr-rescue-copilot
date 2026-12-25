@@ -120,6 +120,7 @@ Dokploy already manages **Traefik**, automatic **Let's Encrypt HTTPS**, and **We
 | `TEXT_LLM_API_KEY` | `""` | Text LLM API key (falls back to `GEMINI_API_KEY`). |
 | `GEMINI_API_KEY` | `""` | Gemini API key (also powers Gemini Live outbound voice). |
 | `VOICE_LIVE_MODEL` | `""` | Gemini Live model ID for outbound voice calls. |
+| `VOICE_LIVE_API_VERSION` | `v1beta` | Gemini Live WebSocket API version (`v1beta` or `v1alpha`). |
 | `LLM_INPUT_INR_PER_1M` | `0.0` | INR cost rate per 1M input tokens. |
 | `LLM_OUTPUT_INR_PER_1M` | `0.0` | INR cost rate per 1M output tokens. |
 | `VOICE_INR_PER_MIN` | `0.0` | INR cost rate per minute of voice call. |
@@ -189,6 +190,12 @@ For a live smoke test against `https://d2fx6o52qv8n2b.cloudfront.net`:
 4. Drive `POST /api/eval/conversations` and `POST /api/eval/conversations/{id}/messages` (testing `STOP` opt-out and malformed-pincode rejection → valid pincode confirm).
 5. Confirm written state directly via `GET /v1/shipments/{awb}` on the real TMS sandbox.
 
-## Discovery Note
+## Documentation
 
-See [docs/discovery.md](docs/discovery.md) for the M1 Discovery Note (users, baseline process, pilot & Week-1 rollout metrics, scope/non-scope, risks, PSTN adapter roadmap, and ops-head walkthrough notes).
+| Doc | Contents |
+|---|---|
+| [docs/discovery.md](docs/discovery.md) | M1 Discovery Note: users, baseline process, pilot & Week-1 metrics, scope/non-scope, risks, and ops-head walkthrough notes. |
+| [docs/architecture.md](docs/architecture.md) | System diagram, module map, conversation state machine, PostgreSQL schema, Option A security model, and ADRs. |
+| [docs/api-reference.md](docs/api-reference.md) | Complete REST API & WebSocket protocol reference, auth boundaries, and curl examples. |
+| [docs/runbook.md](docs/runbook.md) | Production health checks, log/migration verification, troubleshooting table, and rollback SOP. |
+| [docs/llms.txt](docs/llms.txt) | Compact AI/agent-readable index of documentation and core repository paths. |
