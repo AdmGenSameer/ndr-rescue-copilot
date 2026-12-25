@@ -1045,38 +1045,17 @@ class Orchestrator:
         existing_partial = _extract_address_partial(conv.pending_action)
         turn_only_parsed = parse_address_locally(text, existing_partial=None)
         if existing_partial is not None:
-            merged_parsed = parse_address_locally(text, existing_partial=existing_partial)
-            updated_field = (
-                (merged_parsed.line1 is not None and merged_parsed.line1 != existing_partial.get("line1"))
-                or (
-                    merged_parsed.landmark is not None
-                    and merged_parsed.landmark != existing_partial.get("landmark")
-                )
-                or (
-                    merged_parsed.pincode is not None
-                    and merged_parsed.pincode != existing_partial.get("pincode")
-                )
-                or (
-                    merged_parsed.invalid_pincode is not None
-                    and merged_parsed.invalid_pincode != existing_partial.get("invalid_pincode")
-                )
-                or (
-                    merged_parsed.city_hint is not None
-                    and merged_parsed.city_hint != existing_partial.get("city_hint")
-                )
-            )
             keep_partial = bool(
                 turn_only_parsed.has_address_intent
                 or turn_only_parsed.pincode
                 or turn_only_parsed.invalid_pincode
                 or turn_only_parsed.line1
                 or turn_only_parsed.landmark
-                or updated_field
                 or _ADDRESS_CONTINUATION_RE.search(text or "")
             )
             if keep_partial:
                 active_partial: dict[str, Any] | None = existing_partial
-                parsed = merged_parsed
+                parsed = parse_address_locally(text, existing_partial=existing_partial)
             else:
                 # Customer switched away from an incomplete address flow to another topic.
                 active_partial = None

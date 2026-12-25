@@ -1401,3 +1401,85 @@ async def test_landmark_only_followup_preserves_partial_address_and_never_calls_
         assert c2.pending_action["action"] == "address_update"
     finally:
         await http_client.aclose()
+
+
+async def test_topic_switch_after_partial_pincode_routes_to_llm_without_bogus_address(
+    db_session: AsyncSession,
+) -> None:
+    fake = FakeTmsServer()
+    fake.seed_pincode("411021", serviceable=True, city="Pune", state="MH")
+    api_key = "key-switch-1"
+    awb = f"AWB-{uuid4().hex[:8].upper()}"
+    await _seed_brand(db_session, f"Brand-{awb}")
+    clock_now = datetime(2026, 12, 25, 4, 30, tzinfo=UTC)
+    orch = Orchestrator(settings=_make_settings(), clock=lambda: clock_now)
+    tms_client, http_client = _make_tms_client(db_session, fake, api_key)
+    try:
+        # Case 1: "No, retry tomorrow morning" routes to LLM, never drafts address_update
+        s1 = await _seed_shipment_and_tms(
+            db_session, fake, api_key=api_key, awb=awb, brand_name=f"Brand-{awb}", customer_phone="9876505001"
+        )
+        c1, _ = await orch.start_conversation(db_session, s1, channel="whatsapp_web")
+        await orch.handle_customer_message(
+            db_session, c1.id, "New address pincode 411021", tms_client, model_override=TestModel()
+        )
+        captured_1: list[str] = []
+        reattempt_model = _function_model_returning(
+            {
+                "reply_text": "Confirm tomorrow morning?",
+                "detected_language": "en",
+                "intent": "propose_reattempt",
+                "reattempt": {"day_offset": 1, "date": None, "slot": "morning"},
+                "address": {},
+                "rto_reason": None,
+                "needs_confirmation": True,
+            },
+            captured_prompts=captured_1,
+        )
+        r1 = await orch.handle_customer_message(
+            db_session, c1.id, "No, retry tomorrow morning", tms_client, model_override=reattempt_model
+        )
+        assert len(captured_1) == 1
+        assert len(r1) == 1
+        assert "2026-12-26" in r1[0]
+        await db_session.refresh(c1)
+        assert c1.state == ConversationState.AWAITING_CONFIRMATION.value
+        assert c1.pending_action is not None
+        assert c1.pending_action["action"] == "reattempt"
+
+        # Case 2: "Actually I am travelling to Delhi tomorrow" routes to LLM (not trapped by city_hint)
+        awb2 = f"AWB-{uuid4().hex[:8].upper()}"
+        s2 = await _seed_shipment_and_tms(
+            db_session, fake, api_key=api_key, awb=awb2, brand_name=f"Brand-{awb}", customer_phone="9876505002"
+        )
+        c2, _ = await orch.start_conversation(db_session, s2, channel="whatsapp_web")
+        await orch.handle_customer_message(
+            db_session, c2.id, "New address pincode 411021", tms_client, model_override=TestModel()
+        )
+        captured_2: list[str] = []
+        clarify_model = _function_model_returning(
+            {
+                "reply_text": "Got it — would you like to schedule delivery when you are back or return the order?",
+                "detected_language": "en",
+                "intent": "clarify",
+                "reattempt": {},
+                "address": {},
+                "rto_reason": None,
+                "needs_confirmation": False,
+            },
+            captured_prompts=captured_2,
+        )
+        r2 = await orch.handle_customer_message(
+            db_session,
+            c2.id,
+            "Actually I am travelling to Delhi tomorrow",
+            tms_client,
+            model_override=clarify_model,
+        )
+        assert len(captured_2) == 1
+        assert len(r2) == 1
+        await db_session.refresh(c2)
+        assert c2.state == ConversationState.AWAITING_REPLY.value
+        assert (c2.pending_action or {}).get("action") != "address_update"
+    finally:
+        await http_client.aclose()
