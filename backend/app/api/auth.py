@@ -187,12 +187,13 @@ async def login(body: LoginRequest, request: Request, response: Response) -> dic
 
 
 @router.post("/logout")
-async def logout(response: Response) -> dict[str, bool]:
+async def logout(request: Request, response: Response) -> dict[str, bool]:
     """Clear the Ops Console session cookie."""
     response.delete_cookie(
         key=OPS_COOKIE_NAME,
         httponly=True,
         samesite="lax",
+        secure=_is_cookie_secure(request),
         path="/",
     )
     return {"ok": True}

@@ -18,7 +18,8 @@ if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
 # Always prefer DATABASE_URL from application settings / environment.
-config.set_main_option("sqlalchemy.url", get_settings().DATABASE_URL)
+# Escape '%' for ConfigParser interpolation so URL-encoded passwords never fail.
+config.set_main_option("sqlalchemy.url", get_settings().DATABASE_URL.replace("%", "%%"))
 
 target_metadata = Base.metadata
 

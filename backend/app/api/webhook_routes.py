@@ -55,6 +55,18 @@ def _extract_event_pii(event: TmsNdrEvent) -> tuple[str | None, str | None, str 
     )
 
 
+def _is_valid_opt_out_phone(phone: str | None) -> bool:
+    """Reject placeholder/malformed phones (e.g. '0000000000') from shared opt-out hashing."""
+    if not phone:
+        return False
+    digits = "".join(ch for ch in phone if ch.isdigit())
+    if len(digits) < 8:
+        return False
+    if len(set(digits)) == 1:
+        return False
+    return True
+
+
 def build_shipment_values(
     event: TmsNdrEvent,
     tms_key_hash: str,
@@ -99,7 +111,7 @@ def build_shipment_values(
         "courier_remark": event.courier_remark,
         "customer_name_masked": mask_customer_name(name),
         "customer_pii_enc": customer_pii_enc,
-        "customer_phone_hash": hash_phone(phone) if phone else None,
+        "customer_phone_hash": hash_phone(phone) if _is_valid_opt_out_phone(phone) else None,
         "city": city,
         "pincode": pincode,
         "address_line1_enc": address_line1_enc,
