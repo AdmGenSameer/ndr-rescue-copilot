@@ -70,7 +70,8 @@ _PARCEL_NOUN_RE = re.compile(
 )
 
 
-def _has_delivery_signal(text: str) -> bool:
+def has_delivery_signal(text: str) -> bool:
+    """Return True if the text names a date, slot, address, payment or order action."""
     return bool(_DELIVERY_SIGNAL_RE.search(text))
 
 
@@ -521,7 +522,7 @@ def check_pre_llm_guards(text: str, language: Language) -> GuardResult | None:
     explicit = _OPT_OUT_EXPLICIT_RE.search(raw)
     if explicit:
         return GuardResult(kind=GuardKind.OPT_OUT, matched=explicit.group(0))
-    has_signal = _has_delivery_signal(raw)
+    has_signal = has_delivery_signal(raw)
     ambiguous = _OPT_OUT_AMBIGUOUS_RE.search(raw)
     if ambiguous and not has_signal and not _PARCEL_NOUN_RE.search(raw):
         return GuardResult(kind=GuardKind.OPT_OUT, matched=ambiguous.group(0))

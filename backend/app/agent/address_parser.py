@@ -4,6 +4,7 @@ from dataclasses import dataclass
 import re
 from typing import Any
 
+from app.agent.name_redactor import mask_names, mask_spoken_phones
 from app.agent.validators import is_valid_pincode_format
 from app.core.logging import scrub_pii
 
@@ -555,7 +556,7 @@ def redact_for_llm(
     stored_address: str = "",
     parsed_addr: ParsedAddress | None = None,
 ) -> str:
-    """Redact phones, emails, tokens, customer names, stored addresses, and typed addresses/landmarks.
+    """Redact phones, emails, tokens, customer and typed names, stored addresses, and typed addresses/landmarks.
 
     Valid 6-digit pincodes remain visible as non-street routing metadata.
     """
@@ -564,7 +565,7 @@ def redact_for_llm(
 
     # Strip NUL / ASCII control characters (preserving tabs/newlines and all Indic Unicode codepoints).
     redacted = _CONTROL_CHARS_RE.sub("", text)
-    redacted = scrub_pii(redacted)
+    redacted = mask_spoken_phones(scrub_pii(redacted))
 
     # 1. Stored address (full string + comma segments >= 5 chars excluding bare 6-digit pincodes).
     if stored_address and stored_address.strip():
@@ -601,6 +602,9 @@ def redact_for_llm(
             part_clean = part.strip()
             if len(part_clean) >= 3 and part_clean.lower() not in _NAME_STOPWORDS:
                 redacted = _replace_case_insensitive(redacted, part_clean, "[CUSTOMER]", word_bound=True)
+
+    # 3b. Names the customer typed that we don't have on file (their own or another person's).
+    redacted = mask_names(redacted)
 
     # 4. Defense-in-depth scrubbing for partially parsed or unparsed raw street fragments.
     def _scrub_prefix_landmark(match: re.Match[str]) -> str:
