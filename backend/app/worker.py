@@ -7,28 +7,24 @@ import signal
 import time
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.api.webhook_routes import ingest_shipment_from_ndr
 from app.core.config import get_settings
 from app.core.db import get_session_factory
 from app.core.logging import configure_logging
-from app.models.schema import Conversation, ConversationState
+from app.models.schema import Conversation, ConversationState, Shipment
+from app.services.ingest_limits import INACTIVE_STATES, count_open_conversations
 from app.services.orchestrator import Orchestrator
 from app.tms.client import TmsClient, TmsError
+from app.tms.feed import NdrFeedPoller, build_feed_poller
 from app.tms.rate_limiter import PostgresRateLimiter
+from app.tms.schemas import TmsNdrEvent
 
 logger = logging.getLogger(__name__)
 
-_SKIP_TIMER_STATES = (
-    ConversationState.HUMAN_TAKEOVER.value,
-    ConversationState.OPTED_OUT.value,
-    ConversationState.CLOSED_POLITE.value,
-    ConversationState.RESOLVED.value,
-    ConversationState.RTO_CONFIRMED.value,
-    ConversationState.VOICE_ESCALATED.value,
-)
+_SKIP_TIMER_STATES = INACTIVE_STATES
 
 
 def _ensure_utc(value: datetime) -> datetime:
@@ -37,26 +33,78 @@ def _ensure_utc(value: datetime) -> datetime:
     return value.astimezone(UTC)
 
 
+async def _known_ndr_ids(
+    session_factory: async_sessionmaker[AsyncSession],
+    tms_key_hash: str,
+    events: list[TmsNdrEvent],
+) -> set[str]:
+    """Return the ndr_ids that already have a shipment row, matching on ndr_id or awb."""
+    async with session_factory() as session:
+        rows = (
+            await session.execute(
+                select(Shipment.ndr_id, Shipment.awb).where(
+                    Shipment.tms_key_hash == tms_key_hash,
+                    or_(
+                        Shipment.ndr_id.in_([event.ndr_id for event in events]),
+                        Shipment.awb.in_([event.awb for event in events]),
+                    ),
+                )
+            )
+        ).all()
+    ndr_ids = {row.ndr_id for row in rows}
+    awbs = {row.awb for row in rows}
+    return {e.ndr_id for e in events if e.ndr_id in ndr_ids or e.awb in awbs}
+
+
 async def poll_once(
     session_factory: async_sessionmaker[AsyncSession],
     client: TmsClient,
     orchestrator: Orchestrator,
+    poller: NdrFeedPoller | None = None,
 ) -> int:
-    """Poll all open NDR pages once, ingest new shipments, and start conversations.
+    """Read a few feed pages, then open conversations for the newest unseen NDRs.
 
-    Returns the count of newly ingested NDR shipments (deduping prior polls and webhooks).
-    Each event executes in its own session so a single bad row never rolls back the batch.
+    Opens at most ``MAX_NEW_CONVERSATIONS_PER_CYCLE``, and none beyond
+    ``MAX_OPEN_CONVERSATIONS``. NDRs over the cap stay in ``poller.held`` with no shipment
+    row, so a later cycle can still open them. Returns the number of conversations opened.
+    Each event runs in its own session so one bad row never rolls back the others.
     """
     started = time.perf_counter()
+    settings = orchestrator.settings
     tms_key_hash = client.tms_key_hash
     tms_api_key = getattr(client, "_api_key", None) or None
-    encryption_key = orchestrator.settings.DATA_ENCRYPTION_KEY
+    poller = poller or build_feed_poller(client, settings)
 
-    events = await client.list_open_ndrs(per_page=50)
+    async def known_ids(events: list[TmsNdrEvent]) -> set[str]:
+        return await _known_ndr_ids(session_factory, tms_key_hash, events)
+
+    pages_read = 0
+    try:
+        pages_read = await poller.read_cycle(known_ids)
+    except TmsError as exc:
+        # NDRs already held can still be opened while the feed is down.
+        logger.warning(
+            "worker_poll_tms_error tms_key_hash=%s error_type=%s status_code=%s",
+            tms_key_hash,
+            type(exc).__name__,
+            exc.status_code,
+        )
+
+    async with session_factory() as session:
+        open_count = await count_open_conversations(session, tms_key_hash)
+    slots = max(
+        0,
+        min(
+            settings.MAX_NEW_CONVERSATIONS_PER_CYCLE,
+            settings.MAX_OPEN_CONVERSATIONS - open_count,
+        ),
+    )
+
     ingested_count = 0
     error_count = 0
-
-    for event in events:
+    for event in poller.newest_first():
+        if ingested_count + error_count >= slots:
+            break
         async with session_factory() as session:
             try:
                 shipment, created = await ingest_shipment_from_ndr(
@@ -64,11 +112,12 @@ async def poll_once(
                     event,
                     tms_key_hash,
                     source="poll",
-                    encryption_key=encryption_key,
+                    encryption_key=settings.DATA_ENCRYPTION_KEY,
                     tms_api_key=tms_api_key,
                 )
                 if not created:
                     await session.commit()
+                    poller.release(event.ndr_id)
                     continue
 
                 await session.flush()
@@ -78,9 +127,11 @@ async def poll_once(
                     channel="whatsapp_web",
                     is_eval=False,
                 )
+                poller.release(event.ndr_id)
                 ingested_count += 1
             except Exception as exc:
                 await session.rollback()
+                poller.record_failure(event.ndr_id)
                 error_count += 1
                 logger.warning(
                     "worker_poll_event_error tms_key_hash=%s awb=%s ndr_id=%s error_type=%s",
@@ -92,10 +143,14 @@ async def poll_once(
 
     duration_ms = round((time.perf_counter() - started) * 1000, 1)
     logger.info(
-        "worker_poll_completed tms_key_hash=%s fetched_count=%d ingested_count=%d error_count=%d duration_ms=%s",
+        "worker_poll_completed tms_key_hash=%s pages_read=%d ingested_count=%d held_back=%d open_before=%d open_cap=%d cycle_cap=%d error_count=%d duration_ms=%s",
         tms_key_hash,
-        len(events),
+        pages_read,
         ingested_count,
+        len(poller.held),
+        open_count,
+        settings.MAX_OPEN_CONVERSATIONS,
+        settings.MAX_NEW_CONVERSATIONS_PER_CYCLE,
         error_count,
         duration_ms,
     )
@@ -294,9 +349,13 @@ async def main() -> None:
             pass
 
     client: TmsClient | None = None
+    poller: NdrFeedPoller | None = None
     tms_api_key = settings.TMS_API_KEY.strip()
     if tms_api_key:
         client = TmsClient(settings.TMS_BASE_URL, tms_api_key, rate_limiter)
+        poller = build_feed_poller(
+            client, settings, wait=lambda seconds: _wait_for_shutdown(stop_event, seconds)
+        )
     else:
         logger.warning("worker_polling_disabled reason=tms_api_key_unset")
 
@@ -310,16 +369,10 @@ async def main() -> None:
 
     try:
         while not stop_event.is_set():
+            cycle_started = time.monotonic()
             if client is not None:
                 try:
-                    await poll_once(session_factory, client, orchestrator)
-                except TmsError as exc:
-                    logger.warning(
-                        "worker_poll_tms_error tms_key_hash=%s error_type=%s status_code=%s",
-                        client.tms_key_hash,
-                        type(exc).__name__,
-                        exc.status_code,
-                    )
+                    await poll_once(session_factory, client, orchestrator, poller)
                 except Exception as exc:
                     logger.error(
                         "worker_poll_unexpected_error tms_key_hash=%s error_type=%s",
@@ -335,7 +388,9 @@ async def main() -> None:
                     type(exc).__name__,
                 )
 
-            if await _wait_for_shutdown(stop_event, interval_seconds):
+            # Paced page reads take part of the interval, so wait only for the rest.
+            remaining = max(1.0, interval_seconds - (time.monotonic() - cycle_started))
+            if await _wait_for_shutdown(stop_event, remaining):
                 break
     finally:
         if client is not None:

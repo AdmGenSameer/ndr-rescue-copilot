@@ -36,6 +36,9 @@ class Settings(BaseSettings):
     REMINDER_AFTER_SECONDS: int = 1800
     VOICE_AFTER_SECONDS: int = 3600
     POLL_INTERVAL_SECONDS: int = 30
+    POLL_FULL_SWEEP_SECONDS: int = 1800
+    MAX_NEW_CONVERSATIONS_PER_CYCLE: int = 10
+    MAX_OPEN_CONVERSATIONS: int = 200
 
     OPS_API_TOKEN: str = ""
     LOG_LEVEL: str = "INFO"

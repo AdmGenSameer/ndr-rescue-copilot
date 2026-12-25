@@ -66,15 +66,20 @@ class TmsContractError(TmsError):
     """A 2xx response whose body does not match the shape we expect from the TMS."""
 
 
+def _describe_problems(exc: ValidationError) -> str:
+    """List field locations and error types only, because values may be PII."""
+    return ", ".join(
+        f"{'.'.join(str(part) for part in err['loc'])}: {err['type']}"
+        for err in exc.errors(include_input=False, include_context=False)[:5]
+    )
+
+
 def _parse_response(model: type[_ModelT], data: dict[str, Any], path: str) -> _ModelT:
-    """Validate a TMS body, reporting only field locations because values may be PII."""
+    """Validate a TMS body, raising ``TmsContractError`` when the shape is wrong."""
     try:
         return model.model_validate(data)
     except ValidationError as exc:
-        problems = ", ".join(
-            f"{'.'.join(str(part) for part in err['loc'])}: {err['type']}"
-            for err in exc.errors(include_input=False, include_context=False)[:5]
-        )
+        problems = _describe_problems(exc)
     logger.error("tms_response_shape_error path=%s problems=%s", path, problems)
     raise TmsContractError(
         f"TMS response from {path} did not match the expected shape ({problems})", path=path
@@ -424,6 +429,42 @@ class TmsClient:
             path=validated_path,
             attempts=max_attempts,
         )
+
+    async def list_ndr_page(self, page: int, per_page: int = 50) -> TmsNdrPage:
+        """Fetch one page of open NDRs, skipping malformed rows.
+
+        A page whose list is missing, or whose rows are all malformed, still raises
+        ``TmsContractError``: that is a changed contract, not one bad record.
+        """
+        if page <= 0 or per_page <= 0:
+            raise ValueError("page and per_page must be positive")
+
+        data, _, _ = await self._request_json(
+            "GET",
+            "/v1/ndr",
+            params={"status": "open", "page": page, "per_page": per_page},
+        )
+        rows = data.get("data")
+        if isinstance(rows, list):
+            valid: list[Any] = []
+            problems = ""
+            for row in rows:
+                try:
+                    TmsNdrEvent.model_validate(row)
+                except ValidationError as exc:
+                    problems = _describe_problems(exc)
+                else:
+                    valid.append(row)
+            if valid and len(valid) < len(rows):
+                logger.error(
+                    "tms_ndr_rows_skipped tms_key_hash=%s page=%d skipped=%d last_problems=%s",
+                    self.tms_key_hash,
+                    page,
+                    len(rows) - len(valid),
+                    problems,
+                )
+                data = {**data, "data": valid}
+        return _parse_response(TmsNdrPage, data, "/v1/ndr")
 
     async def list_open_ndrs(self, per_page: int = 50) -> list[TmsNdrEvent]:
         """Paginate through all open NDR events until ``next_page`` is ``None``."""
