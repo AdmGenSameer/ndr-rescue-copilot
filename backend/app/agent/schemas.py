@@ -33,7 +33,10 @@ class ReattemptProposal(BaseModel):
     )
     date: str | None = Field(
         default=None,
-        description="Explicit calendar date in YYYY-MM-DD (IST) if provided by the customer. Null otherwise.",
+        description=(
+            "Calendar date in YYYY-MM-DD (IST) of the day the customer asked for, even if it is a "
+            "Sunday or out of range. Null if they named no day."
+        ),
     )
     slot: SlotName | None = Field(
         default=None,
