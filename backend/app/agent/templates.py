@@ -531,6 +531,91 @@ TEMPLATES: dict[str, dict[Language, str]] = {
         Language.HI: "जी ठीक है — आपके अनुरोध पर ऑर्डर {awb} के लिए रिटर्न (RTO) दर्ज कर दिया गया है। जानकारी देने के लिए धन्यवाद।",
         Language.TA: "சரி — உங்கள் விருப்பப்படி ஆர்டர் {awb} திருப்பி அனுப்ப (RTO) பதிவு செய்யப்பட்டது. தெரிவித்தமைக்கு நன்றி.",
     },
+    # What stands now. No questions here: the customer's next "yes" would seem to answer them.
+    "standing_reattempt": {
+        Language.EN: (
+            "Your delivery for order {awb} is booked for {date}{slot_clause}. If you need another "
+            "day or time, just tell me here."
+        ),
+        Language.HINGLISH: (
+            "Aapke order {awb} ki delivery {date}{slot_clause} ke liye pakki hai ji. Koi aur din ya "
+            "time chahiye toh yahin bata dein."
+        ),
+        Language.HI: (
+            "आपके ऑर्डर {awb} की डिलीवरी {date}{slot_clause} के लिए पक्की है जी। कोई और दिन या समय "
+            "चाहिए तो यहीं बता दें।"
+        ),
+        Language.TA: (
+            "உங்கள் ஆர்டர் {awb} டெலிவரி {date}{slot_clause} அன்று பதிவாகியுள்ளது. வேறு நாள் அல்லது "
+            "நேரம் வேண்டுமென்றால் இங்கேயே சொல்லுங்கள்."
+        ),
+    },
+    "standing_address_update": {
+        Language.EN: (
+            "The new address for order {awb} is saved. If you'd like a particular day and time for "
+            "the delivery, just tell me here."
+        ),
+        Language.HINGLISH: (
+            "Order {awb} ka naya address save ho chuka hai ji. Delivery ke liye koi khaas din aur "
+            "time chahiye toh yahin bata dein."
+        ),
+        Language.HI: (
+            "ऑर्डर {awb} का नया पता सेव हो चुका है जी। डिलीवरी के लिए कोई खास दिन और समय चाहिए तो "
+            "यहीं बता दें।"
+        ),
+        Language.TA: (
+            "ஆர்டர் {awb} க்கான புதிய முகவரி சேமிக்கப்பட்டுள்ளது. டெலிவரிக்கு குறிப்பிட்ட நாள், நேரம் "
+            "வேண்டுமென்றால் இங்கேயே சொல்லுங்கள்."
+        ),
+    },
+    "standing_prepaid": {
+        Language.EN: (
+            "Order {awb} is switched to online payment, and the courier system sends the payment "
+            "link. If you'd like a particular delivery day and time, just tell me here."
+        ),
+        Language.HINGLISH: (
+            "Order {awb} online payment par ho chuka hai ji, payment link courier ki taraf se aata "
+            "hai. Delivery ke liye koi khaas din aur time chahiye toh yahin bata dein."
+        ),
+        Language.HI: (
+            "ऑर्डर {awb} ऑनलाइन भुगतान पर हो चुका है जी, भुगतान लिंक कूरियर की ओर से आता है। डिलीवरी "
+            "के लिए कोई खास दिन और समय चाहिए तो यहीं बता दें।"
+        ),
+        Language.TA: (
+            "ஆர்டர் {awb} ஆன்லைன் கட்டணத்திற்கு மாற்றப்பட்டுள்ளது, கட்டண இணைப்பை கூரியர் அமைப்பு "
+            "அனுப்பும். டெலிவரிக்கு குறிப்பிட்ட நாள், நேரம் வேண்டுமென்றால் இங்கேயே சொல்லுங்கள்."
+        ),
+    },
+    "standing_rto": {
+        Language.EN: (
+            "The return for order {awb} is recorded. If you'd rather keep the order, just tell me "
+            "here and I'll pass it to our team."
+        ),
+        Language.HINGLISH: (
+            "Order {awb} ka return register ho chuka hai ji. Agar aap order rakhna chahte hain toh "
+            "yahin bata dein, main humari team ko bhej doonga."
+        ),
+        Language.HI: (
+            "ऑर्डर {awb} का रिटर्न दर्ज हो चुका है जी। अगर आप ऑर्डर रखना चाहते हैं तो यहीं बता दें, मैं "
+            "हमारी टीम को भेज दूँगा।"
+        ),
+        Language.TA: (
+            "ஆர்டர் {awb} திருப்பி அனுப்புதல் பதிவாகியுள்ளது. ஆர்டரை வைத்துக்கொள்ள விரும்பினால் இங்கேயே "
+            "சொல்லுங்கள், எங்கள் குழுவிடம் தெரிவிக்கிறேன்."
+        ),
+    },
+    "followup_ack": {
+        Language.EN: "Thank you! If you need anything else for this order, just message me here.",
+        Language.HINGLISH: "Shukriya ji! Is order ke liye kuch aur chahiye ho toh yahin message kar dein.",
+        Language.HI: "धन्यवाद जी! इस ऑर्डर के लिए कुछ और चाहिए हो तो यहीं संदेश भेज दें।",
+        Language.TA: "நன்றி! இந்த ஆர்டருக்கு வேறு ஏதாவது வேண்டுமென்றால் இங்கேயே செய்தி அனுப்புங்கள்.",
+    },
+    "followup_unchanged": {
+        Language.EN: "No problem, I haven't changed anything.",
+        Language.HINGLISH: "Koi baat nahi ji, maine kuch nahi badla hai.",
+        Language.HI: "कोई बात नहीं जी, मैंने कुछ नहीं बदला है।",
+        Language.TA: "பரவாயில்லை, நான் எதையும் மாற்றவில்லை.",
+    },
     "return_change_handoff": {
         Language.EN: (
             "Order {awb} is already being returned, so I can't change it from here. I've passed "

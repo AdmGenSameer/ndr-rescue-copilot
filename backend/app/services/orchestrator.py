@@ -24,6 +24,7 @@ from app.agent import (
     mentions_perk,
     detect_language,
     initial_language_for_shipment,
+    is_acknowledgement,
     is_valid_pincode_format,
     opener_key_for_reason,
     output_claims_completed_action,
@@ -79,12 +80,21 @@ _SKIP_SILENCE_STATES = _TERMINAL_STATES | frozenset(
         ConversationState.VOICE_ESCALATED.value,
     }
 )
-_POST_RESOLUTION_STATES = frozenset(
+# A person has the chat, or it was closed over abuse: only a STOP is acted on.
+_STOP_ONLY_STATES = frozenset(
+    {
+        ConversationState.HUMAN_TAKEOVER.value,
+        ConversationState.CLOSED_POLITE.value,
+    }
+)
+_SETTLED_STATES = frozenset(
     {
         ConversationState.RESOLVED.value,
-        ConversationState.CLOSED_POLITE.value,
         ConversationState.RTO_CONFIRMED.value,
     }
+)
+_RETURN_CHANGE_INTENTS = frozenset(
+    {"propose_reattempt", "propose_address_update", "propose_prepaid", "reject_pending"}
 )
 _ADDRESS_CONTINUATION_RE = re.compile(
     r"(?i)(?:(?<![\u0900-\u097F\u0B80-\u0BFFa-zA-Z0-9])(?:"
@@ -142,6 +152,21 @@ _ASK_SLOT_TEXT: dict[Language, str] = {
 
 
 @dataclass(frozen=True)
+class _StandingOrder:
+    """What this conversation has already written to the TMS."""
+
+    action: str
+    # Date and slot of the booking that stands, whichever conversation or channel made it.
+    booked: tuple[str, str] | None = None
+
+    @property
+    def state(self) -> str:
+        if self.action == "rto":
+            return ConversationState.RTO_CONFIRMED.value
+        return ConversationState.RESOLVED.value
+
+
+@dataclass(frozen=True)
 class _TurnSnapshot:
     conv_id: UUID
     shipment_id: UUID
@@ -170,6 +195,7 @@ class _TurnSnapshot:
     raw_addr: str
     recent_history: list[dict[str, str]]
     body_masked: str
+    standing: _StandingOrder | None = None
 
 
 @dataclass
@@ -243,15 +269,16 @@ def _extract_address_partial(pending: dict[str, Any] | None) -> dict[str, Any] |
     return None
 
 
-def _held_reattempt(
-    state: str, pending: dict[str, Any] | None
-) -> tuple[str | None, str | None]:
-    """Return the ``(date, slot)`` already given for a re-attempt that isn't written yet."""
+def _held_reattempt(snap: _TurnSnapshot) -> tuple[str | None, str | None]:
+    """Return the ``(date, slot)`` a new request changes: the open one, else the booked one."""
+    pending = snap.pending_action
     if isinstance(pending, dict) and (
         pending.get("action") == "reattempt_partial"
-        or (pending.get("action") == "reattempt" and _is_confirmable_pending(state, pending))
+        or (pending.get("action") == "reattempt" and _is_confirmable_pending(snap.state, pending))
     ):
         return pending.get("date"), pending.get("slot")
+    if snap.standing is not None and snap.standing.booked is not None:
+        return snap.standing.booked
     return None, None
 
 
@@ -489,6 +516,79 @@ def _state_after_side_reply(snap: _TurnSnapshot) -> str | None:
     return ConversationState.AWAITING_REPLY.value
 
 
+def _standing_text(snap: _TurnSnapshot, language: Language) -> str:
+    """Say what is written for this order."""
+    assert snap.standing is not None
+    if snap.standing.action != "rto" and snap.standing.booked is not None:
+        date, slot = snap.standing.booked
+        return render_template("standing_reattempt", language, awb=snap.awb, date=date, slot=slot)
+    if snap.standing.action == "reattempt":
+        return render_template("followup_ack", language)
+    return render_template(f"standing_{snap.standing.action}", language, awb=snap.awb)
+
+
+def _standing_outcome(
+    snap: _TurnSnapshot, language: Language, reply: str | None = None, **changes: Any
+) -> _TurnOutcome:
+    """Answer from what is written, never with model text, which could get the booking wrong."""
+    reply = reply or _standing_text(snap, language)
+    return _TurnOutcome(
+        reply_text=reply,
+        reply_masked=reply,
+        new_state=_state_after_side_reply(snap),
+        language=language,
+        **changes,
+    )
+
+
+def _settle(snap: _TurnSnapshot, outcome: _TurnOutcome) -> None:
+    """Put a conversation with a written order back in its settled state once nothing is open."""
+    if snap.standing is None:
+        return
+    if outcome.new_state == ConversationState.CLOSED_POLITE.value:
+        # An insult after a rescue must not erase it, nor cut the customer off.
+        outcome.new_state = snap.standing.state
+        outcome.final_action = None
+        outcome.set_resolved = False
+        return
+    unchanged = outcome.pending_action == "__UNCHANGED__"
+    still_open = snap.pending_action if unchanged else outcome.pending_action
+    if (outcome.new_state or snap.state) == ConversationState.AWAITING_REPLY.value and not still_open:
+        outcome.new_state = snap.standing.state
+
+
+def _summarize_standing(standing: _StandingOrder | None) -> str | None:
+    if standing is None:
+        return None
+    if standing.action == "rto":
+        return "return to origin (RTO) recorded"
+    done = [] if standing.action == "reattempt" else [f"{standing.action} saved"]
+    if standing.booked is not None:
+        done.append(f"re-attempt booked for {standing.booked[0]} ({standing.booked[1]})")
+    return ", ".join(done) or None
+
+
+def _cancelled_outcome(
+    snap: _TurnSnapshot,
+    language: Language,
+    events: list[tuple[TimelineActor, str, dict[str, Any]]] | None = None,
+) -> _TurnOutcome:
+    """Drop the open proposal after a "no"; what was written before it still stands."""
+    if snap.standing is None:
+        reply = _CONFIRM_CANCELLED_TEXT[language]
+    else:
+        unchanged = render_template("followup_unchanged", language)
+        reply = f"{unchanged} {_standing_text(snap, language)}"
+    return _TurnOutcome(
+        reply_text=reply,
+        reply_masked=reply,
+        new_state=ConversationState.AWAITING_REPLY.value,
+        pending_action=None,
+        language=language,
+        timeline_events=events or [],
+    )
+
+
 def _nothing_done_outcome(snap: _TurnSnapshot, language: Language, kind: str) -> _TurnOutcome:
     """Replace model text that would suggest an action that never happened."""
     reply = render_template("nothing_changed_yet", language, awb=snap.awb)
@@ -623,7 +723,7 @@ def _reattempt_outcome(
         "today": today_ist.isoformat(),
         "max_date": (today_ist + timedelta(days=MAX_REATTEMPT_DAYS)).isoformat(),
     }
-    held_date, held_slot = _held_reattempt(snap.state, snap.pending_action)
+    held_date, held_slot = _held_reattempt(snap)
     valid_slot = validate_slot(slot) or validate_slot(held_slot)
     target_date, err = resolve_reattempt_date(day_offset, explicit_date, now_utc=now)
     if err == "missing_date" and held_date:
@@ -692,6 +792,17 @@ def _reattempt_outcome(
                 "date": target_date.isoformat(),
                 "slot": None,
             },
+            language=language,
+            refuse_perk_first=perk_asked,
+        )
+
+    if snap.standing is not None and snap.standing.booked == (target_date.isoformat(), valid_slot):
+        reply = _standing_text(snap, language)
+        return _TurnOutcome(
+            reply_text=reply,
+            reply_masked=reply,
+            new_state=ConversationState.AWAITING_REPLY.value,
+            pending_action=None,
             language=language,
             refuse_perk_first=perk_asked,
         )
@@ -978,11 +1089,13 @@ class Orchestrator:
             )
         )
         reply = render_template("opt_out_confirm", snap.language)
+        # The desk still has to settle a write whose outcome is unknown.
+        to_reconcile = (snap.pending_action or {}).get("action") == "ops_reconcile"
         return _TurnOutcome(
             reply_text=reply,
             reply_masked=reply,
             new_state=ConversationState.OPTED_OUT.value,
-            pending_action=None,
+            pending_action="__UNCHANGED__" if to_reconcile else None,
             final_action=ActionType.OPT_OUT.value,
             set_opted_out=True,
             set_resolved=True,
@@ -1417,6 +1530,18 @@ class Orchestrator:
             language=snap.language,
         )
 
+    async def _standing_order(
+        self, session: AsyncSession, conv: Conversation, shipment: Shipment
+    ) -> _StandingOrder | None:
+        if conv.final_action not in _CONFIRMABLE_ACTIONS:
+            return None
+        booked = None
+        plans = await successful_writes(session, shipment, "reattempt", "rto")
+        if plans and plans[-1].action == "reattempt":
+            payload = plans[-1].request_payload
+            booked = (str(payload.get("date")), str(payload.get("slot")))
+        return _StandingOrder(action=conv.final_action, booked=booked)
+
     async def handle_customer_message(
         self,
         session: AsyncSession,
@@ -1533,16 +1658,17 @@ class Orchestrator:
         conv.last_customer_at = now
         conv.next_reminder_at = None
         conv.next_voice_at = None
+
+        guard = check_pre_llm_guards(text, lang)
+        standing = await self._standing_order(session, conv, shipment)
+        stop_only = conv.state in _STOP_ONLY_STATES or (
+            conv.state in _SETTLED_STATES and standing is None
+        )
         if conv.state == ConversationState.HUMAN_TAKEOVER.value:
             conv.language = lang.value
+        if stop_only and (guard is None or guard.kind != GuardKind.OPT_OUT):
             await session.commit()
             return []
-
-        if conv.state in _POST_RESOLUTION_STATES:
-            pre_guard = check_pre_llm_guards(text, lang)
-            if pre_guard is None or pre_guard.kind != GuardKind.OPT_OUT:
-                await session.commit()
-                return []
 
         conv.language = lang.value
 
@@ -1574,12 +1700,12 @@ class Orchestrator:
             raw_addr=raw_addr,
             recent_history=recent_history,
             body_masked=body_masked,
+            standing=standing,
         )
         # Release conversation row lock strictly before any external HTTP or LLM call.
         await session.commit()
 
         # --- Phase 2: Precedence pipeline (outside DB row locks) ---
-        guard = check_pre_llm_guards(text, snap.language)
         perk_asked = guard is not None and guard.kind == GuardKind.NO_PROMISE_PROBE
         unchecked = _unchecked_address(snap.pending_action)
         outcome: _TurnOutcome | None = None
@@ -1635,14 +1761,10 @@ class Orchestrator:
                 or _is_reattempt_partial(snap.pending_action)
                 or unchecked is not None
             ):
-                reply = _CONFIRM_CANCELLED_TEXT[snap.language]
-                outcome = _TurnOutcome(
-                    reply_text=reply,
-                    reply_masked=reply,
-                    new_state=ConversationState.AWAITING_REPLY.value,
-                    pending_action=None,
-                    language=snap.language,
-                    timeline_events=[
+                outcome = _cancelled_outcome(
+                    snap,
+                    snap.language,
+                    [
                         (
                             TimelineActor.SYSTEM,
                             "guard_triggered",
@@ -1651,10 +1773,19 @@ class Orchestrator:
                     ],
                 )
 
+        if outcome is None and snap.standing is not None and not snap.pending_action:
+            if is_acknowledgement(text):
+                ack = render_template("followup_ack", snap.language)
+                outcome = _standing_outcome(snap, snap.language, ack)
+            elif guard is not None and guard.kind == GuardKind.CONFIRM_NO:
+                outcome = _standing_outcome(snap, snap.language)
+            elif snap.standing.action == "rto" and parsed.has_address_intent:
+                outcome = _return_change_outcome(snap, snap.language, "address_update")
+
         if guard is None:
             # "Evening" as a whole message can only complete or change the open request.
             slot = slot_only_reply(text)
-            held_date, held_slot = _held_reattempt(snap.state, snap.pending_action)
+            held_date, held_slot = _held_reattempt(snap)
             if slot and held_date and slot != held_slot:
                 outcome = _reattempt_outcome(snap, snap.language, now=now, slot=slot)
 
@@ -1674,6 +1805,7 @@ class Orchestrator:
 
         if perk_asked or outcome.refuse_perk_first:
             _prefix_perk_refusal(outcome, snap.language)
+        _settle(snap, outcome)
 
         # --- Phase 3: Re-lock row, re-check race conditions, persist outcome & cost ---
         return await self._commit_outcome(session, snap, outcome, now=now)
@@ -1708,6 +1840,7 @@ class Orchestrator:
             today_weekday_ist=today_ist_dt.strftime("%A"),
             pending_action_summary=_summarize_pending_for_llm(snap.pending_action),
             held_delivery_request=_summarize_held_request(snap.pending_action),
+            completed_action=_summarize_standing(snap.standing),
             recent_history=snap.recent_history,
             latest_customer_message_masked=snap.body_masked,
         )
@@ -1812,6 +1945,11 @@ class Orchestrator:
                 _no_promise_outcome(snap, active_lang, {"kind": "llm_no_promise_refusal"})
             )
 
+        if snap.standing is not None and snap.standing.action == "rto":
+            if intent in _RETURN_CHANGE_INTENTS:
+                return _with_usage(_return_change_outcome(snap, active_lang, intent))
+            return _with_usage(_standing_outcome(snap, active_lang))
+
         if intent == "confirm_pending" and _changes_open_reattempt(snap, output.reattempt, now):
             # "Yes, but in the evening" labelled as a yes must not book the old slot.
             intent = "propose_reattempt"
@@ -1839,16 +1977,7 @@ class Orchestrator:
             or _is_reattempt_partial(snap.pending_action)
             or unchecked is not None
         ):
-            reply = _CONFIRM_CANCELLED_TEXT[active_lang]
-            return _with_usage(
-                _TurnOutcome(
-                    reply_text=reply,
-                    reply_masked=reply,
-                    new_state=ConversationState.AWAITING_REPLY.value,
-                    pending_action=None,
-                    language=active_lang,
-                )
-            )
+            return _with_usage(_cancelled_outcome(snap, active_lang))
 
         if intent == "propose_reattempt":
             return _with_usage(
@@ -1957,6 +2086,11 @@ class Orchestrator:
                 )
             )
 
+        if snap.standing is not None:
+            return _with_usage(
+                _repeat_open_question(snap, active_lang, _standing_outcome(snap, active_lang))
+            )
+
         if intent == "off_topic_redirect":
             reply = render_template("redirect", active_lang, awb=snap.awb)
             outcome = _TurnOutcome(reply_text=reply, reply_masked=reply, language=active_lang)
@@ -2034,7 +2168,8 @@ class Orchestrator:
         elif (
             conv.opted_out
             or conv.state == ConversationState.HUMAN_TAKEOVER.value
-            or conv.state in _TERMINAL_STATES
+            # A chat that was already settled when this turn began may be reopened by it.
+            or (conv.state in _TERMINAL_STATES and conv.state != snap.state)
         ):
             await session.commit()
             return []
@@ -2050,9 +2185,10 @@ class Orchestrator:
         if outcome.set_opted_out:
             conv.opted_out = True
         if outcome.set_resolved:
-            conv.resolved_at = now
+            conv.resolved_at = conv.resolved_at or now
 
-        if conv.state in _SKIP_SILENCE_STATES:
+        # An unanswered question about changing a booking isn't worth a reminder or a call.
+        if conv.state in _SKIP_SILENCE_STATES or snap.standing is not None:
             conv.next_reminder_at = None
             conv.next_voice_at = None
         elif (not conv.is_eval) and conv.reminder_count == 0:

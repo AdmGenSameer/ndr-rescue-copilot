@@ -76,7 +76,10 @@ def test_only_the_success_templates_claim_a_completed_action(key: str) -> None:
     for text in TEMPLATES[key].values():
         if key.startswith("write_succeeded"):
             assert output_claims_completed_action(text), text
-        elif key not in ("opt_out_confirm", "write_pending_reconcile"):
+        # standing_* is only rendered from a write that succeeded (see _standing_text).
+        elif key not in ("opt_out_confirm", "write_pending_reconcile") and not key.startswith(
+            "standing_"
+        ):
             assert not output_claims_completed_action(text), text
 
 

@@ -513,6 +513,14 @@ def _is_plain_yes(normalized: str) -> bool:
     return True in states[-1]
 
 
+def is_acknowledgement(text: str) -> bool:
+    """Return True if the message is only thanks, politeness or a plain yes."""
+    normalized = _normalize_for_exact_confirm(text)
+    if normalized in _CONFIRM_FILLERS or _is_plain_yes(normalized):
+        return True
+    return bool(normalized) and all(word in _CONFIRM_FILLERS for word in normalized.split())
+
+
 _SLOT_WORDS: dict[str, str] = {
     **dict.fromkeys(("morning", "subah", "सुबह", "காலை", "காலையில்"), "morning"),
     **dict.fromkeys(

@@ -121,5 +121,7 @@ class MaskedTurnContext(BaseModel):
     pending_action_summary: str | None = None
     # A date or slot already given for a re-attempt that isn't complete enough to confirm.
     held_delivery_request: str | None = None
+    # Already written to the TMS, so a request about it is a change and not a first proposal.
+    completed_action: str | None = None
     recent_history: list[dict[str, str]] = Field(default_factory=list)
     latest_customer_message_masked: str

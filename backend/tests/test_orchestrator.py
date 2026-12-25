@@ -1027,7 +1027,7 @@ async def test_function_model_prompt_never_contains_raw_pii_or_addresses(
         await http_client.aclose()
 
 
-async def test_followup_after_closed_polite_and_resolved_does_not_reopen_or_call_llm(
+async def test_followup_after_closed_polite_is_silent_and_after_resolved_keeps_the_booking(
     db_session: AsyncSession,
 ) -> None:
     fake = FakeTmsServer()
@@ -1039,7 +1039,7 @@ async def test_followup_after_closed_polite_and_resolved_does_not_reopen_or_call
     tms_client, http_client = _make_tms_client(db_session, fake, api_key)
 
     def _fail_if_called(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
-        raise AssertionError("LLM must not run on CLOSED_POLITE / RESOLVED / RTO_CONFIRMED")
+        raise AssertionError("LLM must not run here")
 
     no_llm = FunctionModel(_fail_if_called, model_name="blocked")
     try:
@@ -1078,7 +1078,7 @@ async def test_followup_after_closed_polite_and_resolved_does_not_reopen_or_call
         ).scalars().all()
         assert len(inbound_c1) == 2
 
-        # 2. RESOLVED: non-STOP follow-up does NOT reopen or call LLM; STOP still opts out!
+        # 2. RESOLVED: a question is answered from the booking and leaves it alone; STOP still opts out!
         awb2 = f"AWB-{uuid4().hex[:8].upper()}"
         s2 = await _seed_shipment_and_tms(
             db_session, fake, api_key=api_key, awb=awb2, brand_name=f"Brand-{awb1}", customer_phone="9876501002"
@@ -1105,12 +1105,21 @@ async def test_followup_after_closed_polite_and_resolved_does_not_reopen_or_call
         assert c2.state == ConversationState.RESOLVED.value
         orig_resolved_at_2 = c2.resolved_at
 
-        assert (
-            await orch.handle_customer_message(
-                db_session, c2.id, "Wait when will it arrive?", tms_client, model_override=no_llm
-            )
-            == []
+        question = _function_model_returning(
+            {
+                "reply_text": "It arrives today",
+                "detected_language": "en",
+                "intent": "clarify",
+                "reattempt": {},
+                "address": {},
+                "rto_reason": None,
+                "needs_confirmation": False,
+            }
         )
+        answer = await orch.handle_customer_message(
+            db_session, c2.id, "Wait when will it arrive?", tms_client, model_override=question
+        )
+        assert len(answer) == 1 and "2026-12-26" in answer[0] and "today" not in answer[0]
         await db_session.refresh(c2)
         assert c2.state == ConversationState.RESOLVED.value
         assert c2.final_action == "reattempt"
