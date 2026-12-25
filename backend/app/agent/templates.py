@@ -188,6 +188,13 @@ TEMPLATES: dict[str, dict[Language, str]] = {
             "மீண்டும் டெலிவரி, முகவரி மாற்றம், ஆன்லைன் கட்டணம் அல்லது திருப்பி அனுப்புதல் பற்றித் தெரிவிக்கவும்."
         ),
     },
+    # Followed by the question that is still open.
+    "reminder_open_question": {
+        Language.EN: "Just checking in on your {brand_label} order ({awb}), whenever you get a moment.",
+        Language.HINGLISH: "Aapke {brand_label} order ({awb}) ke liye bas ek chhota sa reminder ji.",
+        Language.HI: "आपके {brand_label} ऑर्डर ({awb}) के लिए बस एक छोटा-सा रिमाइंडर जी।",
+        Language.TA: "உங்கள் {brand_label} ஆர்டர் ({awb}) குறித்த ஒரு சிறிய நினைவூட்டல்.",
+    },
     "opt_out_confirm": {
         Language.EN: "Got it — you're opted out, and we won't message you further about this shipment. Wishing you a good day!",
         Language.HINGLISH: "Bilkul ji, maine aapko opt-out kar diya hai. Ab is shipment ke liye aapko aur messages nahi aayenge. Apna khayal rakhein!",

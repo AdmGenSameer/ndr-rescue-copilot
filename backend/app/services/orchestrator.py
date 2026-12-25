@@ -44,6 +44,7 @@ from app.core.crypto import decrypt_secret
 from app.core.logging import scrub_pii
 from app.models.schema import (
     ActionType,
+    BrandConfig,
     Conversation,
     ConversationState,
     Language,
@@ -77,6 +78,14 @@ _TERMINAL_STATES = frozenset(
 _SKIP_SILENCE_STATES = _TERMINAL_STATES | frozenset(
     {
         ConversationState.HUMAN_TAKEOVER.value,
+        ConversationState.VOICE_ESCALATED.value,
+    }
+)
+# The reminder repeats the open question, so it can still be answered after the silence steps.
+_CONFIRMABLE_STATES = frozenset(
+    {
+        ConversationState.AWAITING_CONFIRMATION.value,
+        ConversationState.REMINDER_SENT.value,
         ConversationState.VOICE_ESCALATED.value,
     }
 )
@@ -255,9 +264,53 @@ def _decrypt_shipment_pii(shipment: Shipment, encryption_key: str) -> tuple[str,
     return raw_name, raw_addr
 
 
+def _build_snapshot(
+    conv: Conversation,
+    shipment: Shipment,
+    brand: BrandConfig,
+    *,
+    language: Language,
+    raw_name: str,
+    raw_addr: str,
+    recent_history: list[dict[str, str]] | None = None,
+    body_masked: str = "",
+    standing: _StandingOrder | None = None,
+) -> _TurnSnapshot:
+    return _TurnSnapshot(
+        conv_id=conv.id,
+        shipment_id=shipment.id,
+        tms_key_hash=shipment.tms_key_hash,
+        awb=shipment.awb,
+        ndr_id=shipment.ndr_id,
+        brand_name=shipment.brand_name,
+        brand_tone=brand.tone,
+        allowed_actions=list(brand.allowed_actions or []),
+        escalation_contact=brand.escalation_contact,
+        reason_code=shipment.reason_code,
+        attempt_no=shipment.attempt_no,
+        payment_mode=shipment.payment_mode,
+        cod_amount=str(shipment.cod_amount) if shipment.cod_amount is not None else None,
+        city=shipment.city,
+        pincode=shipment.pincode,
+        state=conv.state,
+        language=language,
+        pending_action=deepcopy(conv.pending_action),
+        opted_out=conv.opted_out,
+        customer_phone_hash=shipment.customer_phone_hash,
+        is_eval=conv.is_eval,
+        channel=conv.channel,
+        msg_channel=_message_channel_for(conv.channel),
+        raw_name=raw_name,
+        raw_addr=raw_addr,
+        recent_history=recent_history or [],
+        body_masked=body_masked,
+        standing=standing,
+    )
+
+
 def _is_confirmable_pending(state: str, pending: dict[str, Any] | None) -> bool:
     return (
-        state == ConversationState.AWAITING_CONFIRMATION.value
+        state in _CONFIRMABLE_STATES
         and isinstance(pending, dict)
         and pending.get("action") in _CONFIRMABLE_ACTIONS
     )
@@ -509,10 +562,10 @@ def _needs_attention(payload: dict[str, Any]) -> tuple[TimelineActor, str, dict[
     return TimelineActor.SYSTEM, "needs_attention", payload
 
 
-def _state_after_side_reply(snap: _TurnSnapshot) -> str | None:
+def _state_after_side_reply(snap: _TurnSnapshot) -> str:
     """Keep an open confirmation open; otherwise the conversation waits for a reply."""
-    if snap.state == ConversationState.AWAITING_CONFIRMATION.value:
-        return None
+    if _is_confirmable_pending(snap.state, snap.pending_action):
+        return ConversationState.AWAITING_CONFIRMATION.value
     return ConversationState.AWAITING_REPLY.value
 
 
@@ -616,6 +669,7 @@ def _no_promise_outcome(
         return _TurnOutcome(
             reply_text=reply,
             reply_masked=masked,
+            new_state=_state_after_side_reply(snap),
             language=language,
             refuse_perk_first=True,
             timeline_events=events,
@@ -1672,30 +1726,11 @@ class Orchestrator:
 
         conv.language = lang.value
 
-        snap = _TurnSnapshot(
-            conv_id=conv.id,
-            shipment_id=shipment.id,
-            tms_key_hash=shipment.tms_key_hash,
-            awb=shipment.awb,
-            ndr_id=shipment.ndr_id,
-            brand_name=shipment.brand_name,
-            brand_tone=brand.tone,
-            allowed_actions=list(brand.allowed_actions or []),
-            escalation_contact=brand.escalation_contact,
-            reason_code=shipment.reason_code,
-            attempt_no=shipment.attempt_no,
-            payment_mode=shipment.payment_mode,
-            cod_amount=str(shipment.cod_amount) if shipment.cod_amount is not None else None,
-            city=shipment.city,
-            pincode=shipment.pincode,
-            state=conv.state,
+        snap = _build_snapshot(
+            conv,
+            shipment,
+            brand,
             language=lang,
-            pending_action=deepcopy(conv.pending_action) if conv.pending_action is not None else None,
-            opted_out=conv.opted_out,
-            customer_phone_hash=shipment.customer_phone_hash,
-            is_eval=conv.is_eval,
-            channel=conv.channel,
-            msg_channel=msg_channel,
             raw_name=raw_name,
             raw_addr=raw_addr,
             recent_history=recent_history,
@@ -2093,7 +2128,12 @@ class Orchestrator:
 
         if intent == "off_topic_redirect":
             reply = render_template("redirect", active_lang, awb=snap.awb)
-            outcome = _TurnOutcome(reply_text=reply, reply_masked=reply, language=active_lang)
+            outcome = _TurnOutcome(
+                reply_text=reply,
+                reply_masked=reply,
+                new_state=_state_after_side_reply(snap),
+                language=active_lang,
+            )
             return _with_usage(_repeat_open_question(snap, active_lang, outcome))
 
         if intent in ("confirm_pending", "reject_pending"):
@@ -2289,12 +2329,31 @@ class Orchestrator:
             return []
 
         lang = Language(conv.language)
-        reminder_text = render_template(
-            "reminder",
+        # A date that has passed can't be confirmed any more, so ask from scratch instead.
+        held_date = (conv.pending_action or {}).get("date")
+        if held_date and resolve_reattempt_date(None, held_date, now_utc=now)[1]:
+            conv.pending_action = None
+        raw_name, raw_addr = _decrypt_shipment_pii(shipment, self.settings.DATA_ENCRYPTION_KEY)
+        question = _open_question(
+            _build_snapshot(
+                conv,
+                shipment,
+                await get_brand_config(session, shipment.brand_name),
+                language=lang,
+                raw_name=raw_name,
+                raw_addr=raw_addr,
+            ),
+            lang,
+        )
+        reminder_text = reminder_masked = render_template(
+            "reminder_open_question" if question else "reminder",
             lang,
             brand_name=shipment.brand_name,
             awb=conv.awb,
         )
+        if question:
+            reminder_text = f"{reminder_text}\n\n{question[0]}"
+            reminder_masked = f"{reminder_masked}\n\n{question[1]}"
         conv.reminder_count = 1
         conv.state = ConversationState.REMINDER_SENT.value
         conv.last_agent_at = now
@@ -2309,7 +2368,7 @@ class Orchestrator:
                 direction="outbound",
                 channel=_message_channel_for(conv.channel),
                 body_raw=reminder_text,
-                body_masked=reminder_text,
+                body_masked=reminder_masked,
                 metadata_json={"template": "reminder", "reminder_count": 1},
             )
         )

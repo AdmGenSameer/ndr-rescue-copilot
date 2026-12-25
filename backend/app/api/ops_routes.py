@@ -447,6 +447,10 @@ async def release_conversation(
 
     conv.state = ConversationState.AWAITING_REPLY.value
     conv.taken_over_by = None
+    # The desk may have agreed something else meanwhile, so a "yes" must not reach an old
+    # proposal. A write with an unknown outcome stays visible until it is settled.
+    if (conv.pending_action or {}).get("action") != "ops_reconcile":
+        conv.pending_action = None
 
     session.add(
         TimelineEvent(
