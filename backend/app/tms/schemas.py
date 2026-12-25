@@ -128,7 +128,6 @@ class TmsShipment(BaseModel):
     item_summary: str | None = None
     opted_out: bool = False
     next_attempt: dict[str, Any] | None = None
-    scheduled_reattempt: dict[str, Any] | None = None
     timeline: list[dict[str, Any]] = Field(default_factory=list)
 
     @model_validator(mode="before")

@@ -51,18 +51,6 @@ _SAFE_RESULT_ENVELOPE_KEYS = frozenset(
     {"ok", "awb", "action", "status", "idempotency_key", "deduped"}
 )
 
-_ACTION_ALIASES: dict[str, frozenset[str]] = {
-    "reattempt": frozenset({"reattempt", "reattempt_scheduled"}),
-    "address_update": frozenset({"address_update", "address", "address_updated"}),
-    "address": frozenset({"address_update", "address", "address_updated"}),
-    "prepaid": frozenset({"prepaid", "payment_mode", "payment-mode", "payment_link_sent"}),
-    "payment_mode": frozenset({"prepaid", "payment_mode", "payment-mode", "payment_link_sent"}),
-    "payment-mode": frozenset({"prepaid", "payment_mode", "payment-mode", "payment_link_sent"}),
-    "rto": frozenset({"rto", "rto_confirmed"}),
-    "opt_out": frozenset({"opt_out", "opt-out", "opted_out"}),
-    "opt-out": frozenset({"opt_out", "opt-out", "opted_out"}),
-}
-
 
 class TmsWritePermanentError(TmsError):
     """Raised when a TMS write permanently fails (4xx) or ledger is FAILED_PERMANENT."""
@@ -160,142 +148,57 @@ def _mask_write_result_dict(result_dict: dict[str, Any]) -> dict[str, Any]:
     return masked
 
 
-def _canonical_action_aliases(action: str) -> frozenset[str]:
-    lowered = action.strip().lower()
-    if lowered in _ACTION_ALIASES:
-        return _ACTION_ALIASES[lowered]
-    return frozenset({lowered})
+def _same_text(expected: Any, actual: Any) -> bool:
+    return str(expected or "").strip() == str(actual or "").strip()
 
 
 def _reconcile_shipment_write(
     shipment: TmsShipment,
     action: str,
     payload: dict[str, Any],
-    idempotency_key: str,
 ) -> tuple[bool, dict[str, Any]]:
-    """Inspect remote shipment state/timeline to confirm whether a timed-out write landed."""
-    timeline_entries = [entry for entry in shipment.timeline if isinstance(entry, dict)]
-    timeline_tracks_keys = any(bool(entry.get("idempotency_key")) for entry in timeline_entries)
+    """Decide from CURRENT remote state whether a write with no response took effect.
 
-    # 1. Conclusive match: TMS echoed the exact Idempotency-Key in its timeline.
-    for entry in timeline_entries:
-        if entry.get("idempotency_key") == idempotency_key:
-            details = entry.get("details")
-            return True, dict(details) if isinstance(details, dict) else {}
+    The TMS never echoes an Idempotency-Key, and its timeline keeps superseded entries
+    (A -> B -> A), so a timeline match could confirm a booking that no longer stands.
+    Anything short of a full match stays unknown and goes to ops.
+    """
+    status = shipment.status.strip().upper()
 
-    aliases = _canonical_action_aliases(action)
-    lowered = action.strip().lower()
-    address_aliases = _canonical_action_aliases("address_update")
-    prior_other_address_key = any(
-        str(entry.get("action") or entry.get("type") or entry.get("event") or "")
-        .strip()
-        .lower()
-        in address_aliases
-        and entry.get("idempotency_key") not in (None, "", idempotency_key)
-        for entry in timeline_entries
-    )
-
-    # 2. Semantic timeline match (when an upstream TMS does not echo Idempotency-Key).
-    for entry in timeline_entries:
-        entry_key = entry.get("idempotency_key")
-        if entry_key not in (None, "", idempotency_key):
-            continue
-        event_name = str(
-            entry.get("action") or entry.get("type") or entry.get("event") or ""
-        ).strip().lower()
-        if event_name not in aliases:
-            continue
-        details = entry.get("details") if isinstance(entry.get("details"), dict) else entry
-        if lowered == "reattempt":
-            expected_date = payload.get("date")
-            expected_slot = payload.get("slot")
-            if expected_date and details.get("date") != expected_date:
-                continue
-            if expected_slot and details.get("slot") != expected_slot:
-                continue
-            return True, {"date": details.get("date"), "slot": details.get("slot")}
-        if lowered in {"address_update", "address"}:
-            expected_pin = payload.get("pincode")
-            expected_city = payload.get("city")
-            expected_line1 = payload.get("line1")
-            expected_landmark = payload.get("landmark")
-            entry_line1 = details.get("line1") or details.get("address_line1")
-            entry_landmark = details.get("landmark")
-            if expected_pin and details.get("pincode") != expected_pin:
-                continue
-            if expected_city and details.get("city") is not None and details.get("city") != expected_city:
-                continue
-            if expected_line1 is not None and entry_line1 is not None and entry_line1 != expected_line1:
-                continue
-            if expected_landmark is not None and entry_landmark is not None and entry_landmark != expected_landmark:
-                continue
-            if prior_other_address_key:
-                # Never match purely on pincode when a prior keyed address update exists.
-                if not entry_line1:
-                    continue
-                if expected_line1 is not None and entry_line1 != expected_line1:
-                    continue
-                if expected_landmark is not None and entry_landmark != expected_landmark:
-                    continue
-            return True, {"pincode": details.get("pincode"), "city": details.get("city")}
-        if lowered in {"prepaid", "payment_mode", "payment-mode"}:
-            expected_mode = str(payload.get("mode", "prepaid")).lower()
-            actual_mode = str(details.get("mode", "")).lower()
-            if actual_mode and actual_mode != expected_mode:
-                continue
-            return True, {"mode": expected_mode}
-        return True, {}
-
-    # If the TMS tracks Idempotency-Keys on its timeline, do not fall back to shipment state.
-    if timeline_tracks_keys:
-        return False, {}
-
-    # 3. Unambiguous remote shipment state fallback (only when TMS does not track keys).
-    if lowered == "reattempt" and shipment.scheduled_reattempt:
-        expected_date = payload.get("date")
-        expected_slot = payload.get("slot")
+    if action == "reattempt":
+        booked = shipment.next_attempt or {}
+        # Status is checked too: a later RTO may leave a stale next_attempt behind.
         if (
-            (not expected_date or shipment.scheduled_reattempt.get("date") == expected_date)
-            and (not expected_slot or shipment.scheduled_reattempt.get("slot") == expected_slot)
+            status == "REATTEMPT_SCHEDULED"
+            and _same_text(payload["date"], booked.get("date"))
+            and _same_text(payload["slot"], booked.get("slot"))
         ):
-            return True, {
-                "date": shipment.scheduled_reattempt.get("date"),
-                "slot": shipment.scheduled_reattempt.get("slot"),
-            }
+            return True, {"date": booked["date"], "slot": booked["slot"]}
 
-    if lowered in {"address_update", "address"}:
-        expected_pin = payload.get("pincode")
-        expected_line1 = payload.get("line1")
-        expected_landmark = payload.get("landmark")
-        if (
-            shipment.status.lower() == "address_updated"
-            and (not expected_pin or shipment.pincode == expected_pin)
-            and (
-                expected_line1 is None
-                or shipment.address_line1 is None
-                or shipment.address_line1 == expected_line1
-            )
-            and (
-                expected_landmark is None
-                or shipment.landmark is None
-                or shipment.landmark == expected_landmark
-            )
-        ):
+    elif action == "address_update":
+        # Status is not checked: after a re-attempt it stays REATTEMPT_SCHEDULED.
+        required = _same_text(payload["line1"], shipment.address_line1) and _same_text(
+            payload["pincode"], shipment.pincode
+        )
+        optional = all(
+            _same_text(payload[field], actual)
+            for field, actual in (("landmark", shipment.landmark), ("city", shipment.city))
+            if payload.get(field)
+        )
+        if required and optional:
             return True, {"pincode": shipment.pincode, "city": shipment.city}
 
-    if lowered in {"prepaid", "payment_mode", "payment-mode"}:
-        expected_mode = str(payload.get("mode", "prepaid")).lower()
-        if (
-            expected_mode == "prepaid"
-            and shipment.payment_mode.lower() == "prepaid"
-        ):
+    elif action == "prepaid":
+        if shipment.payment_mode.strip().upper() == "PREPAID_PENDING":
             return True, {"mode": "prepaid"}
 
-    if lowered == "rto" and shipment.status.lower() == "rto":
-        return True, {"reason": payload.get("reason", "customer_requested")}
+    elif action == "rto":
+        if status == "RTO_CONFIRMED":
+            return True, {"reason": payload.get("reason", "customer_requested")}
 
-    if lowered in {"opt_out", "opt-out"} and shipment.opted_out is True:
-        return True, {"opted_out": True}
+    elif action == "opt_out":
+        if shipment.opted_out:
+            return True, {"opted_out": True}
 
     return False, {}
 
@@ -540,7 +443,7 @@ async def execute_idempotent_write(
         try:
             remote_shipment = await client.get_shipment(awb)
             reconciled, reconciled_details = _reconcile_shipment_write(
-                remote_shipment, action, payload, idempotency_key
+                remote_shipment, action, payload
             )
         except TmsError as recon_exc:
             logger.warning(
