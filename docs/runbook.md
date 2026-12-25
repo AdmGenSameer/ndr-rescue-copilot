@@ -56,6 +56,16 @@ docker compose exec api alembic current
 
 ---
 
+### Check the live TMS contract
+
+```bash
+cd backend && uv run --python 3.12 pytest -m live_tms
+```
+
+Skipped by default. It creates its own sandbox tenant and makes about 20 requests, so it does not touch the configured `TMS_API_KEY`. Run it when ingestion or write-backs start failing.
+
+---
+
 ## 4. Troubleshooting Known Failure Modes
 
 | Symptom | Likely Cause | Resolution |

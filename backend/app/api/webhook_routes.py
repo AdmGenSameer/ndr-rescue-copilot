@@ -358,7 +358,7 @@ async def _ingest_webhook(request: Request, session: AsyncSession) -> dict[str, 
             _describe_keys(event_data) if event_data is not raw_payload else "",
         )
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Invalid NDR webhook payload",
         ) from exc
 

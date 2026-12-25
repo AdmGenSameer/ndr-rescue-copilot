@@ -37,3 +37,5 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 pythonpath = ["."]
+markers = ["live_tms: calls the real TMS sandbox on a fresh tenant (run with -m live_tms)"]
+addopts = "-m 'not live_tms'"
