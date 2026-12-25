@@ -94,6 +94,13 @@ _DET_EN = r"(?:(?:me|us|any|these|those|this|your|the|all|more|so|many|such|furt
 # "Don't message my husband" names somebody else, so it is not a withdrawal of consent.
 _NOT_OTHER_PERSON = r"(?!\s+(?:my|the|him|her|them|his)\b)"
 
+# Commands only: "band kar diya tha" and "na kar paya" describe the past.
+_KAR_CMD = (
+    r"(?:kar(?:o|do|na|iye|iyega|ein|en)|kar\s+(?:do|dena|dijiye|dein)|kijiye|kijiyega|"
+    r"करो|करें|करिए|करना|कीजिए|कीजिएगा|कर\s+(?:दो|दें|दीजिए|देना))"
+)
+_BHEJ_CMD = r"(?:bhej(?:o|na|iye|iyega|ein|en)|भेजो|भेजें|भेजिए|भेजना|भेजिएगा)"
+
 # Names the messages themselves: opts out whatever else the message says.
 _OPT_OUT_EXPLICIT_RE = re.compile(
     rf"(?i){_WORD_START}(?:"
@@ -104,13 +111,14 @@ _OPT_OUT_EXPLICIT_RE = re.compile(
     rf"(?:do\s+not|don'?t)\s+(?:send|want)\s+{_DET_EN}{_MSG_EN}|no\s+more\s+{_MSG_EN}|"
     r"remove\s+my\s+number|unsubscribe|"
     # Hinglish and Hindi, in either script
-    rf"{_MSG_IN}\s+(?:mat|na|मत|ना|न)\s+(?:kar\w*|kijiye|bhej\w*|do|dena|dijiye|(?:कर|की|भेज|दो|दे){_HI})|"
+    rf"{_MSG_IN}\s+(?:mat|मत)\s+(?:kar\w*|kijiye|bhej\w*|do|dena|dijiye|(?:कर|की|भेज|दो|दे){_HI})|"
+    rf"{_MSG_IN}\s+(?:na|ना|न)\s+(?:{_KAR_CMD}|{_BHEJ_CMD})|"
     rf"(?:mujhe|dubara|aage\s+se|aur|मुझे|दोबारा|आगे\s+से|और)\s+{_MSG_IN}\s+(?:mat|मत){_WORD_END}|"
     rf"(?:mat|मत)\s+(?:kar\w*|bhej\w*|(?:कर|भेज){_HI})\s+{_MSG_IN}|"
     rf"{_MSG_IN}\s+(?:nahi|nahin|nhi|नहीं|नही)\s+(?:chahiye|चाहिए)|"
     # "message band karo", but not "WhatsApp band tha"
-    rf"{_MSG_IN}\s+(?:(?:bhejna|karna|भेजना|करना)\s+)?(?:band|बंद)(?:\s+(?:kar\w*|kijiye|(?:कर|की){_HI})|\W*$)|"
-    rf"(?:band|बंद)\s+(?:kar\w*|kijiye|(?:कर|की){_HI})\s+(?:(?:do|ye|yeh|sab|apne|दो|ये|यह|सब|अपने)\s+)*{_MSG_IN}|"
+    rf"{_MSG_IN}\s+(?:(?:bhejna|karna|भेजना|करना)\s+)?(?:band|बंद)(?:\s+{_KAR_CMD}|\W*$)|"
+    rf"(?:band|बंद)\s+{_KAR_CMD}\s+(?:(?:ye|yeh|sab|apne|दो|ये|यह|सब|अपने)\s+)*{_MSG_IN}|"
     rf"{_MSG_IN}\s+रोक{_HI}|संपर्क\s+(?:मत|ना|न)\s+(?:कर|की){_HI}|अनसब्सक्राइब|"
     # Tamil
     rf"{_MSG_TA}\s+(?:(?:அனுப்ப|பண்ண|செய்ய)\s+வேண்டாம்|(?:அனுப்பாத|பண்ணாத|செய்யாத){_TA}|வேண்டாம்|"
@@ -123,8 +131,8 @@ _OPT_OUT_EXPLICIT_RE = re.compile(
 _OPT_OUT_AMBIGUOUS_RE = re.compile(
     rf"(?i)(?:^\W*(?:stop|स्टॉप|ஸ்டாப்)\s*[,!.।:\n\-–—]+|{_WORD_START}(?:"
     rf"stop\s+(?:calling|harassing|bothering|disturbing){_NOT_OTHER_PERSON}|stop\s+sending(?:\s+me)?(?=\W*$)|"
-    r"take\s+me\s+off|opt[\s\-]?out|bhejna\s+band\s+kar\w*|"
-    rf"भेजना\s+बंद\s+(?:कर|की){_HI}|कॉल\s+(?:मत\s+(?:कर|की)|रोक){_HI}|"
+    rf"take\s+me\s+off|opt[\s\-]?out|(?:bhejna|भेजना)\s+(?:band|बंद)\s+{_KAR_CMD}|"
+    rf"कॉल\s+(?:मत\s+(?:कर|की)|रोक){_HI}|"
     rf"(?:அழைப்பு|கால்){_TA}\s+நிறுத்து{_TA}"
     rf"){_WORD_END})"
 )

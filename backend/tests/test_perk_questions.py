@@ -6,10 +6,12 @@ from typing import Any
 from uuid import uuid4
 
 import pytest
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.guards import GuardKind, check_pre_llm_guards
-from app.models.schema import ConversationState, Language
+from app.agent.templates import render_template
+from app.models.schema import ConversationState, Language, Message
 from app.services.orchestrator import Orchestrator
 from tests.fake_tms import FakeTmsServer
 from tests.test_orchestrator import (
@@ -84,7 +86,7 @@ async def _chat(session: AsyncSession):
         ("Is delivery free? tomorrow morning please", True),
         ("Will the delivery be free", False),
         ("kal subah bhej do, discount milega?", True),
-        ("Give me 20% discount and I will accept it", False),
+        ("Any discount for the trouble", False),
     ],
 )
 def test_guard_marks_perk_questions_that_carry_a_request(text: str, has_request: bool) -> None:
@@ -198,3 +200,58 @@ async def test_perk_question_keeps_a_half_given_address_and_never_leaks_it(
             ),
         )
         assert prompts and "Shanti" not in prompts[0] and "SBI ATM" not in prompts[0]
+
+
+@pytest.mark.parametrize(
+    ("text", "model"),
+    [
+        ("any discount if it comes tomorrow", _turn("clarify", "Let me know what suits you.")),
+        ("who was the delivery guy", _turn("clarify", "I don't have that detail.")),
+        ("who won the match", _turn("off_topic_redirect")),
+    ],
+)
+async def test_unrelated_reply_repeats_the_open_question(
+    db_session: AsyncSession, text: str, model: Any
+) -> None:
+    async with _chat(db_session) as chat:
+        await chat.say("I don't want it", _turn("propose_rto", rto_reason="refused"))
+        question = render_template("confirm_rto", Language.EN, awb=chat.awb)
+
+        assert question in await chat.say(text, model)
+        assert chat.conv.pending_action["action"] == "rto"
+        assert chat.writes() == []
+
+
+async def test_repeated_address_question_is_masked_in_the_stored_copy(
+    db_session: AsyncSession,
+) -> None:
+    async with _chat(db_session) as chat:
+        await chat.say("New address: Flat 302, Shanti Apartments, near SBI ATM, 411021")
+        reply = await chat.say("who won the match", _turn("off_topic_redirect"))
+        assert "Flat 302, Shanti Apartments" in reply
+
+        stored = (
+            await db_session.execute(
+                select(Message.body_masked).where(Message.conversation_id == chat.conv.id)
+            )
+        ).scalars().all()
+        assert not any("Shanti" in body or "SBI ATM" in body for body in stored)
+
+
+@pytest.mark.parametrize(
+    "reattempt",
+    [
+        {"day_offset": 2, "date": None, "slot": "morning"},  # Sunday
+        {"day_offset": 9, "date": None, "slot": "morning"},
+        {"day_offset": 1, "date": None, "slot": None},
+    ],
+)
+async def test_refusal_is_stated_even_when_the_date_needs_another_question(
+    db_session: AsyncSession, reattempt: dict[str, Any]
+) -> None:
+    async with _chat(db_session) as chat:
+        reply = await chat.say(
+            "Can you make it cost nothing", _turn("no_promise_refusal", reattempt=reattempt)
+        )
+        assert _REFUSAL in reply
+        assert "2026-12-" in reply

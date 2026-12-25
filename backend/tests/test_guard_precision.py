@@ -27,6 +27,13 @@ def _kind(text: str) -> GuardKind | None:
         "मेरा मैसेज बंद था, कल भेज दीजिए",
         "डिलीवरी मत रोको, कल भेजो",
         "பார்சலை அனுப்ப வேண்டாம்",
+        # Describing the past is not a request to us.
+        "maine whatsapp band kar diya tha, kal bhej do",
+        "whatsapp band karke so gaya tha, kal aana",
+        "maine message band kar rakha hai",
+        "sorry, message na kar paya, kal bhej do",
+        "मैसेज बंद कर दिया था, कल भेज दीजिए",
+        "मैसेज न कर पाया, कल भेज दीजिए",
     ],
 )
 def test_delivery_instructions_are_not_opt_outs(text: str) -> None:
@@ -57,7 +64,12 @@ def test_delivery_instructions_are_not_opt_outs(text: str) -> None:
         "message na bhejein",
         "ye messages band karo",
         "message nahi chahiye",
-        "stop bhejna band karo",
+        "ab bhejna band karo",
+        "message band kar do",
+        "sms band kar dijiye",
+        "message na karo",
+        "मैसेज बंद कर दो",
+        "मैसेज न भेजें",
         "मुझे मैसेज मत करो",
         "मैसेज मत भेजो",
         "मुझसे संपर्क मत करो",

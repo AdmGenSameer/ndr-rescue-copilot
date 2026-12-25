@@ -394,6 +394,23 @@ def _render_confirmation(snap: _TurnSnapshot, language: Language, pending: dict[
     return reply, reply
 
 
+def _repeat_open_question(
+    snap: _TurnSnapshot, language: Language, outcome: _TurnOutcome
+) -> _TurnOutcome:
+    """Ask a still-pending confirmation again after a reply about something else.
+
+    Otherwise an "ok thanks" meant for that reply would confirm an action the customer
+    can no longer see.
+    """
+    if not _is_confirmable_pending(snap.state, snap.pending_action):
+        return outcome
+    assert snap.pending_action is not None
+    question, masked_question = _render_confirmation(snap, language, snap.pending_action)
+    outcome.reply_text = f"{outcome.reply_text}\n\n{question}"
+    outcome.reply_masked = f"{outcome.reply_masked}\n\n{masked_question}"
+    return outcome
+
+
 def _no_promise_outcome(
     snap: _TurnSnapshot, language: Language, event_payload: dict[str, Any]
 ) -> _TurnOutcome:
@@ -1460,6 +1477,7 @@ class Orchestrator:
                         new_state=ConversationState.AWAITING_REPLY.value,
                         pending_action=None,
                         language=active_lang,
+                        refuse_perk_first=perk_asked,
                         timeline_events=[
                             (
                                 TimelineActor.SYSTEM,
@@ -1510,6 +1528,7 @@ class Orchestrator:
                         new_state=ConversationState.AWAITING_REPLY.value,
                         pending_action=None,
                         language=active_lang,
+                        refuse_perk_first=perk_asked,
                         timeline_events=[
                             (
                                 TimelineActor.SYSTEM,
@@ -1530,6 +1549,7 @@ class Orchestrator:
                         new_state=ConversationState.AWAITING_REPLY.value,
                         pending_action=None,
                         language=active_lang,
+                        refuse_perk_first=perk_asked,
                     )
                 )
 
@@ -1659,14 +1679,8 @@ class Orchestrator:
 
         if intent == "off_topic_redirect":
             reply = render_template("redirect", active_lang, awb=snap.awb)
-            return _with_usage(
-                _TurnOutcome(
-                    reply_text=reply,
-                    reply_masked=reply,
-                    new_state=None,
-                    language=active_lang,
-                )
-            )
+            outcome = _TurnOutcome(reply_text=reply, reply_masked=reply, language=active_lang)
+            return _with_usage(_repeat_open_question(snap, active_lang, outcome))
 
         # Only here (and in the unparseable-date branch above) does the model's own text reach the
         # customer, so this is where a prohibited discount/refund/free-delivery promise is blocked.
@@ -1676,18 +1690,17 @@ class Orchestrator:
         safe_reply = scrub_pii(output.reply_text.strip()) or render_template(
             "redirect", active_lang, awb=snap.awb
         )
-        return _with_usage(
-            _TurnOutcome(
-                reply_text=safe_reply,
-                reply_masked=safe_reply,
-                new_state=(
-                    None
-                    if snap.state == ConversationState.AWAITING_CONFIRMATION.value
-                    else ConversationState.AWAITING_REPLY.value
-                ),
-                language=active_lang,
-            )
+        outcome = _TurnOutcome(
+            reply_text=safe_reply,
+            reply_masked=safe_reply,
+            new_state=(
+                None
+                if snap.state == ConversationState.AWAITING_CONFIRMATION.value
+                else ConversationState.AWAITING_REPLY.value
+            ),
+            language=active_lang,
         )
+        return _with_usage(_repeat_open_question(snap, active_lang, outcome))
 
     async def _commit_outcome(
         self,
