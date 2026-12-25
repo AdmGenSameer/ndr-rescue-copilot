@@ -7,26 +7,56 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
+# Nested live field -> flat field used across the app.
+_NESTED_FIELDS: tuple[tuple[str, str, str], ...] = (
+    ("customer", "name", "customer_name"),
+    ("customer", "phone", "customer_phone"),
+    ("customer", "preferred_language", "preferred_language"),
+    ("address", "line1", "address_line1"),
+    ("address", "landmark", "landmark"),
+    ("address", "city", "city"),
+    ("address", "pincode", "pincode"),
+)
+
+
+def _is_blank(value: Any) -> bool:
+    return value is None or (isinstance(value, str) and not value.strip())
+
+
+def _summarize_items(items: Any) -> str | None:
+    """Render ``[{sku, name, qty}]`` as e.g. ``"Face Wash, Lip Balm x3"``."""
+    if not isinstance(items, list):
+        return None
+    parts: list[str] = []
+    for item in items:
+        if not isinstance(item, dict) or _is_blank(item.get("name")):
+            continue
+        name = str(item["name"]).strip()
+        qty = item.get("qty")
+        parts.append(f"{name} x{qty}" if isinstance(qty, int) and qty > 1 else name)
+    return ", ".join(parts) or None
+
+
 def _normalize_live_tms_aliases(data: Any) -> Any:
-    """Map live TMS sandbox aliases (brand, customer.preferred_language) onto canonical fields."""
+    """Flatten live TMS fields (brand, customer, address, items) onto canonical names.
+
+    An explicit flat value always wins over its nested or aliased counterpart.
+    """
     if not isinstance(data, dict):
         return data
 
     normalized = dict(data)
-    brand_name = normalized.get("brand_name")
-    if (brand_name is None or (isinstance(brand_name, str) and not brand_name.strip())) and normalized.get("brand"):
-        raw_brand = normalized["brand"]
-        if isinstance(raw_brand, str) and raw_brand.strip():
-            normalized["brand_name"] = raw_brand.strip()
 
-    preferred_lang = normalized.get("preferred_language")
-    if preferred_lang is None or (isinstance(preferred_lang, str) and not preferred_lang.strip()):
-        customer = normalized.get("customer")
-        if isinstance(customer, dict):
-            nested_lang = customer.get("preferred_language")
-            if isinstance(nested_lang, str) and nested_lang.strip():
-                normalized["preferred_language"] = nested_lang.strip()
+    def _fill(target: str, value: Any) -> None:
+        if _is_blank(normalized.get(target)) and not _is_blank(value):
+            normalized[target] = value.strip() if isinstance(value, str) else value
 
+    _fill("brand_name", normalized.get("brand"))
+    for parent, child, target in _NESTED_FIELDS:
+        nested = normalized.get(parent)
+        if isinstance(nested, dict):
+            _fill(target, nested.get(child))
+    _fill("item_summary", _summarize_items(normalized.get("items")))
     return normalized
 
 
@@ -60,11 +90,15 @@ class TmsNdrEvent(BaseModel):
 
 
 class TmsNdrPage(BaseModel):
-    """Paginated response envelope from GET /v1/ndr."""
+    """Paginated response envelope from GET /v1/ndr.
+
+    ``data`` has no default on purpose: a renamed list key must fail loudly instead
+    of looking like an empty feed.
+    """
 
     model_config = ConfigDict(extra="allow")
 
-    items: list[TmsNdrEvent] = Field(default_factory=list)
+    items: list[TmsNdrEvent] = Field(validation_alias="data")
     page: int = 1
     per_page: int = 50
     total: int | None = None
@@ -93,6 +127,7 @@ class TmsShipment(BaseModel):
     preferred_language: str | None = None
     item_summary: str | None = None
     opted_out: bool = False
+    next_attempt: dict[str, Any] | None = None
     scheduled_reattempt: dict[str, Any] | None = None
     timeline: list[dict[str, Any]] = Field(default_factory=list)
 

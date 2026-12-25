@@ -5,10 +5,11 @@ from collections.abc import Awaitable, Callable
 import logging
 import random
 import time
-from typing import Any
+from typing import Any, TypeVar
 from urllib.parse import quote
 
 import httpx
+from pydantic import BaseModel, ValidationError
 
 from app.core.crypto import hash_tms_key
 from app.core.logging import scrub_pii
@@ -24,6 +25,8 @@ from app.tms.schemas import (
 logger = logging.getLogger(__name__)
 
 _RETRYABLE_STATUS_CODES = frozenset({408, 429})
+
+_ModelT = TypeVar("_ModelT", bound=BaseModel)
 
 
 class TmsError(Exception):
@@ -57,6 +60,25 @@ class TmsRetryableError(TmsError):
 
 class TmsRateLimitError(TmsRetryableError):
     """Rate-limit (429) failure after retries or when Retry-After exceeds budget."""
+
+
+class TmsContractError(TmsError):
+    """A 2xx response whose body does not match the shape we expect from the TMS."""
+
+
+def _parse_response(model: type[_ModelT], data: dict[str, Any], path: str) -> _ModelT:
+    """Validate a TMS body, reporting only field locations because values may be PII."""
+    try:
+        return model.model_validate(data)
+    except ValidationError as exc:
+        problems = ", ".join(
+            f"{'.'.join(str(part) for part in err['loc'])}: {err['type']}"
+            for err in exc.errors(include_input=False, include_context=False)[:5]
+        )
+    logger.error("tms_response_shape_error path=%s problems=%s", path, problems)
+    raise TmsContractError(
+        f"TMS response from {path} did not match the expected shape ({problems})", path=path
+    ) from None
 
 
 def _default_jitter(base_delay: float) -> float:
@@ -419,7 +441,7 @@ class TmsClient:
                 "/v1/ndr",
                 params={"status": "open", "page": page, "per_page": per_page},
             )
-            parsed = TmsNdrPage.model_validate(data)
+            parsed = _parse_response(TmsNdrPage, data, "/v1/ndr")
             events.extend(parsed.items)
             logger.info(
                 "tms_ndr_page_fetched tms_key_hash=%s page=%d count=%d next_page=%s",
@@ -444,7 +466,7 @@ class TmsClient:
             "/v1/ndr",
             params={"awb": awb, "page": 1, "per_page": 50},
         )
-        parsed = TmsNdrPage.model_validate(data)
+        parsed = _parse_response(TmsNdrPage, data, "/v1/ndr")
         for item in parsed.items:
             if item.awb == awb:
                 return item
@@ -457,7 +479,7 @@ class TmsClient:
 
         encoded_awb = quote(awb, safe="")
         data, _, _ = await self._request_json("GET", f"/v1/shipments/{encoded_awb}")
-        return TmsShipment.model_validate(data)
+        return _parse_response(TmsShipment, data, "/v1/shipments/{awb}")
 
     async def check_pincode(self, pincode: str) -> TmsPincodeResult:
         """Verify pincode serviceability via ``GET /v1/pincodes/{pincode}``."""
@@ -466,7 +488,7 @@ class TmsClient:
 
         encoded_pin = quote(pincode, safe="")
         data, _, _ = await self._request_json("GET", f"/v1/pincodes/{encoded_pin}")
-        return TmsPincodeResult.model_validate(data)
+        return _parse_response(TmsPincodeResult, data, "/v1/pincodes/{pincode}")
 
     async def register_webhook(self, url: str) -> dict[str, Any]:
         """Register a webhook callback URL via ``POST /v1/webhooks`` (single attempt)."""
