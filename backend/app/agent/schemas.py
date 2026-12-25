@@ -92,6 +92,13 @@ class AgentTurnResult(BaseModel):
         default_factory=AddressProposal,
         description="Routing metadata when intent is propose_address_update; street lines are local-only.",
     )
+    also_change_address: bool = Field(
+        default=False,
+        description=(
+            "True only when intent is propose_reattempt and the same message also says the delivery "
+            "address must change."
+        ),
+    )
     rto_reason: str | None = Field(
         default=None,
         description="Short reason summary when intent is propose_rto, else null.",

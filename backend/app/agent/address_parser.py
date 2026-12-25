@@ -4,6 +4,7 @@ from dataclasses import dataclass
 import re
 from typing import Any
 
+from app.agent.delivery_time import split_delivery_time
 from app.agent.name_redactor import mask_names, mask_spoken_phones
 from app.agent.validators import is_valid_pincode_format
 from app.core.logging import scrub_pii
@@ -118,7 +119,7 @@ _LEADING_PREAMBLE_RE = re.compile(
     r"it\s+is\s+|"
     r"(?:mera\s+)?(?:address|pata)\s+galat\s+(?:hai|tha)[.।,:\s]*|"
     r"ghar\s+ka\s+(?:no\.?|number)\s+missing\s+(?:hai|tha)[.।,:\s]*|"
-    r"(?:naya|poora|pura|sahi|mera)\s+(?:address|pata)(?:\s+hai)?\s*[:\-.,\s]*|"
+    r"(?:(?:mera\s+)?(?:naya|poora|pura|sahi)|mera)\s+(?:address|pata)(?:\s+hai)?\s*[:\-.,\s]*|"
     r"yeh?\s+hai\s*[:\-.,\s]*|"
     r"(?:मेरा\s+)?पता\s+गलत\s+(?:है|था)[.।,:\s]*|"
     r"(?:घर|मकान)\s+का\s+(?:नंबर|नं\.?)\s+नहीं\s+(?:है|था)[.।,:\s]*|"
@@ -503,9 +504,11 @@ def parse_address_locally(text: str, existing_partial: dict[str, Any] | None = N
 
     if address_intent:
         # Clean phone/email out before extracting line1/landmark so raw phones never persist in state.
-        pii_scrubbed = scrub_pii(raw)
+        pii_scrubbed = scrub_pii(split_delivery_time(raw)[0])
         has_explicit_label = bool(_NEW_ADDR_LABEL_RE.search(pii_scrubbed))
         landmark, landmark_span = _extract_landmark(pii_scrubbed)
+        if landmark and pincode:
+            landmark = re.sub(rf"[\s,\-]*{pincode}$", "", landmark) or None
         # Do not let a pure pincode correction turn pollute line1.
         if not is_bare_pin_reply:
             line1 = _clean_line1_candidate(pii_scrubbed, landmark_span, pincode, invalid_pincode)

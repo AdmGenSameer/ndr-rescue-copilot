@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.ops_routes import _mask_pending_action as ops_mask
 from app.models.schema import ConversationState
 from app.services.orchestrator import _mask_pending_action
+from app.voice.gemini_live import _mask_pending_payload as voice_mask
 from tests.test_perk_questions import _TOMORROW_MORNING, _chat, _turn
 
 _SATURDAY = "2026-12-26"
@@ -120,7 +121,7 @@ async def test_choosing_a_return_drops_what_was_held(db_session: AsyncSession) -
         assert chat.conv.pending_action is None
 
 
-@pytest.mark.parametrize("mask", [_mask_pending_action, ops_mask])
+@pytest.mark.parametrize("mask", [_mask_pending_action, ops_mask, voice_mask])
 async def test_a_held_address_is_masked_everywhere(db_session: AsyncSession, mask: Any) -> None:
     async with _chat(db_session) as chat:
         chat.fake.seed_pincode("411021")

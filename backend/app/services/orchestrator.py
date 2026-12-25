@@ -36,6 +36,7 @@ from app.agent import (
     slot_only_reply,
     validate_slot,
 )
+from app.agent.delivery_time import split_delivery_time
 from app.agent.llm_agent import run_masked_turn
 from app.agent.validators import MAX_REATTEMPT_DAYS
 from app.agent.schemas import MaskedTurnContext, ReattemptProposal
@@ -368,10 +369,43 @@ def _carry_waiting_request(snap: _TurnSnapshot, outcome: _TurnOutcome) -> None:
     # After a write, the old request is done and the new one is what was waiting.
     if family is None or not isinstance(old, dict) or outcome.set_resolved:
         return
+    if new.get("also"):
+        return
     for request in (old, old.get("also")):
         if _family(request) not in (None, family):
             outcome.pending_action = {**new, "also": _as_waiting(request)}
             return
+
+
+def _add_said_time(
+    snap: _TurnSnapshot, outcome: _TurnOutcome, date: str | None, slot: str | None
+) -> None:
+    """Keep a time said together with an address; it is asked once the address is saved."""
+    if _family(outcome.pending_action) != "address" or not (date or slot):
+        return
+    held_date, held_slot = _held_reattempt(snap)
+    outcome.pending_action = {
+        **outcome.pending_action,
+        "also": {
+            "action": "reattempt_partial",
+            "date": date or held_date,
+            "slot": slot or held_slot,
+        },
+    }
+
+
+def _add_address_wish(snap: _TurnSnapshot, language: Language, outcome: _TurnOutcome) -> None:
+    """Remember that a message with a time also asked for a new address."""
+    if _family(outcome.pending_action) != "time" or "address_update" not in snap.allowed_actions:
+        return
+    notice = render_template("address_after_this", language)
+    outcome.reply_text = f"{notice} {outcome.reply_text}"
+    outcome.reply_masked = f"{notice} {outcome.reply_masked}"
+    if _request_of(snap.pending_action, "address") is None:
+        outcome.pending_action = {
+            **outcome.pending_action,
+            "also": {"action": "address_partial", "has_address_intent": True},
+        }
 
 
 def _extract_address_partial(pending: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -1760,6 +1794,10 @@ class Orchestrator:
             active_partial = None
             parsed = turn_only_parsed
 
+        if parsed.line1 and lang == Language.EN and current_lang == Language.HINGLISH:
+            # A street line in Latin script says nothing about the language.
+            lang = current_lang
+
         body_masked = redact_for_llm(
             text,
             customer_name=raw_name,
@@ -1920,6 +1958,10 @@ class Orchestrator:
 
         if outcome is None and parsed.has_address_intent:
             outcome = await self._handle_local_address(snap, parsed, active_partial, tms_client)
+            _, said = split_delivery_time(text)
+            if said is not None:
+                day = said.date_from(now.astimezone(IST).date())
+                _add_said_time(snap, outcome, day.isoformat() if day else None, said.slot)
 
         if outcome is None:
             outcome = await self._handle_llm_turn(
@@ -2110,17 +2152,18 @@ class Orchestrator:
             return _with_usage(_cancelled_outcome(snap, active_lang))
 
         if intent == "propose_reattempt":
-            return _with_usage(
-                _reattempt_outcome(
-                    snap,
-                    active_lang,
-                    now=now,
-                    day_offset=output.reattempt.day_offset,
-                    explicit_date=output.reattempt.date,
-                    slot=output.reattempt.slot,
-                    perk_asked=perk_asked,
-                )
+            proposal = _reattempt_outcome(
+                snap,
+                active_lang,
+                now=now,
+                day_offset=output.reattempt.day_offset,
+                explicit_date=output.reattempt.date,
+                slot=output.reattempt.slot,
+                perk_asked=perk_asked,
             )
+            if output.also_change_address:
+                _add_address_wish(snap, active_lang, proposal)
+            return _with_usage(proposal)
 
         if intent == "propose_address_update":
             # Option A defense-in-depth: never accept raw street lines from the LLM.
@@ -2129,13 +2172,25 @@ class Orchestrator:
                 reply = render_template("pincode_rejected", active_lang, pincode=llm_pin)
             else:
                 reply = render_template("address_clarify", active_lang)
-            waiting_time = _request_of(snap.pending_action, "time")
+            held_date, held_slot = _held_reattempt(snap)
+            said_date = output.reattempt.date
+            if said_date is None and output.reattempt.day_offset is not None:
+                said_date = (today_ist + timedelta(days=output.reattempt.day_offset)).isoformat()
+            waiting_time = {
+                "action": "reattempt_partial",
+                "date": said_date or held_date,
+                "slot": validate_slot(output.reattempt.slot) or held_slot,
+            }
+            is_new_time = (waiting_time["date"], waiting_time["slot"]) not in (
+                (None, None),
+                snap.standing.booked if snap.standing else None,
+            )
             return _with_usage(
                 _TurnOutcome(
                     reply_text=reply,
                     reply_masked=reply,
                     new_state=ConversationState.AWAITING_REPLY.value,
-                    pending_action=_as_waiting(waiting_time) if waiting_time else None,
+                    pending_action=waiting_time if is_new_time else None,
                     language=active_lang,
                 )
             )

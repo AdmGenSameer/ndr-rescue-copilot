@@ -623,6 +623,13 @@ TEMPLATES: dict[str, dict[Language, str]] = {
         Language.HI: "कोई बात नहीं जी, मैंने कुछ नहीं बदला है।",
         Language.TA: "பரவாயில்லை, நான் எதையும் மாற்றவில்லை.",
     },
+    # Said before the re-attempt question when the same message also asked for a new address.
+    "address_after_this": {
+        Language.EN: "Sure, I'll take your new address right after this.",
+        Language.HINGLISH: "Ji zaroor, aapka naya address main iske turant baad le lunga.",
+        Language.HI: "जी ज़रूर, आपका नया पता मैं इसके तुरंत बाद ले लूँगा।",
+        Language.TA: "கண்டிப்பாக, உங்கள் புதிய முகவரியை இதற்குப் பிறகு கேட்கிறேன்.",
+    },
     "return_change_handoff": {
         Language.EN: (
             "Order {awb} is already being returned, so I can't change it from here. I've passed "

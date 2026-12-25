@@ -94,6 +94,8 @@ def _mask_pending_payload(pending: dict[str, Any] | None) -> dict[str, Any]:
         key_str = str(key)
         if key_str.lower() in _SENSITIVE_PENDING_KEYS and val:
             masked[key_str] = "[REDACTED]"
+        elif isinstance(val, dict):
+            masked[key_str] = _mask_pending_payload(val)
         elif isinstance(val, str):
             masked[key_str] = scrub_pii(val)
         else:
