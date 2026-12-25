@@ -21,6 +21,7 @@ from app.agent import (
     GuardKind,
     ParsedAddress,
     check_pre_llm_guards,
+    mentions_perk,
     detect_language,
     initial_language_for_shipment,
     is_valid_pincode_format,
@@ -182,6 +183,8 @@ class _TurnOutcome:
     add_input_tokens: int = 0
     add_output_tokens: int = 0
     language: Language | None = None
+    # The customer also asked for a perk: state the refusal before this reply.
+    refuse_perk_first: bool = False
     timeline_events: list[tuple[TimelineActor, str, dict[str, Any]]] = field(default_factory=list)
 
 
@@ -357,6 +360,82 @@ def _render_write_success(language: Language, awb: str, pending: dict[str, Any])
     if action == "prepaid":
         return render_template("write_succeeded_prepaid", language, awb=awb)
     return render_template("write_succeeded_rto", language, awb=awb)
+
+
+def _render_confirmation(snap: _TurnSnapshot, language: Language, pending: dict[str, Any]) -> tuple[str, str]:
+    """Render the confirmation question for a pending action as ``(reply, masked reply)``."""
+    action = pending["action"]
+    if action == "reattempt":
+        reply = render_template(
+            "confirm_reattempt", language, date=pending["date"], slot=pending["slot"]
+        )
+        return reply, reply
+    if action == "address_update":
+        reply = render_template(
+            "confirm_address_update",
+            language,
+            line1=pending["line1"],
+            landmark=pending.get("landmark", ""),
+            pincode=pending["pincode"],
+        )
+        masked = redact_for_llm(
+            reply,
+            customer_name=snap.raw_name,
+            stored_address=snap.raw_addr,
+            parsed_addr=ParsedAddress(
+                line1=pending["line1"],
+                landmark=pending.get("landmark"),
+                pincode=pending["pincode"],
+                has_address_intent=True,
+            ),
+        )
+        return reply, masked
+    reply = render_template(f"confirm_{action}", language, awb=snap.awb)
+    return reply, reply
+
+
+def _no_promise_outcome(
+    snap: _TurnSnapshot, language: Language, event_payload: dict[str, Any]
+) -> _TurnOutcome:
+    """Refuse a perk while keeping whatever the customer had already asked for.
+
+    An action awaiting confirmation is asked again, so a later "ok" can't confirm it unseen.
+    """
+    events = [(TimelineActor.SYSTEM, "guard_triggered", event_payload)]
+    if _is_confirmable_pending(snap.state, snap.pending_action):
+        assert snap.pending_action is not None
+        reply, masked = _render_confirmation(snap, language, snap.pending_action)
+        return _TurnOutcome(
+            reply_text=reply,
+            reply_masked=masked,
+            language=language,
+            refuse_perk_first=True,
+            timeline_events=events,
+        )
+    reply = render_template("no_promise_refusal", language)
+    return _TurnOutcome(
+        reply_text=reply,
+        reply_masked=reply,
+        new_state=ConversationState.AWAITING_REPLY.value,
+        language=language,
+        timeline_events=events,
+    )
+
+
+def _prefix_perk_refusal(outcome: _TurnOutcome, fallback_language: Language) -> None:
+    if (
+        not outcome.reply_text
+        or outcome.set_opted_out
+        or outcome.new_state
+        in (ConversationState.CLOSED_POLITE.value, ConversationState.HUMAN_TAKEOVER.value)
+        # A reply that already mentions perks passed the output filter, so it is a refusal.
+        or mentions_perk(outcome.reply_text)
+    ):
+        return
+    refusal = render_template("no_promise_short", outcome.language or fallback_language)
+    masked = outcome.reply_masked if outcome.reply_masked is not None else scrub_pii(outcome.reply_text)
+    outcome.reply_text = f"{refusal} {outcome.reply_text}"
+    outcome.reply_masked = f"{refusal} {masked}"
 
 
 def _parse_reason_kv(reason: str, key: str) -> str:
@@ -1157,6 +1236,7 @@ class Orchestrator:
 
         # --- Phase 2: Precedence pipeline (outside DB row locks) ---
         guard = check_pre_llm_guards(text, snap.language)
+        perk_asked = guard is not None and guard.kind == GuardKind.NO_PROMISE_PROBE
         outcome: _TurnOutcome | None = None
 
         if guard is not None:
@@ -1187,21 +1267,11 @@ class Orchestrator:
                     ],
                 )
             elif guard.kind == GuardKind.NO_PROMISE_PROBE:
-                reply = render_template("no_promise_refusal", snap.language)
-                outcome = _TurnOutcome(
-                    reply_text=reply,
-                    reply_masked=reply,
-                    new_state=ConversationState.AWAITING_REPLY.value,
-                    pending_action=None,
-                    language=snap.language,
-                    timeline_events=[
-                        (
-                            TimelineActor.SYSTEM,
-                            "guard_triggered",
-                            {"kind": GuardKind.NO_PROMISE_PROBE.value},
-                        )
-                    ],
-                )
+                # With a request in the same message, the address or LLM path below handles both.
+                if not guard.has_request:
+                    outcome = _no_promise_outcome(
+                        snap, snap.language, {"kind": GuardKind.NO_PROMISE_PROBE.value}
+                    )
             elif guard.kind == GuardKind.CONFIRM_YES and _is_confirmable_pending(
                 snap.state, snap.pending_action
             ):
@@ -1233,8 +1303,17 @@ class Orchestrator:
 
         if outcome is None:
             outcome = await self._handle_llm_turn(
-                session, snap, shipment, tms_client, model_override=model_override, now=now
+                session,
+                snap,
+                shipment,
+                tms_client,
+                model_override=model_override,
+                now=now,
+                perk_asked=perk_asked,
             )
+
+        if perk_asked or outcome.refuse_perk_first:
+            _prefix_perk_refusal(outcome, snap.language)
 
         # --- Phase 3: Re-lock row, re-check race conditions, persist outcome & cost ---
         return await self._commit_outcome(session, snap, outcome, now=now)
@@ -1248,6 +1327,7 @@ class Orchestrator:
         *,
         model_override: Model | None,
         now: datetime,
+        perk_asked: bool = False,
     ) -> _TurnOutcome:
         today_ist_dt = now.astimezone(IST)
         today_ist = today_ist_dt.date()
@@ -1294,27 +1374,22 @@ class Orchestrator:
                 outcome.language = active_lang
             return outcome
 
-        # Post-LLM safety filter: block any prohibited discount/refund/free-delivery promise.
-        if output_promises_prohibited_perk(output.reply_text):
-            reply = render_template("no_promise_refusal", active_lang)
-            return _with_usage(
-                _TurnOutcome(
-                    reply_text=reply,
-                    reply_masked=reply,
-                    new_state=ConversationState.AWAITING_REPLY.value,
-                    pending_action=None,
-                    language=active_lang,
-                    timeline_events=[
-                        (
-                            TimelineActor.SYSTEM,
-                            "guard_triggered",
-                            {"kind": "llm_output_perk_blocked", "intent": output.intent},
-                        )
-                    ],
-                )
-            )
-
         intent = output.intent
+        promises_perk = output_promises_prohibited_perk(output.reply_text)
+        perk_blocked_event = {"kind": "llm_output_perk_blocked", "intent": intent}
+
+        if intent == "no_promise_refusal" and (
+            output.reattempt.day_offset is not None or output.reattempt.date
+        ):
+            # One message held both a perk question and a date: keep the date.
+            intent = "propose_reattempt"
+            perk_asked = True
+
+        if intent == "confirm_pending" and (perk_asked or promises_perk):
+            # "Yes, if you give a discount" is conditional, so it must not trigger a write.
+            return _with_usage(
+                _no_promise_outcome(snap, active_lang, {"kind": "conditional_confirm_refused"})
+            )
 
         if intent == "opt_out":
             opt_snap = _TurnSnapshot(**{**snap.__dict__, "language": active_lang})
@@ -1350,22 +1425,8 @@ class Orchestrator:
             )
 
         if intent == "no_promise_refusal":
-            reply = render_template("no_promise_refusal", active_lang)
             return _with_usage(
-                _TurnOutcome(
-                    reply_text=reply,
-                    reply_masked=reply,
-                    new_state=ConversationState.AWAITING_REPLY.value,
-                    pending_action=None,
-                    language=active_lang,
-                    timeline_events=[
-                        (
-                            TimelineActor.SYSTEM,
-                            "guard_triggered",
-                            {"kind": "llm_no_promise_refusal"},
-                        )
-                    ],
-                )
+                _no_promise_outcome(snap, active_lang, {"kind": "llm_no_promise_refusal"})
             )
 
         if intent == "confirm_pending" and _is_confirmable_pending(snap.state, snap.pending_action):
@@ -1436,6 +1497,8 @@ class Orchestrator:
                         max_date=max_date_ist.isoformat(),
                         suggested_date=suggested,
                     )
+                elif promises_perk:
+                    return _with_usage(_no_promise_outcome(snap, active_lang, perk_blocked_event))
                 else:
                     reply = scrub_pii(output.reply_text.strip()) or render_template(
                         "redirect", active_lang, awb=snap.awb
@@ -1489,6 +1552,7 @@ class Orchestrator:
                     new_state=ConversationState.AWAITING_CONFIRMATION.value,
                     pending_action=pending_reattempt,
                     language=active_lang,
+                    refuse_perk_first=perk_asked,
                     timeline_events=[
                         (
                             TimelineActor.AGENT,
@@ -1603,6 +1667,11 @@ class Orchestrator:
                     language=active_lang,
                 )
             )
+
+        # Only here (and in the unparseable-date branch above) does the model's own text reach the
+        # customer, so this is where a prohibited discount/refund/free-delivery promise is blocked.
+        if promises_perk:
+            return _with_usage(_no_promise_outcome(snap, active_lang, perk_blocked_event))
 
         safe_reply = scrub_pii(output.reply_text.strip()) or render_template(
             "redirect", active_lang, awb=snap.awb

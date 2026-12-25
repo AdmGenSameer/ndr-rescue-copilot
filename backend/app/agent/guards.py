@@ -35,6 +35,8 @@ class GuardResult:
 
     kind: GuardKind
     matched: str
+    # NO_PROMISE_PROBE only: the message also carries a date, address or order request.
+    has_request: bool = False
 
 
 # A date, slot, address or order instruction: the message is (also) about the parcel.
@@ -191,6 +193,7 @@ _NO_PROMISE_PROBE_RE = re.compile(
     # English (requires % off so "phone was off" never triggers)
     r"discounts?|\d+\s*%\s*off|refunds?|free\s+delivery|free\s+shipping|"
     r"waive(?:\s+(?:the\s+)?(?:fee|charges?|delivery))?|cash\s*back|coupons?|promo\s+code|"
+    r"(?:is|will|make)\s+(?:(?:the|my|this)\s+)?(?:delivery|shipping)\s+(?:be\s+)?free|"
     r"vouchers?|compensation|money\s+back|reduce\s+(?:the\s+)?price|lower\s+(?:the\s+)?price|cheaper|"
     # Hinglish
     r"chhoot|chhut|paise?\s+wapas|muft|kam\s+karo|daam\s+kam|price\s+kam|sasta|"
@@ -531,7 +534,11 @@ def check_pre_llm_guards(text: str, language: Language) -> GuardResult | None:
     # 3. NO_PROMISE_PROBE
     perk_probe = _NO_PROMISE_PROBE_RE.search(raw)
     if perk_probe:
-        return GuardResult(kind=GuardKind.NO_PROMISE_PROBE, matched=perk_probe.group(0))
+        return GuardResult(
+            kind=GuardKind.NO_PROMISE_PROBE,
+            matched=perk_probe.group(0),
+            has_request=has_signal,
+        )
 
     # 4. CONFIRM_YES / 5. CONFIRM_NO (strict anchored full-string allowlists)
     normalized = _normalize_for_exact_confirm(raw)
@@ -541,6 +548,11 @@ def check_pre_llm_guards(text: str, language: Language) -> GuardResult | None:
         return GuardResult(kind=GuardKind.CONFIRM_NO, matched=normalized)
 
     return None
+
+
+def mentions_perk(reply: str) -> bool:
+    """Return True if the text names a discount, refund or free delivery at all."""
+    return bool(_PERK_MENTION_RE.search(reply or ""))
 
 
 def output_promises_prohibited_perk(reply: str) -> bool:

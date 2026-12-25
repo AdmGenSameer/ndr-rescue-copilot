@@ -237,6 +237,13 @@ TEMPLATES: dict[str, dict[Language, str]] = {
             "கட்டணம், முகவரி மாற்றம் அல்லது திருப்பி அனுப்ப உதவத் தயாராக இருக்கிறேன்."
         ),
     },
+    # Prefix for replies that also handle a request or repeat a pending confirmation.
+    "no_promise_short": {
+        Language.EN: "I cannot promise discounts, refunds, or free delivery.",
+        Language.HINGLISH: "Main discount, refund ya free delivery ka waada nahi kar sakta.",
+        Language.HI: "मैं छूट, रिफंड या फ्री डिलीवरी का वादा नहीं कर सकता।",
+        Language.TA: "தள்ளுபடி, பணம் திருப்பி அளித்தல் அல்லது இலவச டெலிவரி உறுதி அளிக்க முடியாது.",
+    },
     "pincode_rejected": {
         Language.EN: (
             "Sorry, pincode {pincode} doesn't seem valid or serviceable right now. "
