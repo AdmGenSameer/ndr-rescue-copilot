@@ -729,3 +729,197 @@ async def test_voice_ws_live_bridge_streams_audio_tools_and_cost() -> None:
     finally:
         await _cleanup_tenant(factory, tenant_hash)
         await engine.dispose()
+
+
+async def test_voice_ws_text_frame_redacts_pii_before_sending_to_gemini_live() -> None:
+    """Option A regression: WS text frames must redact phone/street/landmark before Gemini Live."""
+    import asyncio
+    from contextlib import asynccontextmanager
+
+    from app.main import create_app
+
+    api_key = f"dlv_voice_txt_{uuid4().hex[:8]}"
+    tenant_hash = hash_tms_key(api_key)
+    fake_tms = FakeTmsServer(rpm_limit=60)
+    fake_tms.register_tenant(api_key)
+    engine, factory = _make_nullpool_factory()
+    sent_texts: list[str] = []
+
+    class _FakeTextLiveSession:
+        def __init__(self) -> None:
+            self._queue: asyncio.Queue[Any] = asyncio.Queue()
+
+        async def send_realtime_input(self, **kwargs: Any) -> None:
+            if "text" in kwargs:
+                sent_texts.append(kwargs["text"])
+            if kwargs.get("audio_stream_end"):
+                await self._queue.put(None)
+
+        async def receive(self) -> AsyncGenerator[Any, None]:
+            while True:
+                item = await self._queue.get()
+                if item is None:
+                    break
+                yield item
+
+    @asynccontextmanager
+    async def _fake_voice_factory(*, model: str, config: Any) -> AsyncGenerator[_FakeTextLiveSession, None]:
+        yield _FakeTextLiveSession()
+
+    try:
+        async with factory() as session:
+            _, conv, _ = await _seed_voice_fixture(session, api_key=api_key)
+            conv_id = conv.id
+
+        settings = _make_settings(
+            OPS_API_TOKEN="ops-txt",
+            GEMINI_API_KEY="fake-gemini-key",
+            VOICE_LIVE_MODEL="env-voice-model-v1",
+        )
+        app = create_app(
+            tms_client_factory=_build_tms_factory(fake_tms, engine),
+            settings_override=settings,
+        )
+        app.state.voice_session_factory = _fake_voice_factory
+        _override_db_factory(app, factory)
+
+        raw_msg = "My address is Flat 302, Shanti Apartments, near SBI ATM, 560038, phone 9876543210"
+        with TestClient(app) as client:
+            with client.websocket_connect(
+                f"/ws/voice/{conv_id}",
+                headers={"Authorization": "Bearer ops-txt"},
+            ) as ws:
+                assert ws.receive_json()["status"] == "connecting"
+                assert ws.receive_json()["status"] == "connected"
+                ws.send_json({"type": "text", "text": raw_msg})
+                ws.send_json({"type": "hangup"})
+                with pytest.raises(WebSocketDisconnect):
+                    ws.receive_text()
+
+        assert len(sent_texts) == 1
+        sent = sent_texts[0]
+        assert "560038" in sent
+        for secret in ("flat 302", "shanti apartments", "sbi atm", "9876543210"):
+            assert secret not in sent.lower(), f"Unredacted PII leaked to Gemini Live: {secret!r}"
+
+        async with factory() as session:
+            msgs = (
+                await session.execute(
+                    select(Message).where(Message.conversation_id == conv_id, Message.channel == "voice")
+                )
+            ).scalars().all()
+            assert len(msgs) == 1
+            for secret in ("flat 302", "shanti apartments", "sbi atm", "9876543210"):
+                assert secret not in msgs[0].body_raw.lower()
+                assert secret not in msgs[0].body_masked.lower()
+    finally:
+        await _cleanup_tenant(factory, tenant_hash)
+        await engine.dispose()
+
+
+async def test_voice_propose_address_without_line1_does_not_await_confirmation(
+    db_session: AsyncSession,
+    db_engine: AsyncEngine,
+) -> None:
+    """propose_outcome(address_update) without line1 verifies pincode without staging confirmation."""
+    from app.voice.gemini_live import VoiceToolExecutor
+
+    api_key = f"dlv_voice_addr_{uuid4().hex[:8]}"
+    fake_tms = FakeTmsServer(rpm_limit=60)
+    fake_tms.register_tenant(api_key)
+    shipment, conv, brand = await _seed_voice_fixture(
+        db_session,
+        api_key=api_key,
+        state=ConversationState.VOICE_ESCALATED.value,
+    )
+    settings = _make_settings()
+    factory = _build_tms_factory(fake_tms, db_engine)
+    tms_client = factory(api_key)
+    try:
+        executor = VoiceToolExecutor(
+            session=db_session,
+            shipment=shipment,
+            conversation=conv,
+            brand=brand,
+            tms_client=tms_client,
+            settings=settings,
+        )
+        res = await executor.propose_outcome(action="address_update", pincode="560038")
+        assert res["ok"] is True
+        assert res["pincode_verified"] is True
+        assert res["requires_chat_for_address"] is True
+        assert res["pincode"] == "560038"
+    finally:
+        await tms_client.aclose()
+
+    await db_session.refresh(conv)
+    assert conv.state != ConversationState.AWAITING_CONFIRMATION.value
+    assert conv.state == ConversationState.VOICE_ESCALATED.value
+    assert conv.pending_action is None
+
+
+async def test_voice_execute_tool_call_rolls_back_on_db_error_and_persist_succeeds(
+    db_session: AsyncSession,
+    db_engine: AsyncEngine,
+) -> None:
+    """SQL error inside execute_tool_call rolls back aborted transaction so session persist succeeds."""
+    from unittest.mock import patch
+
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from app.voice.gemini_live import VoiceToolExecutor, persist_voice_session_end
+
+    api_key = f"dlv_voice_rb_{uuid4().hex[:8]}"
+    fake_tms = FakeTmsServer(rpm_limit=60)
+    fake_tms.register_tenant(api_key)
+    shipment, conv, brand = await _seed_voice_fixture(db_session, api_key=api_key)
+    settings = _make_settings(VOICE_INR_PER_MIN=6.0)
+    factory = _build_tms_factory(fake_tms, db_engine)
+    tms_client = factory(api_key)
+    try:
+        executor = VoiceToolExecutor(
+            session=db_session,
+            shipment=shipment,
+            conversation=conv,
+            brand=brand,
+            tms_client=tms_client,
+            settings=settings,
+        )
+
+        async def _boom_commit() -> None:
+            # Put session in a real SQLAlchemy error path and verify rollback runs cleanly.
+            raise SQLAlchemyError("simulated db write error")
+
+        rollback_calls = 0
+        orig_rollback = db_session.rollback
+
+        async def _spy_rollback() -> None:
+            nonlocal rollback_calls
+            rollback_calls += 1
+            await orig_rollback()
+
+        with (
+            patch.object(db_session, "commit", side_effect=_boom_commit),
+            patch.object(db_session, "rollback", side_effect=_spy_rollback),
+        ):
+            res = await executor.execute_tool_call("check_pincode", {"pincode": "560038"})
+
+        assert res == {"ok": False, "error": "tool_execution_error"}
+        assert rollback_calls == 1
+
+        # Transaction must be healthy so persist_voice_session_end commits cleanly.
+        await persist_voice_session_end(
+            db_session,
+            shipment=shipment,
+            conversation=conv,
+            settings=settings,
+            elapsed_seconds=30.0,
+            transcripts=[("agent", "Call ended cleanly.")],
+            reason="error_recovered",
+        )
+    finally:
+        await tms_client.aclose()
+
+    await db_session.refresh(conv)
+    assert conv.voice_seconds == 30
+    assert conv.estimated_cost_inr == Decimal("3.0000")

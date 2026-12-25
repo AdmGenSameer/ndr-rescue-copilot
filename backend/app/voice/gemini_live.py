@@ -15,11 +15,11 @@ from uuid import UUID
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from google import genai
 from google.genai import types
-from sqlalchemy import select
+from sqlalchemy import inspect as sa_inspect, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.agent.address_parser import redact_for_llm
+from app.agent.address_parser import parse_address_locally, redact_for_llm
 from app.agent.validators import (
     IST,
     is_valid_pincode_format,
@@ -102,7 +102,8 @@ def _mask_pending_payload(pending: dict[str, Any] | None) -> dict[str, Any]:
 
 
 def _mask_transcript_text(text: str) -> str:
-    cleaned = redact_for_llm(text).strip()
+    parsed = parse_address_locally(text)
+    cleaned = redact_for_llm(text, parsed_addr=parsed).strip()
     return cleaned[:_MAX_TEXT_INPUT_CHARS]
 
 
@@ -461,10 +462,23 @@ class VoiceToolExecutor:
                     "error": "pincode_not_serviceable",
                     "pincode": clean_pin,
                 }
+            verified_city = scrub_pii(city or pin_check.get("city") or self.shipment.city or "")
+            if not str(line1 or "").strip():
+                logger.info(
+                    "voice_tool_executed conv_id=%s tool=propose_outcome action=address_update requires_chat=true",
+                    self.conversation.id,
+                )
+                return {
+                    "ok": True,
+                    "pincode_verified": True,
+                    "requires_chat_for_address": True,
+                    "pincode": clean_pin,
+                    "city": verified_city,
+                }
             pending = {
                 "action": "address_update",
                 "pincode": clean_pin,
-                "city": scrub_pii(city or pin_check.get("city") or self.shipment.city or ""),
+                "city": verified_city,
                 "line1": str(line1 or "").strip(),
                 "landmark": str(landmark or "").strip(),
             }
@@ -691,6 +705,7 @@ class VoiceToolExecutor:
 
     async def execute_tool_call(self, name: str, args: dict[str, Any] | None) -> dict[str, Any]:
         """Dispatch an untrusted model tool call with strict server-side validation."""
+        conv_id = self.conversation.id
         safe_args = args if isinstance(args, dict) else {}
         try:
             if name == "check_pincode":
@@ -719,9 +734,15 @@ class VoiceToolExecutor:
                 )
             return {"ok": False, "error": f"unknown_tool:{name}"}
         except Exception as exc:
+            try:
+                await self.session.rollback()
+                await self.session.refresh(self.conversation)
+                await self.session.refresh(self.shipment)
+            except Exception:
+                pass
             logger.error(
                 "voice_tool_unhandled_error conv_id=%s tool=%s error_type=%s",
-                self.conversation.id,
+                conv_id,
                 name,
                 type(exc).__name__,
             )
@@ -740,6 +761,15 @@ async def persist_voice_session_end(
     ws_manager: Any = None,
 ) -> None:
     """Persist voice duration, INR unit cost, masked transcripts, and end timeline event."""
+    if not session.is_active:
+        try:
+            await session.rollback()
+        except Exception:
+            pass
+    if sa_inspect(conversation).expired_attributes:
+        await session.refresh(conversation)
+    if sa_inspect(shipment).expired_attributes:
+        await session.refresh(shipment)
     added_seconds = max(0, int(math.ceil(elapsed_seconds))) if elapsed_seconds > 0 else 0
     conversation.voice_seconds = int(conversation.voice_seconds or 0) + added_seconds
     conversation.estimated_cost_inr = compute_cost_inr(
@@ -1045,9 +1075,11 @@ async def ws_voice_endpoint(websocket: WebSocket, conversation_id: str) -> None:
                             if frame_type == "text":
                                 text_val = str(frame.get("text") or "").strip()[:_MAX_TEXT_INPUT_CHARS]
                                 if text_val:
-                                    if len(transcripts) < _MAX_TRANSCRIPT_ENTRIES:
-                                        transcripts.append(("customer", text_val))
-                                    await live_session.send_realtime_input(text=text_val)
+                                    safe_text = _mask_transcript_text(text_val)
+                                    if safe_text:
+                                        if len(transcripts) < _MAX_TRANSCRIPT_ENTRIES:
+                                            transcripts.append(("customer", safe_text))
+                                        await live_session.send_realtime_input(text=safe_text)
 
                     async def _downstream() -> str:
                         async for response in live_session.receive():
@@ -1172,6 +1204,8 @@ async def ws_voice_endpoint(websocket: WebSocket, conversation_id: str) -> None:
                             pass
                 elapsed = time.monotonic() - started_monotonic
                 try:
+                    if not session.is_active:
+                        await session.rollback()
                     await persist_voice_session_end(
                         session,
                         shipment=shipment,
