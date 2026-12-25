@@ -121,7 +121,7 @@ async def poll_once(
         )
 
     async with session_factory() as session:
-        open_count = await count_open_conversations(session, tms_key_hash)
+        open_count = await count_open_conversations(session, tms_key_hash, settings)
     slots = max(
         0,
         min(

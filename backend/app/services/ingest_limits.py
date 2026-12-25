@@ -1,8 +1,11 @@
 """Limits on how many customer conversations ingestion may have open at once."""
 
-from sqlalchemy import func, select
+from datetime import UTC, datetime, timedelta
+
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import Settings
 from app.models.schema import Conversation, ConversationState
 
 # The automation is finished with these: resolved, blocked, or handed to a person or voice.
@@ -16,12 +19,21 @@ INACTIVE_STATES = (
 )
 
 
-async def count_open_conversations(session: AsyncSession, tms_key_hash: str) -> int:
+async def count_open_conversations(
+    session: AsyncSession, tms_key_hash: str, settings: Settings
+) -> int:
     """Count this tenant's real conversations the automation is still working on.
 
-    Silent customers end in ``VOICE_ESCALATED``. Counting those would fill the cap for
-    good and stop ingestion, so inactive states are left out.
+    Anything counted for ever would fill the cap and stop ingestion for good. So inactive
+    states are left out, and so are abandoned chats: a customer who replies after the only
+    reminder and then goes quiet has no timer left that would ever change the state.
     """
+    quiet_since = datetime.now(UTC) - timedelta(
+        seconds=settings.REMINDER_AFTER_SECONDS + settings.VOICE_AFTER_SECONDS
+    )
+    last_activity = func.greatest(
+        Conversation.created_at, Conversation.last_agent_at, Conversation.last_customer_at
+    )
     return (
         await session.execute(
             select(func.count(Conversation.id)).where(
@@ -29,6 +41,11 @@ async def count_open_conversations(session: AsyncSession, tms_key_hash: str) -> 
                 Conversation.is_eval.is_(False),
                 Conversation.opted_out.is_(False),
                 Conversation.state.not_in(INACTIVE_STATES),
+                or_(
+                    Conversation.next_reminder_at.is_not(None),
+                    Conversation.next_voice_at.is_not(None),
+                    last_activity > quiet_since,
+                ),
             )
         )
     ).scalar_one()

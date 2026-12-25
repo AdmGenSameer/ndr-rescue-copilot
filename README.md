@@ -131,7 +131,7 @@ Dokploy already manages **Traefik**, automatic **Let's Encrypt HTTPS**, and **We
 | `POLL_INTERVAL_SECONDS` | `30` | Background worker cycle length. Each cycle reads the newest feed page(s) and part of a full sweep. |
 | `POLL_FULL_SWEEP_SECONDS` | `1800` | How often to start a full sweep of the open-NDR feed. |
 | `MAX_NEW_CONVERSATIONS_PER_CYCLE` | `10` | New customer conversations the worker may open per cycle, newest failed attempt first. `0` pauses the worker's ingestion. |
-| `MAX_OPEN_CONVERSATIONS` | `200` | New conversations stop (polling and webhook) while this many are active. Finished, taken-over and voice-escalated ones don't count. |
+| `MAX_OPEN_CONVERSATIONS` | `200` | New conversations stop (polling and webhook) while this many are active. Finished, taken-over, voice-escalated and abandoned ones don't count. |
 | `OPS_API_TOKEN` | `""` | Protects Ops/Brand/Metrics/WS routes (`HttpOnly` cookie or `Bearer`). Leave empty only for local dev. |
 | `COOKIE_SECURE` | _(auto)_ | Force `Secure` attribute on `ops_session` cookie; otherwise inferred from `X-Forwarded-Proto: https`. |
 | `LOG_LEVEL` | `INFO` | Application log level. |

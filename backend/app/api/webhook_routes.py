@@ -365,7 +365,8 @@ async def _ingest_webhook(request: Request, session: AsyncSession) -> dict[str, 
     tms_api_key = settings.TMS_API_KEY.strip()
     tms_key_hash = hash_tms_key(tms_api_key) if tms_api_key else "default"
 
-    if await count_open_conversations(session, tms_key_hash) >= settings.MAX_OPEN_CONVERSATIONS:
+    open_count = await count_open_conversations(session, tms_key_hash, settings)
+    if open_count >= settings.MAX_OPEN_CONVERSATIONS:
         already_ingested = (
             await session.execute(
                 select(Shipment.id).where(

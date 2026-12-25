@@ -196,8 +196,18 @@ async def test_one_malformed_row_does_not_block_the_page(
     assert "Secret Person" not in caplog.text
 
 
+async def test_single_malformed_row_alone_on_the_tail_page_is_skipped(rig: Rig) -> None:
+    for idx in range(50):
+        rig.seed(idx)
+    rig.seed(50, reason_code=None)
+    poller = _poller(rig)
+    await poller.read_cycle(_none_known)
+    assert len(poller.held) == 50
+
+
 async def test_page_with_only_malformed_rows_is_a_contract_error(rig: Rig) -> None:
-    rig.seed(1, reason_code=None)
+    for idx in range(5):
+        rig.seed(idx, reason_code=None)
     with pytest.raises(TmsContractError):
         await rig.client.list_ndr_page(1)
 
@@ -234,7 +244,7 @@ async def test_customer_write_during_a_sweep_waits_only_a_few_seconds(rig: Rig) 
     """Real clock, 20x faster: one token takes 0.107 s here and 2.14 s in production."""
     speed = 20
     rpm = 28 * speed
-    for idx in range(500):
+    for idx in range(3000):  # long enough that an unpaced sweep would not finish early
         rig.seed(idx)
     async with httpx.AsyncClient(transport=rig.fake.transport(), base_url=_BASE) as http_client:
         limiter = PostgresRateLimiter(rig.factory, rpm=rpm)
@@ -299,6 +309,39 @@ async def test_total_open_cap_frees_up_when_conversations_finish(rig: Rig) -> No
             .values(state=ConversationState.VOICE_ESCALATED.value)
         )
         await session.commit()
+    assert await poll_once(rig.factory, rig.client, orchestrator, poller) == 1
+
+
+async def test_abandoned_chat_does_not_hold_a_slot_for_ever(rig: Rig) -> None:
+    """A reply after the only reminder clears both timers, so nothing would escalate it."""
+    for idx in range(3):
+        rig.seed(idx)
+    orchestrator = Orchestrator(
+        _make_settings(MAX_NEW_CONVERSATIONS_PER_CYCLE=10, MAX_OPEN_CONVERSATIONS=1)
+    )
+    poller = _poller(rig)
+    assert await poll_once(rig.factory, rig.client, orchestrator, poller) == 1
+
+    async def quiet_since(age: timedelta) -> None:
+        then = datetime.now(UTC) - age
+        async with rig.factory() as session:
+            await session.execute(
+                update(Conversation)
+                .where(Conversation.tms_key_hash == rig.tenant)
+                .values(
+                    reminder_count=1,
+                    next_reminder_at=None,
+                    next_voice_at=None,
+                    last_agent_at=then,
+                    last_customer_at=then,
+                    created_at=then,
+                )
+            )
+            await session.commit()
+
+    await quiet_since(timedelta(minutes=80))  # still inside the 30 + 60 minute window
+    assert await poll_once(rig.factory, rig.client, orchestrator, poller) == 0
+    await quiet_since(timedelta(minutes=100))
     assert await poll_once(rig.factory, rig.client, orchestrator, poller) == 1
 
 

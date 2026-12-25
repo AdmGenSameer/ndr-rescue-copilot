@@ -25,6 +25,7 @@ from app.tms.schemas import (
 logger = logging.getLogger(__name__)
 
 _RETRYABLE_STATUS_CODES = frozenset({408, 429})
+_MIN_ROWS_FOR_CONTRACT_ERROR = 5
 
 _ModelT = TypeVar("_ModelT", bound=BaseModel)
 
@@ -433,8 +434,9 @@ class TmsClient:
     async def list_ndr_page(self, page: int, per_page: int = 50) -> TmsNdrPage:
         """Fetch one page of open NDRs, skipping malformed rows.
 
-        A page whose list is missing, or whose rows are all malformed, still raises
-        ``TmsContractError``: that is a changed contract, not one bad record.
+        A missing list, or several rows that are all malformed, still raises
+        ``TmsContractError``: that is a changed contract, not one bad record. A few bad
+        rows alone on the last page must not raise, or they would block every poll.
         """
         if page <= 0 or per_page <= 0:
             raise ValueError("page and per_page must be positive")
@@ -455,7 +457,8 @@ class TmsClient:
                     problems = _describe_problems(exc)
                 else:
                     valid.append(row)
-            if valid and len(valid) < len(rows):
+            all_bad = not valid and len(rows) >= _MIN_ROWS_FOR_CONTRACT_ERROR
+            if len(valid) < len(rows) and not all_bad:
                 logger.error(
                     "tms_ndr_rows_skipped tms_key_hash=%s page=%d skipped=%d last_problems=%s",
                     self.tms_key_hash,
