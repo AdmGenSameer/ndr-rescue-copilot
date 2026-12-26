@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.crypto import hash_tms_key
 from app.models.schema import IdempotencyLedger, RateLimitBucket, Shipment, TimelineEvent
+from app.tms.client import TmsRetryableError
 from app.tms.writeback import (
     TmsWriteUnknownOutcomeError,
     compute_idempotency_key,
@@ -139,6 +140,27 @@ async def test_booking_again_after_a_return_is_not_mistaken_for_a_repeat(
         assert writer.state()["status"] == "REATTEMPT_SCHEDULED"
         await writer.write("rto", {"reason": "no longer needed"})
         assert writer.state()["status"] == "RTO_CONFIRMED"
+
+
+async def test_rebooking_after_a_return_does_not_replay_a_booking_with_a_lost_answer(
+    db_session: AsyncSession,
+) -> None:
+    async with _writer(db_session) as writer:
+        real_get = writer.client.get_shipment
+
+        async def unreadable(awb: str):
+            raise TmsRetryableError("down", status_code=503)
+
+        writer.client.get_shipment = unreadable
+        writer.fake.lose_next_write_response(count=10)
+        with pytest.raises(TmsWriteUnknownOutcomeError):
+            await writer.write("reattempt", _A)
+        writer.fake._lost_write_queue.clear()
+        writer.client.get_shipment = real_get
+
+        await writer.write("rto", {"reason": "no longer needed"})
+        await writer.write("reattempt", _A)
+        assert writer.state()["status"] == "REATTEMPT_SCHEDULED"
 
 
 async def test_same_return_with_another_reason_is_written_once(db_session: AsyncSession) -> None:

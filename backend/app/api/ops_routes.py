@@ -49,6 +49,7 @@ from app.tms.writeback import (
     TmsWriteUnknownOutcomeError,
     execute_idempotent_write,
     retry_or_reconcile_write,
+    unsettled_writes,
 )
 
 logger = logging.getLogger(__name__)
@@ -94,6 +95,8 @@ class OpsWritebackRequest(BaseModel):
     city: str | None = Field(default=None, max_length=128)
     pincode: str | None = None
     reason: str | None = Field(default=None, max_length=255)
+    # The TMS accepts a change after a return and drops the return, so the desk must mean it.
+    override_return: bool = False
 
 
 class OpsRetryWriteRequest(BaseModel):
@@ -364,6 +367,17 @@ def _resolve_tenant_tms_key(request: Request, shipment: Shipment) -> str:
     return tenant_api_key
 
 
+def _date_refusal(error: str | None) -> str:
+    """Put a ``resolve_reattempt_date`` refusal into words for the operator."""
+    code, _, rest = (error or "").partition(":")
+    suggested = rest.partition("suggested=")[2]
+    text = {
+        "sunday_not_allowed": "There are no Sunday deliveries",
+        "date_out_of_range": "The date must be within the next 3 days",
+    }.get(code, "Choose a valid re-attempt date")
+    return f"{text}; the nearest allowed date is {suggested}" if suggested else text
+
+
 def _endpoint_for_action(awb: str, action: str) -> str:
     encoded_awb = quote(awb, safe="")
     if action == "reattempt":
@@ -435,22 +449,7 @@ async def get_conversation_detail(
         for m in messages
     ]
     detail["timeline_events"] = [_serialize_timeline_event(e) for e in timeline]
-    unknown_rows = (
-        await session.execute(
-            select(IdempotencyLedger)
-            .where(
-                IdempotencyLedger.tms_key_hash == shipment.tms_key_hash,
-                IdempotencyLedger.awb == shipment.awb,
-                IdempotencyLedger.status.in_(
-                    (
-                        IdempotencyStatus.UNKNOWN_TIMEOUT.value,
-                        IdempotencyStatus.PENDING.value,
-                    )
-                ),
-            )
-            .order_by(IdempotencyLedger.updated_at.desc())
-        )
-    ).scalars().all()
+    unknown_rows = await unsettled_writes(session, shipment)
     detail["unknown_writes"] = [
         {
             "idempotency_key": row.idempotency_key,
@@ -569,6 +568,13 @@ async def release_conversation(
     # proposal. A write with an unknown outcome stays visible until it is settled.
     if (conv.pending_action or {}).get("action") != "ops_reconcile":
         conv.pending_action = None
+        # A chat with a written order has no question open, so it goes back to settled.
+        if conv.final_action in _VALID_ACTIONS:
+            conv.state = (
+                ConversationState.RTO_CONFIRMED.value
+                if conv.final_action == "rto"
+                else ConversationState.RESOLVED.value
+            )
 
     session.add(
         TimelineEvent(
@@ -742,7 +748,7 @@ async def ops_writeback_conversation(
         if err is not None or resolved_date is None:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail=f"Invalid re-attempt date: {err or 'invalid_date'}",
+                detail=_date_refusal(err),
             )
         valid_slot = validate_slot(body.slot)
         if valid_slot is None:
@@ -801,6 +807,22 @@ async def ops_writeback_conversation(
     await session.commit()
 
     async with open_tms_client(request, tenant_api_key) as tms_client:
+        if action != "rto" and not body.override_return:
+            try:
+                remote = await tms_client.get_shipment(shipment.awb)
+            except TmsError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail="Could not read the shipment from the TMS, so nothing was sent; please try again",
+                ) from exc
+            if remote.status.strip().upper() == "RTO_CONFIRMED":
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail={
+                        "code": "return_in_progress",
+                        "message": "This shipment is being returned, so nothing was sent",
+                    },
+                )
         try:
             result = await execute_idempotent_write(
                 session,
@@ -1041,6 +1063,15 @@ async def ops_retry_unknown_write(
                 detail="TMS write still has unknown outcome; please retry again shortly",
             ) from exc
         except TmsWritePermanentError as exc:
+            # The outcome is known now, so the desk is told to book again, not to retry.
+            conv = (
+                await session.execute(
+                    select(Conversation).where(Conversation.id == conv_uuid).with_for_update()
+                )
+            ).scalar_one()
+            if (conv.pending_action or {}).get("idempotency_key") == idempotency_key:
+                conv.pending_action = {**conv.pending_action, "status": "failed_permanent"}
+            await session.commit()
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY
                 if exc.status_code and 400 <= exc.status_code < 500

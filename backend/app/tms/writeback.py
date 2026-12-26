@@ -117,8 +117,8 @@ def compute_idempotency_key(
 ) -> str:
     """Compute a deterministic, tenant-scoped Idempotency-Key bounded to 255 chars.
 
-    ``revision`` is the number of earlier successful writes of this action. Without it, going
-    A -> B -> A would replay the first A's response while B still stands.
+    ``revision`` is the number of earlier successful writes this one can replace. Without it,
+    going A -> B -> A would replay the first A's response while B still stands.
     """
     if not tms_key_hash or not tms_key_hash.strip():
         raise ValueError("tms_key_hash must not be empty")
@@ -361,7 +361,9 @@ async def execute_idempotent_write(
         )
         await session.commit()
         return result
-    revision = sum(1 for row in earlier if row.action == action)
+    # Counting returns too: a booking whose answer was lost, then a return, then the same booking
+    # must not reuse the first key, or the TMS replays "booked" while the return stands.
+    revision = len(earlier)
     idempotency_key = compute_idempotency_key(
         tms_key_hash, awb, ndr_id, action, payload, revision=revision
     )
@@ -632,6 +634,37 @@ class TmsRetryRefused(Exception):
         super().__init__(detail)
         self.detail = detail
         self.tms_unreadable = tms_unreadable
+
+
+async def unsettled_writes(session: AsyncSession, shipment: Shipment) -> list[IdempotencyLedger]:
+    """Writes with an unknown outcome that still matter, newest first.
+
+    One that a later successful write replaced can never be retried, so it is left out.
+    """
+    rows = (
+        await session.execute(
+            select(IdempotencyLedger)
+            .where(
+                IdempotencyLedger.tms_key_hash == shipment.tms_key_hash,
+                IdempotencyLedger.awb == shipment.awb,
+                IdempotencyLedger.status.in_(
+                    (IdempotencyStatus.UNKNOWN_TIMEOUT.value, IdempotencyStatus.PENDING.value)
+                ),
+            )
+            .order_by(IdempotencyLedger.updated_at.desc())
+        )
+    ).scalars().all()
+    if not rows:
+        return []
+    done = await successful_writes(session, shipment, "reattempt", "address_update", "prepaid", "rto")
+
+    def replaced(row: IdempotencyLedger) -> bool:
+        if row.action == "opt_out":
+            return False
+        rivals = _DELIVERY_PLAN_ACTIONS if row.action in _DELIVERY_PLAN_ACTIONS else (row.action, "rto")
+        return any(w.action in rivals and w.updated_at > row.created_at for w in done)
+
+    return [row for row in rows if not replaced(row)]
 
 
 async def _refusal_reason(

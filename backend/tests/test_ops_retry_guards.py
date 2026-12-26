@@ -180,3 +180,101 @@ async def test_voice_escalate_says_so_when_nothing_happened(
     async with _make_async_client(app) as client:
         resp = await client.post(f"/api/conversations/{conv.id}/voice-escalate", headers=_AUTH)
     assert resp.status_code == 409, resp.text
+
+
+async def _detail(client: httpx.AsyncClient, conv: Conversation) -> dict:
+    resp = await client.get(f"/api/conversations/{conv.id}", headers=_AUTH)
+    assert resp.status_code == 200, resp.text
+    return resp.json()
+
+
+async def _write(client: httpx.AsyncClient, conv: Conversation, **body) -> httpx.Response:
+    return await client.post(f"/api/conversations/{conv.id}/writeback", json=body, headers=_AUTH)
+
+
+async def test_unknown_write_is_no_longer_listed_after_a_newer_booking(
+    db_session: AsyncSession, db_engine: AsyncEngine
+) -> None:
+    old = _slot("morning")
+    app, _, _, _, conv, key = await _setup(db_session, db_engine, "reattempt", old)
+    async with _make_async_client(app) as client:
+        assert [w["idempotency_key"] for w in (await _detail(client, conv))["unknown_writes"]] == [key]
+        assert (await _write(client, conv, action="reattempt", date=old["date"], slot="evening")).status_code == 200
+        assert (await _detail(client, conv))["unknown_writes"] == []
+
+
+@pytest.mark.parametrize("action,payload", [("rto", {"reason": "x"}), ("opt_out", {})])
+async def test_unrelated_booking_does_not_hide_an_unknown_return_or_stop(
+    db_session: AsyncSession, db_engine: AsyncEngine, action: str, payload: dict
+) -> None:
+    app, _, _, _, conv, key = await _setup(db_session, db_engine, action, payload)
+    async with _make_async_client(app) as client:
+        assert (await _write(client, conv, action="prepaid")).status_code == 200
+        assert [w["idempotency_key"] for w in (await _detail(client, conv))["unknown_writes"]] == [key]
+
+
+async def test_retry_the_tms_rejects_is_marked_as_failed(
+    db_session: AsyncSession, db_engine: AsyncEngine
+) -> None:
+    payload = {"line1": "House 19, Park Lane", "landmark": "", "city": "Pune", "pincode": "999999"}
+    app, fake, _, _, conv, _ = await _setup(db_session, db_engine, "address_update", payload)
+    fake.seed_pincode("999999", serviceable=False)
+    async with _make_async_client(app) as client:
+        resp = await client.post(
+            f"/api/conversations/{conv.id}/retry-write", json={"line1": payload["line1"]}, headers=_AUTH
+        )
+        assert resp.status_code == 422, resp.text
+        detail = await _detail(client, conv)
+    assert detail["pending_action"]["status"] == "failed_permanent"
+    assert detail["unknown_writes"] == []
+
+
+async def test_booking_over_a_return_needs_an_explicit_override(
+    db_session: AsyncSession, db_engine: AsyncEngine
+) -> None:
+    app, fake, api_key, shipment, conv, _ = await _setup(db_session, db_engine, "reattempt", _slot("morning"))
+    fake._tenants[api_key].shipments[shipment.awb]["status"] = "RTO_CONFIRMED"
+    body = {"action": "reattempt", "date": _next_non_sunday_ist(1), "slot": "evening"}
+    async with _make_async_client(app) as client:
+        refused = await _write(client, conv, **body)
+        assert refused.status_code == 409, refused.text
+        assert refused.json()["detail"]["code"] == "return_in_progress"
+        assert _posts(fake) == 0
+        allowed = await _write(client, conv, **body, override_return=True)
+    assert allowed.status_code == 200, allowed.text
+    assert fake.get_shipment_state(api_key, shipment.awb)["status"] == "REATTEMPT_SCHEDULED"
+
+
+async def test_nothing_is_booked_when_the_return_check_cannot_read_the_tms(
+    db_session: AsyncSession, db_engine: AsyncEngine
+) -> None:
+    app, fake, _, _, conv, _ = await _setup(db_session, db_engine, "reattempt", _slot("morning"))
+    fake.fail_next_5xx(3)
+    async with _make_async_client(app) as client:
+        resp = await _write(client, conv, action="prepaid")
+    assert resp.status_code == 502, resp.text
+    assert _posts(fake) == 0
+
+
+async def test_sunday_refusal_is_readable(db_session: AsyncSession, db_engine: AsyncEngine) -> None:
+    app, _, _, _, conv, _ = await _setup(db_session, db_engine, "reattempt", _slot("morning"))
+    async with _make_async_client(app) as client:
+        resp = await _write(client, conv, action="reattempt", date="2020-01-05", slot="morning")
+    assert resp.status_code == 422
+    assert "suggested=" not in resp.text and "_" not in resp.json()["detail"]
+
+
+@pytest.mark.parametrize(
+    "final_action,expected",
+    [("reattempt", "RESOLVED"), ("rto", "RTO_CONFIRMED"), (None, "AWAITING_REPLY"), ("close_politely", "AWAITING_REPLY")],
+)
+async def test_release_returns_a_booked_chat_to_its_settled_state(
+    db_session: AsyncSession, db_engine: AsyncEngine, final_action: str | None, expected: str
+) -> None:
+    app, _, _, _, conv, _ = await _setup(db_session, db_engine, "reattempt", _slot("morning"))
+    conv.pending_action = None
+    conv.final_action = final_action
+    await db_session.commit()
+    async with _make_async_client(app) as client:
+        resp = await client.post(f"/api/conversations/{conv.id}/release", headers=_AUTH)
+    assert resp.json()["state"] == expected
