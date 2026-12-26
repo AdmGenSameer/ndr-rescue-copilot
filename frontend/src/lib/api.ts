@@ -18,13 +18,30 @@ import type {
 export class ApiError extends Error {
   readonly status: number;
   readonly detail: string;
+  readonly code: string | null;
 
-  constructor(status: number, detail: string) {
+  constructor(status: number, detail: string, code: string | null = null) {
     super(detail);
     this.name = "ApiError";
     this.status = status;
     this.detail = detail;
+    this.code = code;
   }
+}
+
+/** The API sends a string, a `{code, message}` object, or a list of field errors. */
+function readErrorDetail(raw: unknown): { detail: string; code: string | null } {
+  if (Array.isArray(raw)) {
+    const messages = raw.map((item: { loc?: unknown[]; msg?: string }) =>
+      [item.loc?.at(-1), item.msg].filter(Boolean).join(": "),
+    );
+    return { detail: messages.join("; ") || "Invalid request", code: null };
+  }
+  if (raw && typeof raw === "object") {
+    const { code, message } = raw as { code?: string; message?: string };
+    return { detail: message ?? "Request failed", code: code ?? null };
+  }
+  return { detail: String(raw), code: null };
 }
 
 export class UnauthorizedError extends ApiError {
@@ -60,11 +77,12 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   }
 
   if (!res.ok) {
-    const detail =
+    const { detail, code } = readErrorDetail(
       payload && typeof payload === "object" && "detail" in payload
-        ? String((payload as { detail: unknown }).detail)
-        : `Request failed with HTTP ${res.status}`;
-    throw new ApiError(res.status, detail);
+        ? (payload as { detail: unknown }).detail
+        : `Request failed with HTTP ${res.status}`,
+    );
+    throw new ApiError(res.status, detail, code);
   }
 
   return payload as T;

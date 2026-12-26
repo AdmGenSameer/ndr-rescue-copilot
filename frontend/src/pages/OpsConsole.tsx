@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, RefreshCw } from "lucide-react";
 import { ChatThread } from "../components/ChatThread";
 import { ConversationList } from "../components/ConversationList";
@@ -22,6 +22,7 @@ import {
   takeoverConversation,
 } from "../lib/api";
 import type {
+  ActionResult,
   BrandConfig,
   ConversationDetail,
   ConversationSummary,
@@ -46,6 +47,9 @@ export function OpsConsole({ onAuthChanged }: OpsConsoleProps) {
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [total, setTotal] = useState(0);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  // A slow answer about one shipment must not show up under another one.
+  const selectedIdRef = useRef<string | null>(null);
+  selectedIdRef.current = selectedId;
   const [detail, setDetail] = useState<ConversationDetail | null>(null);
   const [compactAuditOpen, setCompactAuditOpen] = useState(false);
 
@@ -77,12 +81,8 @@ export function OpsConsole({ onAuthChanged }: OpsConsoleProps) {
       setTotal(convData.total);
       setBrands(brandData);
 
-      setSelectedId((prev) => {
-        if (prev && convData.items.some((item) => item.id === prev)) {
-          return prev;
-        }
-        return convData.items[0]?.id ?? null;
-      });
+      // Stay on the open chat even if it left the list, or a refresh would drop a half-filled form.
+      setSelectedId((prev) => prev ?? convData.items[0]?.id ?? null);
     } catch (err) {
       if (err instanceof UnauthorizedError) {
         handleUnauthorized();
@@ -97,15 +97,14 @@ export function OpsConsole({ onAuthChanged }: OpsConsoleProps) {
   const loadDetail = useCallback(
     async (convId: string) => {
       setLoadingDetail(true);
-      setActionError(null);
       try {
         const data = await getConversationDetail(convId);
-        setDetail(data);
+        if (selectedIdRef.current === convId) setDetail(data);
       } catch (err) {
         if (err instanceof UnauthorizedError) {
           handleUnauthorized();
         } else {
-          setActionError(
+          setLoadError(
             err instanceof Error ? err.message : "Failed to load conversation detail.",
           );
         }
@@ -119,6 +118,10 @@ export function OpsConsole({ onAuthChanged }: OpsConsoleProps) {
   useEffect(() => {
     void loadDashboard();
   }, [loadDashboard]);
+
+  useEffect(() => {
+    setActionError(null);
+  }, [selectedId]);
 
   useEffect(() => {
     if (!authRequired && selectedId) {
@@ -147,21 +150,31 @@ export function OpsConsole({ onAuthChanged }: OpsConsoleProps) {
     setFilters((prev) => ({ ...prev, include_eval: next }));
   };
 
-  const runAction = async (fn: () => Promise<void>) => {
-    if (!selectedId) return;
+  const runAction = async (fn: () => Promise<unknown>): Promise<ActionResult> => {
+    const convId = selectedId;
+    if (!convId) return { ok: false, code: null };
     setActionPending(true);
     setActionError(null);
     try {
-      await fn();
-      await Promise.all([loadDashboard(), loadDetail(selectedId)]);
-    } catch (err) {
-      if (err instanceof UnauthorizedError) {
-        handleUnauthorized();
-      } else if (err instanceof ApiError) {
-        setActionError(err.detail);
-      } else {
-        setActionError("Action failed. Please try again.");
+      let failure: unknown = null;
+      try {
+        await fn();
+      } catch (err) {
+        failure = err;
       }
+      if (failure instanceof UnauthorizedError) {
+        handleUnauthorized();
+        return { ok: false, code: null };
+      }
+      // Reload after a failure too: a write with an unknown outcome changes the chat.
+      await Promise.all([loadDashboard(), loadDetail(convId)]);
+      if (failure === null) return { ok: true, code: null };
+      if (selectedIdRef.current === convId) {
+        setActionError(
+          failure instanceof ApiError ? failure.detail : "Action failed. Please try again.",
+        );
+      }
+      return { ok: false, code: failure instanceof ApiError ? failure.code : null };
     } finally {
       setActionPending(false);
     }
@@ -303,25 +316,29 @@ export function OpsConsole({ onAuthChanged }: OpsConsoleProps) {
               </div>
             ) : (
               <ChatThread
+                key={detail.id}
                 detail={detail}
+                allowedActions={
+                  brands.find((brand) => brand.brand_name === detail.brand_name)?.allowed_actions
+                }
                 onTakeover={() =>
-                  runAction(() => takeoverConversation(detail.id).then(() => undefined))
+                  runAction(() => takeoverConversation(detail.id))
                 }
                 onRelease={() =>
-                  runAction(() => releaseConversation(detail.id).then(() => undefined))
+                  runAction(() => releaseConversation(detail.id))
                 }
                 onSendReply={(text) =>
-                  runAction(() => sendOpsReply(detail.id, text).then(() => undefined))
+                  runAction(() => sendOpsReply(detail.id, text))
                 }
                 onWriteback={(payload) =>
-                  runAction(() => submitOpsWriteback(detail.id, payload).then(() => undefined))
+                  runAction(() => submitOpsWriteback(detail.id, payload))
                 }
                 onRetryWrite={(payload) =>
-                  runAction(() => retryOpsUnknownWrite(detail.id, payload).then(() => undefined))
+                  runAction(() => retryOpsUnknownWrite(detail.id, payload))
                 }
                 onOpenVoiceModal={() => void handleStartVoiceCall()}
                 onShowAuditTab={() => setCompactAuditOpen(true)}
-                actionPending={actionPending || loadingDetail}
+                actionPending={actionPending || detail.id !== selectedId}
                 actionError={actionError}
               />
             )

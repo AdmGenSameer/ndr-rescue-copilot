@@ -14,8 +14,8 @@ interface ShipmentTimelineProps {
 }
 
 function eventDotColor(eventType: string): string {
-  if (eventType === "tms_write_succeeded") return "bg-[#15803D]";
-  if (["tms_write_failed", "opt_out", "needs_attention"].includes(eventType)) return "bg-[#B91C1C]";
+  if (["tms_write_succeeded", "outcome_confirmed"].includes(eventType)) return "bg-[#15803D]";
+  if (["tms_write_failed", "ops_write_unknown", "opt_out", "needs_attention"].includes(eventType)) return "bg-[#B91C1C]";
   if (eventType === "guard_triggered" || eventType === "voice_escalated") {
     return "bg-[#B45309]";
   }

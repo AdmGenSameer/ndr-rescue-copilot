@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import {
   Activity,
   AlertTriangle,
@@ -28,6 +28,7 @@ import {
   isTerminalOrOptedOut,
 } from "../lib/format";
 import type {
+  ActionResult,
   AllowedAction,
   ConversationDetail,
   OpsRetryWriteRequest,
@@ -36,28 +37,59 @@ import type {
 
 interface ChatThreadProps {
   detail: ConversationDetail;
-  onTakeover: () => Promise<void>;
-  onRelease: () => Promise<void>;
-  onSendReply: (text: string) => Promise<void>;
-  onWriteback: (payload: OpsWritebackRequest) => Promise<void>;
-  onRetryWrite: (payload: OpsRetryWriteRequest) => Promise<void>;
+  /** Actions the brand allows; all of them while the brands are still loading. */
+  allowedActions?: string[];
+  onTakeover: () => Promise<ActionResult>;
+  onRelease: () => Promise<ActionResult>;
+  onSendReply: (text: string) => Promise<ActionResult>;
+  onWriteback: (payload: OpsWritebackRequest) => Promise<ActionResult>;
+  onRetryWrite: (payload: OpsRetryWriteRequest) => Promise<ActionResult>;
   onOpenVoiceModal: () => void;
   onShowAuditTab?: () => void;
   actionPending: boolean;
   actionError: string | null;
 }
 
-function defaultIstReattemptDate(): string {
-  const istMs = Date.now() + 5.5 * 60 * 60 * 1000;
-  const candidate = new Date(istMs + 24 * 60 * 60 * 1000);
-  if (candidate.getUTCDay() === 0) {
-    candidate.setUTCDate(candidate.getUTCDate() + 1);
-  }
-  return candidate.toISOString().slice(0, 10);
+const WRITEBACK_OPTIONS: [AllowedAction, string][] = [
+  ["reattempt", "Re-attempt delivery"],
+  ["address_update", "Update address"],
+  ["prepaid", "Switch to prepaid"],
+  ["rto", "Confirm RTO"],
+];
+
+/** Today to +3 days in IST, without Sundays: the only dates the TMS accepts. */
+function istReattemptDates(): { value: string; label: string }[] {
+  const istNow = Date.now() + 5.5 * 60 * 60 * 1000;
+  return [0, 1, 2, 3]
+    .map((offset) => ({ offset, day: new Date(istNow + offset * 24 * 60 * 60 * 1000) }))
+    .filter(({ day }) => day.getUTCDay() !== 0)
+    .map(({ offset, day }) => {
+      const label = day.toLocaleDateString("en-IN", {
+        weekday: "short",
+        day: "numeric",
+        month: "short",
+        timeZone: "UTC",
+      });
+      return {
+        value: day.toISOString().slice(0, 10),
+        label: offset === 0 ? `Today, ${label}` : label,
+      };
+    });
+}
+
+function formatPending(pending: Record<string, unknown>): string {
+  return Object.entries(pending)
+    .filter(([, v]) => v !== null && v !== undefined && v !== "")
+    .map(([k, v]) => {
+      const value = typeof v === "object" ? `(${formatPending(v as Record<string, unknown>)})` : v;
+      return `${k.replace(/_/g, " ")}: ${String(value)}`;
+    })
+    .join(", ");
 }
 
 export function ChatThread({
   detail,
+  allowedActions,
   onTakeover,
   onRelease,
   onSendReply,
@@ -73,33 +105,34 @@ export function ChatThread({
   const [copiedId, setCopiedId] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
 
+  const actionOptions = WRITEBACK_OPTIONS.filter(
+    ([action]) => !allowedActions || allowedActions.includes(action),
+  );
+  const reattemptDates = istReattemptDates();
+
   // Ops write-back form state (task 5.1)
   const [writebackOpen, setWritebackOpen] = useState(false);
-  const [wbAction, setWbAction] = useState<AllowedAction>("reattempt");
-  const [wbDate, setWbDate] = useState<string>(() => defaultIstReattemptDate());
+  const [wbAction, setWbAction] = useState<AllowedAction>(
+    actionOptions[0]?.[0] ?? "reattempt",
+  );
+  const [wbDate, setWbDate] = useState<string>(
+    // Tomorrow by default, or today when there is nothing later.
+    () => (reattemptDates.find((d) => !d.label.startsWith("Today")) ?? reattemptDates[0]).value,
+  );
   const [wbSlot, setWbSlot] = useState<"morning" | "afternoon" | "evening">("morning");
   const [wbNote, setWbNote] = useState("");
   const [wbLine1, setWbLine1] = useState("");
   const [wbLandmark, setWbLandmark] = useState("");
-  const [wbCity, setWbCity] = useState("");
-  const [wbPincode, setWbPincode] = useState("");
+  const [wbCity, setWbCity] = useState(detail.shipment.city || "");
+  const [wbPincode, setWbPincode] = useState(detail.shipment.pincode || "");
   const [wbReason, setWbReason] = useState("ops_confirmed");
   const [wbConfirming, setWbConfirming] = useState(false);
+  const [wbOverReturn, setWbOverReturn] = useState(false);
 
   // Unknown write retry state (task 5.2)
   const [retryLine1, setRetryLine1] = useState("");
   const [retryLandmark, setRetryLandmark] = useState("");
-
-  useEffect(() => {
-    setWbConfirming(false);
-    setWritebackOpen(false);
-    setWbLine1("");
-    setWbLandmark("");
-    setWbCity(detail.shipment.city || "");
-    setWbPincode(detail.shipment.pincode || "");
-    setRetryLine1("");
-    setRetryLandmark("");
-  }, [detail.id, detail.shipment.city, detail.shipment.pincode]);
+  const [retryNote, setRetryNote] = useState("");
 
   const handleCopyText = async (value: string, kind: "id" | "link") => {
     try {
@@ -123,14 +156,19 @@ export function ChatThread({
   const unknownWrite = detail.unknown_writes?.[0] ?? null;
   const pendingReconcile =
     detail.pending_action?.action === "ops_reconcile" ? detail.pending_action : null;
-  const hasUnknownWrite = unknownWrite !== null || pendingReconcile !== null;
-  const unknownWriteAction = String(
-    unknownWrite?.action ?? pendingReconcile?.original_action ?? "",
-  );
-  const unknownWriteKey = String(
-    unknownWrite?.idempotency_key ?? pendingReconcile?.idempotency_key ?? "",
-  );
+  // The TMS said no to this write, so sending it again can't help.
+  const rejectedAction =
+    pendingReconcile?.status === "failed_permanent"
+      ? String(pendingReconcile.original_action ?? "")
+      : null;
+  const unknownWriteAction = unknownWrite?.action ?? "";
   const unknownWriteNeedsLine1 = unknownWriteAction === "address_update";
+  // Stored writes are masked, so the desk has to type these again to send them.
+  const hiddenNote = unknownWrite?.request_payload?.note === "[REDACTED]";
+  const hiddenLandmark = unknownWrite?.request_payload?.landmark === "[REDACTED]";
+  // A STOP may always be sent again; anything else only while the desk holds the chat.
+  const retryNeedsTakeover =
+    unknownWriteAction !== "opt_out" && !isHumanTakeover && detail.state !== "OPTED_OUT";
 
   const buildWritebackPayload = (): OpsWritebackRequest => {
     if (wbAction === "reattempt") {
@@ -162,14 +200,14 @@ export function ChatThread({
   const writebackValid =
     wbAction === "prepaid" ||
     wbAction === "rto" ||
-    (wbAction === "reattempt" && /^\d{4}-\d{2}-\d{2}$/.test(wbDate)) ||
+    (wbAction === "reattempt" && reattemptDates.some((d) => d.value === wbDate)) ||
     (wbAction === "address_update" &&
       wbLine1.trim().length > 0 &&
       /^\d{6}$/.test(wbPincode.trim()));
 
   const writebackSummary =
     wbAction === "reattempt"
-      ? `Re-attempt on ${wbDate} (${wbSlot})${wbNote.trim() ? `, note: ${wbNote.trim()}` : ""}`
+      ? `Re-attempt on ${reattemptDates.find((d) => d.value === wbDate)?.label ?? wbDate} (${wbSlot})${wbNote.trim() ? `, note: ${wbNote.trim()}` : ""}`
       : wbAction === "address_update"
         ? `Address update to ${[wbLine1, wbLandmark, wbCity, wbPincode]
             .map((part) => part.trim())
@@ -181,22 +219,35 @@ export function ChatThread({
 
   const handleConfirmWriteback = async () => {
     if (!writebackValid || actionPending) return;
-    await onWriteback(buildWritebackPayload());
-    setWbConfirming(false);
-    setWritebackOpen(false);
+    const result = await onWriteback({
+      ...buildWritebackPayload(),
+      ...(wbOverReturn ? { override_return: true } : {}),
+    });
+    if (result.ok) {
+      setWbConfirming(false);
+      setWritebackOpen(false);
+      setWbOverReturn(false);
+      return;
+    }
+    // Keep what was typed. After a return the desk may insist, which takes a second confirm.
+    const beingReturned = result.code === "return_in_progress";
+    setWbOverReturn(beingReturned);
+    setWbConfirming(beingReturned);
   };
 
   const handleRetryUnknownWrite = async () => {
-    if (actionPending) return;
-    await onRetryWrite({
-      ...(unknownWriteKey ? { idempotency_key: unknownWriteKey } : {}),
-      ...(unknownWriteNeedsLine1 && retryLine1.trim()
-        ? { line1: retryLine1.trim() }
-        : {}),
-      ...(unknownWriteNeedsLine1 && retryLandmark.trim()
-        ? { landmark: retryLandmark.trim() }
-        : {}),
+    if (actionPending || !unknownWrite) return;
+    const result = await onRetryWrite({
+      idempotency_key: unknownWrite.idempotency_key,
+      ...(unknownWriteNeedsLine1 && retryLine1.trim() ? { line1: retryLine1.trim() } : {}),
+      ...(hiddenLandmark && retryLandmark.trim() ? { landmark: retryLandmark.trim() } : {}),
+      ...(hiddenNote && retryNote.trim() ? { note: retryNote.trim() } : {}),
     });
+    if (result.ok) {
+      setRetryLine1("");
+      setRetryLandmark("");
+      setRetryNote("");
+    }
   };
   const stateLabel = formatLabel(STATE_LABELS, detail.state);
   const outcomeLabel = detail.final_action
@@ -210,8 +261,8 @@ export function ChatThread({
     e.preventDefault();
     const cleaned = replyText.trim();
     if (!cleaned || isOptedOut || actionPending) return;
-    await onSendReply(cleaned);
-    setReplyText("");
+    const result = await onSendReply(cleaned);
+    if (result.ok) setReplyText("");
   };
 
   return (
@@ -388,73 +439,93 @@ export function ChatThread({
           <div className="mt-2 rounded-md border border-[#E5E7EB] bg-[#F6F7F8] px-3 py-1.5 text-xs text-[#14181F]">
             <span className="font-medium">Pending confirmation: </span>
             <span className="text-[#5A6577]">
-              {Object.entries(detail.pending_action)
-                .filter(([, v]) => v !== null && v !== undefined && v !== "")
-                .map(([k, v]) => `${k.replace(/_/g, " ")}: ${String(v)}`)
-                .join(", ")}
+              {formatPending(detail.pending_action)}
             </span>
           </div>
         )}
 
-        {hasUnknownWrite && (
+        {rejectedAction !== null && (
+          <div className="mt-2 flex items-start gap-1.5 rounded-md border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-xs text-[#B91C1C]">
+            <AlertTriangle className="mt-px size-3.5 shrink-0" />
+            <span>
+              The TMS rejected this change ({formatLabel(ACTION_LABELS, rejectedAction)}). Nothing
+              was saved; {isHumanTakeover ? "book" : "take over and book"} a different outcome.
+            </span>
+          </div>
+        )}
+
+        {unknownWrite && (
           <div className="mt-2 rounded-md border border-[#FDE68A] bg-[#FFFBEB] px-3 py-2 text-xs text-[#92400E]">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex min-w-0 items-center gap-1.5">
+              <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                 <AlertTriangle className="size-3.5 shrink-0 text-[#B45309]" />
                 <span className="font-medium">
-                  Unknown TMS write ({unknownWriteAction || "write"})
+                  Not confirmed by the TMS: {formatLabel(ACTION_LABELS, unknownWriteAction)}
                 </span>
-                {unknownWrite && (
-                  <span className="text-[#B45309]">
-                    · {unknownWrite.status.toLowerCase()} · {unknownWrite.attempts}{" "}
-                    attempt{unknownWrite.attempts === 1 ? "" : "s"}
-                  </span>
-                )}
-                {unknownWriteKey && (
-                  <span
-                    title={unknownWriteKey}
-                    className="truncate font-mono text-[11px] text-[#78350F]"
-                  >
-                    ({unknownWriteKey.slice(0, 20)}…)
-                  </span>
-                )}
+                <span title={unknownWrite.idempotency_key} className="text-[#B45309]">
+                  {unknownWrite.attempts} attempt{unknownWrite.attempts === 1 ? "" : "s"}
+                </span>
               </div>
               <button
                 type="button"
                 disabled={
                   actionPending ||
+                  retryNeedsTakeover ||
                   (unknownWriteNeedsLine1 && retryLine1.trim().length === 0)
                 }
                 onClick={() => void handleRetryUnknownWrite()}
                 className="inline-flex h-7 items-center gap-1 rounded-md border border-[#D97706] bg-white px-2.5 text-[11px] font-medium text-[#92400E] hover:bg-[#FEF3C7] disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <RefreshCw className="size-3" />
-                <span>Check TMS &amp; retry</span>
+                <span>{actionPending ? "Working…" : "Check TMS & retry"}</span>
               </button>
             </div>
-            {unknownWriteNeedsLine1 && (
+            {retryNeedsTakeover && <p className="mt-1">Take over the chat to retry.</p>}
+            {!retryNeedsTakeover && (unknownWriteNeedsLine1 || hiddenNote) && (
               <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
-                <input
-                  type="text"
-                  value={retryLine1}
-                  onChange={(e) => setRetryLine1(e.target.value)}
-                  placeholder="Enter street address (line1) to verify/retry"
-                  className="rounded border border-[#FCD34D] bg-white px-2 py-1 text-xs text-[#14181F] placeholder:text-[#9CA3AF] focus:border-[#D97706] focus:outline-none"
-                />
-                <input
-                  type="text"
-                  value={retryLandmark}
-                  onChange={(e) => setRetryLandmark(e.target.value)}
-                  placeholder="Landmark (optional)"
-                  className="rounded border border-[#FCD34D] bg-white px-2 py-1 text-xs text-[#14181F] placeholder:text-[#9CA3AF] focus:border-[#D97706] focus:outline-none"
-                />
+                {unknownWriteNeedsLine1 && (
+                  <input
+                    type="text"
+                    value={retryLine1}
+                    onChange={(e) => setRetryLine1(e.target.value)}
+                    maxLength={255}
+                    aria-label="Type the street address again"
+                    placeholder="Type the street address again"
+                    className="rounded border border-[#FCD34D] bg-white px-2 py-1 text-xs text-[#14181F] placeholder:text-[#7C8798] focus:border-[#D97706] focus:outline-none"
+                  />
+                )}
+                {hiddenLandmark && (
+                  <input
+                    type="text"
+                    value={retryLandmark}
+                    onChange={(e) => setRetryLandmark(e.target.value)}
+                    maxLength={255}
+                    aria-label="Type the landmark again (optional)"
+                    placeholder="Type the landmark again (optional)"
+                    className="rounded border border-[#FCD34D] bg-white px-2 py-1 text-xs text-[#14181F] placeholder:text-[#7C8798] focus:border-[#D97706] focus:outline-none"
+                  />
+                )}
+                {hiddenNote && (
+                  <input
+                    type="text"
+                    value={retryNote}
+                    onChange={(e) => setRetryNote(e.target.value)}
+                    maxLength={255}
+                    aria-label="Type the delivery note again (optional)"
+                    placeholder="Type the delivery note again (optional)"
+                    className="rounded border border-[#FCD34D] bg-white px-2 py-1 text-xs text-[#14181F] placeholder:text-[#7C8798] focus:border-[#D97706] focus:outline-none"
+                  />
+                )}
               </div>
             )}
           </div>
         )}
 
         {actionError && (
-          <div className="mt-2 rounded-md border border-[#FECACA] bg-[#FEF2F2] px-3 py-1.5 text-xs text-[#B91C1C]">
+          <div
+            role="alert"
+            className="mt-2 rounded-md border border-[#FECACA] bg-[#FEF2F2] px-3 py-1.5 text-xs text-[#B91C1C]"
+          >
             {actionError}
           </div>
         )}
@@ -544,26 +615,29 @@ export function ChatThread({
                     }}
                     className="rounded border border-[#E5E7EB] bg-white px-2 py-1.5 text-xs text-[#14181F] focus:border-[#0F6E6E] focus:outline-none"
                   >
-                    <option value="reattempt">Re-attempt delivery</option>
-                    <option value="address_update">Update address</option>
-                    <option value="prepaid">Switch to prepaid</option>
-                    <option value="rto">Confirm RTO</option>
+                    {actionOptions.map(([action, label]) => (
+                      <option key={action} value={action}>
+                        {label}
+                      </option>
+                    ))}
                   </select>
                 </label>
 
                 {wbAction === "reattempt" && (
                   <>
                     <label className="flex flex-col gap-1 text-[11px] font-medium text-[#5A6577]">
-                      <span>Date (IST, no Sunday)</span>
-                      <input
-                        type="date"
+                      <span>Date (IST)</span>
+                      <select
                         value={wbDate}
-                        onChange={(e) => {
-                          setWbDate(e.target.value);
-                          setWbConfirming(false);
-                        }}
+                        onChange={(e) => setWbDate(e.target.value)}
                         className="rounded border border-[#E5E7EB] bg-white px-2 py-1.5 text-xs text-[#14181F] focus:border-[#0F6E6E] focus:outline-none"
-                      />
+                      >
+                        {reattemptDates.map((d) => (
+                          <option key={d.value} value={d.value}>
+                            {d.label}
+                          </option>
+                        ))}
+                      </select>
                     </label>
                     <label className="flex flex-col gap-1 text-[11px] font-medium text-[#5A6577]">
                       <span>Slot</span>
@@ -587,6 +661,7 @@ export function ChatThread({
                       <input
                         type="text"
                         value={wbNote}
+                        maxLength={255}
                         onChange={(e) => setWbNote(e.target.value)}
                         placeholder="Delivery note…"
                         className="rounded border border-[#E5E7EB] bg-white px-2 py-1.5 text-xs text-[#14181F] placeholder:text-[#9CA3AF] focus:border-[#0F6E6E] focus:outline-none"
@@ -602,6 +677,7 @@ export function ChatThread({
                       <input
                         type="text"
                         value={wbLine1}
+                        maxLength={255}
                         onChange={(e) => {
                           setWbLine1(e.target.value);
                           setWbConfirming(false);
@@ -630,6 +706,7 @@ export function ChatThread({
                       <input
                         type="text"
                         value={wbLandmark}
+                        maxLength={255}
                         onChange={(e) => setWbLandmark(e.target.value)}
                         placeholder="Near…"
                         className="rounded border border-[#E5E7EB] bg-white px-2 py-1.5 text-xs text-[#14181F] placeholder:text-[#9CA3AF] focus:border-[#0F6E6E] focus:outline-none"
@@ -640,6 +717,7 @@ export function ChatThread({
                       <input
                         type="text"
                         value={wbCity}
+                        maxLength={128}
                         onChange={(e) => setWbCity(e.target.value)}
                         placeholder="City"
                         className="rounded border border-[#E5E7EB] bg-white px-2 py-1.5 text-xs text-[#14181F] placeholder:text-[#9CA3AF] focus:border-[#0F6E6E] focus:outline-none"
@@ -654,6 +732,7 @@ export function ChatThread({
                     <input
                       type="text"
                       value={wbReason}
+                      maxLength={255}
                       onChange={(e) => {
                         setWbReason(e.target.value);
                         setWbConfirming(false);
@@ -694,12 +773,22 @@ export function ChatThread({
                   <span>
                     Confirm TMS write for <strong className="font-mono">{detail.awb}</strong>:{" "}
                     <strong>{writebackSummary}</strong>
+                    <span
+                      className={`mt-0.5 block ${wbOverReturn ? "font-medium text-[#B91C1C]" : "text-[#5A6577]"}`}
+                    >
+                      {wbOverReturn
+                        ? "This parcel is being returned. Confirming may cancel the return."
+                        : "Confirm only after the customer has agreed to this."}
+                    </span>
                   </span>
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
                       disabled={actionPending}
-                      onClick={() => setWbConfirming(false)}
+                      onClick={() => {
+                        setWbConfirming(false);
+                        setWbOverReturn(false);
+                      }}
                       className="h-7 rounded-md border border-[#E5E7EB] bg-white px-2.5 text-xs font-medium text-[#5A6577] hover:bg-[#F6F7F8]"
                     >
                       Back
@@ -710,7 +799,11 @@ export function ChatThread({
                       onClick={() => void handleConfirmWriteback()}
                       className="h-7 rounded-md bg-[#0F6E6E] px-3 text-xs font-medium text-white hover:bg-[#0B5656] disabled:opacity-45"
                     >
-                      {actionPending ? "Writing…" : "Confirm & write to TMS"}
+                      {actionPending
+                        ? "Writing…"
+                        : wbOverReturn
+                          ? "Change it anyway"
+                          : "Confirm & write to TMS"}
                     </button>
                   </div>
                 </div>

@@ -101,6 +101,9 @@ export const EVENT_LABELS: Record<string, string> = {
   human_takeover: "Human takeover",
   human_release: "Released to AI",
   opt_out: "Customer opted out",
+  outcome_confirmed: "Outcome confirmed",
+  ops_write_unknown: "TMS write outcome unknown",
+  ops_write_reconciled: "TMS write settled",
 };
 
 export const ACTOR_LABELS: Record<string, string> = {

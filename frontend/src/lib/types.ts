@@ -114,6 +114,13 @@ export interface OpsWritebackRequest {
   city?: string;
   pincode?: string;
   reason?: string;
+  override_return?: boolean;
+}
+
+/** What a console action came to; `code` names a refusal the form can act on. */
+export interface ActionResult {
+  ok: boolean;
+  code: string | null;
 }
 
 export interface OpsRetryWriteRequest {
