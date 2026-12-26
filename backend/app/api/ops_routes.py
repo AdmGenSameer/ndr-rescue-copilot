@@ -5,30 +5,49 @@ import json
 import logging
 import os
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
+from urllib.parse import quote
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import case, func, select, union
+from sqlalchemy import func, select, union
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agent.validators import (
+    is_valid_pincode_format,
+    resolve_reattempt_date,
+    validate_slot,
+)
 from app.api.auth import (
+    get_app_settings,
     get_orchestrator,
     get_ws_manager,
+    open_tms_client,
     parse_uuid_or_404,
     require_ops_auth,
 )
+from app.core.crypto import decrypt_secret
 from app.core.db import get_db
 from app.core.logging import scrub_pii
 from app.models.schema import (
     BrandConfig,
     Conversation,
     ConversationState,
+    IdempotencyLedger,
+    IdempotencyStatus,
     Message,
     OptOut,
     Shipment,
     TimelineActor,
     TimelineEvent,
+)
+from app.services.brands import get_brand_config
+from app.tms.client import TmsError
+from app.tms.writeback import (
+    TmsWritePermanentError,
+    TmsWriteUnknownOutcomeError,
+    execute_idempotent_write,
+    retry_or_reconcile_write,
 )
 
 logger = logging.getLogger(__name__)
@@ -60,6 +79,30 @@ class OpsReplyRequest(BaseModel):
     """Manual ops reply body."""
 
     text: str = Field(min_length=1, max_length=4000)
+
+
+class OpsWritebackRequest(BaseModel):
+    """Validated manual ops booking/outcome request (plan task 5.1)."""
+
+    action: Literal["reattempt", "address_update", "prepaid", "rto"]
+    date: str | None = None
+    slot: str | None = None
+    note: str | None = Field(default=None, max_length=255)
+    line1: str | None = Field(default=None, max_length=255)
+    landmark: str | None = Field(default=None, max_length=255)
+    city: str | None = Field(default=None, max_length=128)
+    pincode: str | None = None
+    reason: str | None = Field(default=None, max_length=255)
+
+
+class OpsRetryWriteRequest(BaseModel):
+    """Optional overrides for POST /api/conversations/{id}/retry-write (plan task 5.2)."""
+
+    idempotency_key: str | None = Field(default=None, max_length=255)
+    line1: str | None = Field(default=None, max_length=255)
+    landmark: str | None = Field(default=None, max_length=255)
+    city: str | None = Field(default=None, max_length=128)
+    note: str | None = Field(default=None, max_length=255)
 
 
 class BrandConfigUpdate(BaseModel):
@@ -293,6 +336,51 @@ async def list_conversations(
     return {"items": items, "total": total, "limit": limit, "offset": offset}
 
 
+def _resolve_tenant_tms_key(request: Request, shipment: Shipment) -> str:
+    """Resolve decrypted tenant TMS API key for a shipment or raise HTTP 503/500."""
+    settings = get_app_settings(request)
+    if shipment.tms_key_ref:
+        if not settings.DATA_ENCRYPTION_KEY:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Server encryption key is not configured",
+            )
+        try:
+            tenant_api_key = decrypt_secret(shipment.tms_key_ref, settings.DATA_ENCRYPTION_KEY)
+        except Exception as exc:
+            logger.error("ops_tms_key_decrypt_failed awb=%s", shipment.awb)
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Unable to decrypt tenant TMS credentials",
+            ) from exc
+    else:
+        tenant_api_key = settings.TMS_API_KEY.strip()
+    if not tenant_api_key:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="TMS API key is not configured for this conversation",
+        )
+    return tenant_api_key
+
+
+def _endpoint_for_action(awb: str, action: str) -> str:
+    encoded_awb = quote(awb, safe="")
+    if action == "reattempt":
+        return f"/v1/shipments/{encoded_awb}/reattempt"
+    if action == "address_update":
+        return f"/v1/shipments/{encoded_awb}/address"
+    if action == "prepaid":
+        return f"/v1/shipments/{encoded_awb}/payment-mode"
+    if action == "rto":
+        return f"/v1/shipments/{encoded_awb}/rto"
+    if action == "opt_out":
+        return f"/v1/shipments/{encoded_awb}/opt-out"
+    raise HTTPException(
+        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        detail=f"Unsupported action: {action}",
+    )
+
+
 @router.get("/conversations/{conversation_id}")
 async def get_conversation_detail(
     conversation_id: str,
@@ -346,6 +434,33 @@ async def get_conversation_detail(
         for m in messages
     ]
     detail["timeline_events"] = [_serialize_timeline_event(e) for e in timeline]
+    unknown_rows = (
+        await session.execute(
+            select(IdempotencyLedger)
+            .where(
+                IdempotencyLedger.tms_key_hash == shipment.tms_key_hash,
+                IdempotencyLedger.awb == shipment.awb,
+                IdempotencyLedger.status.in_(
+                    (
+                        IdempotencyStatus.UNKNOWN_TIMEOUT.value,
+                        IdempotencyStatus.PENDING.value,
+                    )
+                ),
+            )
+            .order_by(IdempotencyLedger.updated_at.desc())
+        )
+    ).scalars().all()
+    detail["unknown_writes"] = [
+        {
+            "idempotency_key": row.idempotency_key,
+            "action": row.action,
+            "status": row.status,
+            "attempts": row.attempts,
+            "request_payload": _mask_pending_action(row.request_payload),
+            "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+        }
+        for row in unknown_rows
+    ]
     return detail
 
 
@@ -575,6 +690,423 @@ async def ops_reply_conversation(
     }
 
 
+@router.post("/conversations/{conversation_id}/writeback")
+async def ops_writeback_conversation(
+    conversation_id: str,
+    body: OpsWritebackRequest,
+    request: Request,
+    session: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    """Execute a validated manual TMS write-back during HUMAN_TAKEOVER (plan task 5.1)."""
+    conv_uuid = parse_uuid_or_404(conversation_id, "Conversation")
+    conv = await session.get(Conversation, conv_uuid)
+    if conv is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Conversation not found",
+        )
+    shipment = await session.get(Shipment, conv.shipment_id)
+    if shipment is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Shipment not found",
+        )
+    if conv.opted_out or conv.state == ConversationState.OPTED_OUT.value:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Conversation is opted out",
+        )
+    if conv.state != ConversationState.HUMAN_TAKEOVER.value:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Take over the conversation before submitting a manual booking",
+        )
+
+    brand = await get_brand_config(session, shipment.brand_name)
+    allowed_actions = [str(a).strip().lower() for a in (brand.allowed_actions or [])]
+    action = body.action
+    if action not in allowed_actions:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Action '{action}' is not allowed for brand {shipment.brand_name}",
+        )
+
+    endpoint = _endpoint_for_action(shipment.awb, action)
+    tenant_api_key = _resolve_tenant_tms_key(request, shipment)
+    now = datetime.now(UTC)
+
+    payload: dict[str, Any]
+    if action == "reattempt":
+        resolved_date, err = resolve_reattempt_date(None, (body.date or "").strip(), now_utc=now)
+        if err is not None or resolved_date is None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"Invalid re-attempt date: {err or 'invalid_date'}",
+            )
+        valid_slot = validate_slot(body.slot)
+        if valid_slot is None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Slot must be morning, afternoon, or evening",
+            )
+        payload = {
+            "date": resolved_date.isoformat(),
+            "slot": valid_slot,
+            "note": (body.note or "").strip(),
+        }
+    elif action == "address_update":
+        clean_pin = (body.pincode or "").strip()
+        if not is_valid_pincode_format(clean_pin):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Pincode must be exactly 6 digits",
+            )
+        clean_line1 = (body.line1 or "").strip()
+        if not clean_line1:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Street address (line1) is required",
+            )
+        async with open_tms_client(request, tenant_api_key) as tms_client:
+            try:
+                pin_result = await tms_client.check_pincode(clean_pin)
+            except TmsError as exc:
+                if exc.status_code == 404:
+                    raise HTTPException(
+                        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                        detail=f"Pincode {clean_pin} is not serviceable",
+                    ) from exc
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail="Could not verify pincode with TMS right now; please try again",
+                ) from exc
+        if not pin_result.serviceable:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"Pincode {clean_pin} is not serviceable",
+            )
+        payload = {
+            "line1": clean_line1,
+            "landmark": (body.landmark or "").strip(),
+            "city": (body.city or "").strip() or pin_result.city or shipment.city or "",
+            "pincode": clean_pin,
+        }
+    elif action == "prepaid":
+        payload = {"mode": "prepaid"}
+    else:
+        payload = {"reason": (body.reason or "").strip() or "ops_confirmed"}
+
+    # Ensure no open transaction lock is held before writing to TMS.
+    await session.commit()
+
+    async with open_tms_client(request, tenant_api_key) as tms_client:
+        try:
+            result = await execute_idempotent_write(
+                session,
+                tms_client,
+                shipment,
+                conv.id,
+                action,
+                endpoint,
+                payload,
+            )
+        except TmsWriteUnknownOutcomeError as exc:
+            conv = (
+                await session.execute(
+                    select(Conversation).where(Conversation.id == conv_uuid).with_for_update()
+                )
+            ).scalar_one_or_none()
+            if conv is not None:
+                conv.pending_action = {
+                    "action": "ops_reconcile",
+                    "original_action": action,
+                    "idempotency_key": exc.idempotency_key,
+                    "status": "unknown_timeout",
+                }
+                session.add(
+                    TimelineEvent(
+                        shipment_id=shipment.id,
+                        tms_key_hash=shipment.tms_key_hash,
+                        awb=shipment.awb,
+                        conversation_id=conv.id,
+                        actor=TimelineActor.OPS.value,
+                        event_type="ops_write_unknown",
+                        payload_masked={
+                            "action": action,
+                            "idempotency_key": exc.idempotency_key,
+                        },
+                    )
+                )
+                await session.commit()
+            await _broadcast(
+                request,
+                {
+                    "event": "conversation_updated",
+                    "action": "ops_write_unknown",
+                    "conversation_id": str(conv_uuid),
+                    "awb": shipment.awb,
+                    "state": ConversationState.HUMAN_TAKEOVER.value,
+                },
+            )
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="TMS write outcome unknown; use Check TMS & retry to reconcile",
+            ) from exc
+        except TmsWritePermanentError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY
+                if exc.status_code and 400 <= exc.status_code < 500
+                else status.HTTP_502_BAD_GATEWAY,
+                detail=scrub_pii(exc.safe_detail) or "TMS rejected the write request",
+            ) from exc
+
+    conv = (
+        await session.execute(
+            select(Conversation).where(Conversation.id == conv_uuid).with_for_update()
+        )
+    ).scalar_one_or_none()
+    if conv is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found")
+
+    target_state = (
+        ConversationState.RTO_CONFIRMED.value
+        if action == "rto"
+        else ConversationState.RESOLVED.value
+    )
+    conv.final_action = action
+    conv.resolved_at = conv.resolved_at or now
+    conv.pending_action = None
+    conv.taken_over_by = None
+    conv.next_reminder_at = None
+    conv.next_voice_at = None
+    if not conv.opted_out:
+        conv.state = target_state
+
+    if result.status:
+        ship_row = await session.get(Shipment, conv.shipment_id)
+        if ship_row is not None:
+            ship_row.tms_status = scrub_pii(result.status)[:64]
+
+    session.add(
+        TimelineEvent(
+            shipment_id=conv.shipment_id,
+            tms_key_hash=conv.tms_key_hash,
+            awb=conv.awb,
+            conversation_id=conv.id,
+            actor=TimelineActor.OPS.value,
+            event_type="outcome_confirmed",
+            payload_masked={
+                "channel": "ops",
+                "action": action,
+                "pending": _mask_pending_action(payload),
+                "idempotency_key": result.idempotency_key,
+                "deduped": bool(result.deduped),
+            },
+        )
+    )
+    await session.commit()
+
+    await _broadcast(
+        request,
+        {
+            "event": "conversation_updated",
+            "action": "ops_writeback",
+            "conversation_id": str(conv.id),
+            "awb": conv.awb,
+            "state": conv.state,
+            "final_action": conv.final_action,
+            "opted_out": conv.opted_out,
+        },
+    )
+    return {
+        "ok": True,
+        "conversation_id": str(conv.id),
+        "state": conv.state,
+        "final_action": conv.final_action,
+        "idempotency_key": result.idempotency_key,
+        "deduped": bool(result.deduped),
+    }
+
+
+@router.post("/conversations/{conversation_id}/retry-write")
+async def ops_retry_unknown_write(
+    conversation_id: str,
+    request: Request,
+    body: OpsRetryWriteRequest = Body(default_factory=OpsRetryWriteRequest),
+    session: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    """Re-check TMS first and retry an unknown write with the exact same idempotency key (task 5.2)."""
+    conv_uuid = parse_uuid_or_404(conversation_id, "Conversation")
+    conv = await session.get(Conversation, conv_uuid)
+    if conv is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Conversation not found",
+        )
+    shipment = await session.get(Shipment, conv.shipment_id)
+    if shipment is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Shipment not found",
+        )
+
+    target_key = (body.idempotency_key or "").strip()
+    if not target_key and isinstance(conv.pending_action, dict):
+        if conv.pending_action.get("action") == "ops_reconcile":
+            target_key = str(conv.pending_action.get("idempotency_key") or "").strip()
+
+    ledger_query = select(IdempotencyLedger).where(
+        IdempotencyLedger.tms_key_hash == shipment.tms_key_hash,
+        IdempotencyLedger.awb == shipment.awb,
+    )
+    if target_key:
+        ledger_query = ledger_query.where(IdempotencyLedger.idempotency_key == target_key)
+    else:
+        ledger_query = ledger_query.where(
+            IdempotencyLedger.status.in_(
+                (
+                    IdempotencyStatus.UNKNOWN_TIMEOUT.value,
+                    IdempotencyStatus.PENDING.value,
+                )
+            )
+        ).order_by(IdempotencyLedger.updated_at.desc()).limit(1)
+
+    ledger = (await session.execute(ledger_query)).scalar_one_or_none()
+    if ledger is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No unknown TMS write found for this conversation",
+        )
+
+    action = ledger.action
+    idempotency_key = ledger.idempotency_key
+    stored_payload = dict(ledger.request_payload or {})
+    endpoint = _endpoint_for_action(shipment.awb, action)
+
+    # Reconstruct non-redacted retry payload safely; never send "[REDACTED]" to TMS.
+    retry_payload = dict(stored_payload)
+    if action == "reattempt":
+        if retry_payload.get("note") == "[REDACTED]":
+            retry_payload["note"] = (body.note or "").strip()
+        elif body.note is not None:
+            retry_payload["note"] = body.note.strip()
+    elif action == "address_update":
+        raw_line1 = (body.line1 or "").strip()
+        if retry_payload.get("line1") == "[REDACTED]" or not str(retry_payload.get("line1") or "").strip():
+            if not raw_line1:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail="Street address (line1) is required to verify or retry an address update",
+                )
+            retry_payload["line1"] = raw_line1
+        if retry_payload.get("landmark") == "[REDACTED]":
+            retry_payload["landmark"] = (body.landmark or "").strip()
+        if body.city:
+            retry_payload["city"] = body.city.strip()
+
+    tenant_api_key = _resolve_tenant_tms_key(request, shipment)
+    await session.commit()
+
+    async with open_tms_client(request, tenant_api_key) as tms_client:
+        try:
+            result, reconciled, retried = await retry_or_reconcile_write(
+                session,
+                tms_client,
+                shipment,
+                conv.id,
+                idempotency_key,
+                endpoint,
+                retry_payload,
+            )
+        except TmsWriteUnknownOutcomeError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="TMS write still has unknown outcome; please retry again shortly",
+            ) from exc
+        except TmsWritePermanentError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY
+                if exc.status_code and 400 <= exc.status_code < 500
+                else status.HTTP_502_BAD_GATEWAY,
+                detail=scrub_pii(exc.safe_detail) or "TMS permanently rejected the write",
+            ) from exc
+
+    now = datetime.now(UTC)
+    conv = (
+        await session.execute(
+            select(Conversation).where(Conversation.id == conv_uuid).with_for_update()
+        )
+    ).scalar_one_or_none()
+    if conv is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found")
+
+    if (
+        isinstance(conv.pending_action, dict)
+        and conv.pending_action.get("action") == "ops_reconcile"
+        and conv.pending_action.get("idempotency_key") == idempotency_key
+    ):
+        conv.pending_action = None
+
+    if action in _VALID_ACTIONS:
+        conv.final_action = action
+        conv.resolved_at = conv.resolved_at or now
+        conv.taken_over_by = None
+        conv.next_reminder_at = None
+        conv.next_voice_at = None
+        if not conv.opted_out and conv.state != ConversationState.OPTED_OUT.value:
+            conv.state = (
+                ConversationState.RTO_CONFIRMED.value
+                if action == "rto"
+                else ConversationState.RESOLVED.value
+            )
+
+    if result.status:
+        ship_row = await session.get(Shipment, conv.shipment_id)
+        if ship_row is not None:
+            ship_row.tms_status = scrub_pii(result.status)[:64]
+
+    session.add(
+        TimelineEvent(
+            shipment_id=conv.shipment_id,
+            tms_key_hash=conv.tms_key_hash,
+            awb=conv.awb,
+            conversation_id=conv.id,
+            actor=TimelineActor.OPS.value,
+            event_type="outcome_confirmed" if action in _VALID_ACTIONS else "ops_write_reconciled",
+            payload_masked={
+                "channel": "ops",
+                "action": action,
+                "idempotency_key": idempotency_key,
+                "reconciled": reconciled,
+                "retried": retried,
+            },
+        )
+    )
+    await session.commit()
+
+    await _broadcast(
+        request,
+        {
+            "event": "conversation_updated",
+            "action": "ops_retry_write",
+            "conversation_id": str(conv.id),
+            "awb": conv.awb,
+            "state": conv.state,
+            "final_action": conv.final_action,
+            "opted_out": conv.opted_out,
+        },
+    )
+    return {
+        "ok": True,
+        "conversation_id": str(conv.id),
+        "state": conv.state,
+        "final_action": conv.final_action,
+        "idempotency_key": idempotency_key,
+        "reconciled": reconciled,
+        "retried": retried,
+    }
+
+
 _NON_ESCALATABLE_STATES = frozenset(
     {
         ConversationState.HUMAN_TAKEOVER.value,
@@ -792,12 +1324,6 @@ async def get_metrics(
         func.count(Conversation.id).filter(is_opt_out).label("opted_out"),
         median_expr.label("median_seconds"),
         func.coalesce(func.sum(Conversation.estimated_cost_inr), 0).label("total_cost_inr"),
-        func.coalesce(
-            func.sum(
-                case((is_rescued, Conversation.estimated_cost_inr), else_=0)
-            ),
-            0,
-        ).label("rescued_cost_inr"),
     ).where(*base_filter)
 
     row = (await session.execute(agg_stmt)).one()
@@ -807,7 +1333,6 @@ async def get_metrics(
     rto_confirmed = int(row.rto_confirmed or 0)
     opted_out = int(row.opted_out or 0)
     total_cost = float(row.total_cost_inr or 0.0)
-    rescued_cost = float(row.rescued_cost_inr or 0.0)
     median_seconds = float(row.median_seconds) if row.median_seconds is not None else 0.0
 
     lang_rows = (
@@ -848,7 +1373,7 @@ async def get_metrics(
         "median_time_to_resolve_seconds": round(median_seconds, 2),
         "total_cost_inr": round(total_cost, 4),
         "avg_cost_inr_per_rescue": (
-            round(rescued_cost / rescued_count, 4) if rescued_count > 0 else 0.0
+            round(total_cost / rescued_count, 4) if rescued_count > 0 else 0.0
         ),
         "by_language": [
             {"language": r.language, "total": int(r.total), "rescued": int(r.rescued)}

@@ -759,8 +759,8 @@ async def test_brands_get_put_and_metrics_median_and_cost(
         assert m["rescued_count"] == 2
         assert m["rto_confirmed"] == 1
         assert abs(m["median_time_to_resolve_seconds"] - 180.0) < 1.0
-        # Average rescue cost = (2.5 + 4.5) / 2 = 3.5 INR
-        assert abs(m["avg_cost_inr_per_rescue"] - 3.5) < 0.01
+        # Average cost / rescue = total spend (2.5 + 4.5 + 1.0) / 2 rescues = 4.0 INR
+        assert abs(m["avg_cost_inr_per_rescue"] - 4.0) < 0.01
         assert "by_language" in m
         assert "by_reason_code" in m
 

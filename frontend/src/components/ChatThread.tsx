@@ -1,12 +1,15 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import {
   Activity,
+  AlertTriangle,
   Bot,
+  CalendarCheck,
   Check,
   Copy,
   ExternalLink,
   Link2,
   PhoneCall,
+  RefreshCw,
   Send,
   ShieldOff,
   UserCheck,
@@ -24,17 +27,33 @@ import {
   getStateTextColor,
   isTerminalOrOptedOut,
 } from "../lib/format";
-import type { ConversationDetail } from "../lib/types";
+import type {
+  AllowedAction,
+  ConversationDetail,
+  OpsRetryWriteRequest,
+  OpsWritebackRequest,
+} from "../lib/types";
 
 interface ChatThreadProps {
   detail: ConversationDetail;
   onTakeover: () => Promise<void>;
   onRelease: () => Promise<void>;
   onSendReply: (text: string) => Promise<void>;
+  onWriteback: (payload: OpsWritebackRequest) => Promise<void>;
+  onRetryWrite: (payload: OpsRetryWriteRequest) => Promise<void>;
   onOpenVoiceModal: () => void;
   onShowAuditTab?: () => void;
   actionPending: boolean;
   actionError: string | null;
+}
+
+function defaultIstReattemptDate(): string {
+  const istMs = Date.now() + 5.5 * 60 * 60 * 1000;
+  const candidate = new Date(istMs + 24 * 60 * 60 * 1000);
+  if (candidate.getUTCDay() === 0) {
+    candidate.setUTCDate(candidate.getUTCDate() + 1);
+  }
+  return candidate.toISOString().slice(0, 10);
 }
 
 export function ChatThread({
@@ -42,6 +61,8 @@ export function ChatThread({
   onTakeover,
   onRelease,
   onSendReply,
+  onWriteback,
+  onRetryWrite,
   onOpenVoiceModal,
   onShowAuditTab,
   actionPending,
@@ -51,6 +72,34 @@ export function ChatThread({
   const [replyText, setReplyText] = useState("");
   const [copiedId, setCopiedId] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+
+  // Ops write-back form state (task 5.1)
+  const [writebackOpen, setWritebackOpen] = useState(false);
+  const [wbAction, setWbAction] = useState<AllowedAction>("reattempt");
+  const [wbDate, setWbDate] = useState<string>(() => defaultIstReattemptDate());
+  const [wbSlot, setWbSlot] = useState<"morning" | "afternoon" | "evening">("morning");
+  const [wbNote, setWbNote] = useState("");
+  const [wbLine1, setWbLine1] = useState("");
+  const [wbLandmark, setWbLandmark] = useState("");
+  const [wbCity, setWbCity] = useState("");
+  const [wbPincode, setWbPincode] = useState("");
+  const [wbReason, setWbReason] = useState("ops_confirmed");
+  const [wbConfirming, setWbConfirming] = useState(false);
+
+  // Unknown write retry state (task 5.2)
+  const [retryLine1, setRetryLine1] = useState("");
+  const [retryLandmark, setRetryLandmark] = useState("");
+
+  useEffect(() => {
+    setWbConfirming(false);
+    setWritebackOpen(false);
+    setWbLine1("");
+    setWbLandmark("");
+    setWbCity(detail.shipment.city || "");
+    setWbPincode(detail.shipment.pincode || "");
+    setRetryLine1("");
+    setRetryLandmark("");
+  }, [detail.id, detail.shipment.city, detail.shipment.pincode]);
 
   const handleCopyText = async (value: string, kind: "id" | "link") => {
     try {
@@ -71,6 +120,81 @@ export function ChatThread({
   const isHumanTakeover = detail.state === "HUMAN_TAKEOVER";
   const voiceDisabled =
     isTerminalOrOptedOut(detail.state, detail.opted_out) || isHumanTakeover;
+  const unknownWrite = detail.unknown_writes?.[0] ?? null;
+  const pendingReconcile =
+    detail.pending_action?.action === "ops_reconcile" ? detail.pending_action : null;
+  const hasUnknownWrite = unknownWrite !== null || pendingReconcile !== null;
+  const unknownWriteAction = String(
+    unknownWrite?.action ?? pendingReconcile?.original_action ?? "",
+  );
+  const unknownWriteKey = String(
+    unknownWrite?.idempotency_key ?? pendingReconcile?.idempotency_key ?? "",
+  );
+  const unknownWriteNeedsLine1 = unknownWriteAction === "address_update";
+
+  const buildWritebackPayload = (): OpsWritebackRequest => {
+    if (wbAction === "reattempt") {
+      return {
+        action: "reattempt",
+        date: wbDate,
+        slot: wbSlot,
+        ...(wbNote.trim() ? { note: wbNote.trim() } : {}),
+      };
+    }
+    if (wbAction === "address_update") {
+      return {
+        action: "address_update",
+        line1: wbLine1.trim(),
+        ...(wbLandmark.trim() ? { landmark: wbLandmark.trim() } : {}),
+        ...(wbCity.trim() ? { city: wbCity.trim() } : {}),
+        pincode: wbPincode.trim(),
+      };
+    }
+    if (wbAction === "prepaid") {
+      return { action: "prepaid" };
+    }
+    return {
+      action: "rto",
+      ...(wbReason.trim() ? { reason: wbReason.trim() } : {}),
+    };
+  };
+
+  const writebackValid =
+    wbAction === "prepaid" ||
+    wbAction === "rto" ||
+    (wbAction === "reattempt" && /^\d{4}-\d{2}-\d{2}$/.test(wbDate)) ||
+    (wbAction === "address_update" &&
+      wbLine1.trim().length > 0 &&
+      /^\d{6}$/.test(wbPincode.trim()));
+
+  const writebackSummary =
+    wbAction === "reattempt"
+      ? `Re-attempt on ${wbDate} (${wbSlot})`
+      : wbAction === "address_update"
+        ? `Address update to pincode ${wbPincode.trim()}${wbCity.trim() ? ` (${wbCity.trim()})` : ""}`
+        : wbAction === "prepaid"
+          ? "Send prepaid payment link"
+          : `Confirm RTO (${wbReason.trim() || "ops_confirmed"})`;
+
+  const handleConfirmWriteback = async () => {
+    if (!writebackValid || actionPending) return;
+    await onWriteback(buildWritebackPayload());
+    setWbConfirming(false);
+    setWritebackOpen(false);
+  };
+
+  const handleRetryUnknownWrite = async () => {
+    if (actionPending) return;
+    await onRetryWrite({
+      ...(unknownWriteKey ? { idempotency_key: unknownWriteKey } : {}),
+      ...(unknownWriteNeedsLine1 && retryLine1.trim()
+        ? { line1: retryLine1.trim() }
+        : {}),
+      ...(unknownWriteNeedsLine1 && retryLandmark.trim()
+        ? { landmark: retryLandmark.trim() }
+        : {}),
+    });
+  };
   const stateLabel = formatLabel(STATE_LABELS, detail.state);
   const outcomeLabel = detail.final_action
     ? formatLabel(ACTION_LABELS, detail.final_action)
@@ -257,7 +381,7 @@ export function ChatThread({
           </div>
         </div>
 
-        {detail.pending_action && (
+        {detail.pending_action && !pendingReconcile && (
           <div className="mt-2 rounded-md border border-[#E5E7EB] bg-[#F6F7F8] px-3 py-1.5 text-xs text-[#14181F]">
             <span className="font-medium">Pending confirmation: </span>
             <span className="text-[#5A6577]">
@@ -266,6 +390,63 @@ export function ChatThread({
                 .map(([k, v]) => `${k.replace(/_/g, " ")}: ${String(v)}`)
                 .join(", ")}
             </span>
+          </div>
+        )}
+
+        {hasUnknownWrite && (
+          <div className="mt-2 rounded-md border border-[#FDE68A] bg-[#FFFBEB] px-3 py-2 text-xs text-[#92400E]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-1.5">
+                <AlertTriangle className="size-3.5 shrink-0 text-[#B45309]" />
+                <span className="font-medium">
+                  Unknown TMS write ({unknownWriteAction || "write"})
+                </span>
+                {unknownWrite && (
+                  <span className="text-[#B45309]">
+                    · {unknownWrite.status.toLowerCase()} · {unknownWrite.attempts}{" "}
+                    attempt{unknownWrite.attempts === 1 ? "" : "s"}
+                  </span>
+                )}
+                {unknownWriteKey && (
+                  <span
+                    title={unknownWriteKey}
+                    className="truncate font-mono text-[11px] text-[#78350F]"
+                  >
+                    ({unknownWriteKey.slice(0, 20)}…)
+                  </span>
+                )}
+              </div>
+              <button
+                type="button"
+                disabled={
+                  actionPending ||
+                  (unknownWriteNeedsLine1 && retryLine1.trim().length === 0)
+                }
+                onClick={() => void handleRetryUnknownWrite()}
+                className="inline-flex h-7 items-center gap-1 rounded-md border border-[#D97706] bg-white px-2.5 text-[11px] font-medium text-[#92400E] hover:bg-[#FEF3C7] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <RefreshCw className="size-3" />
+                <span>Check TMS &amp; retry</span>
+              </button>
+            </div>
+            {unknownWriteNeedsLine1 && (
+              <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <input
+                  type="text"
+                  value={retryLine1}
+                  onChange={(e) => setRetryLine1(e.target.value)}
+                  placeholder="Enter street address (line1) to verify/retry"
+                  className="rounded border border-[#FCD34D] bg-white px-2 py-1 text-xs text-[#14181F] placeholder:text-[#9CA3AF] focus:border-[#D97706] focus:outline-none"
+                />
+                <input
+                  type="text"
+                  value={retryLandmark}
+                  onChange={(e) => setRetryLandmark(e.target.value)}
+                  placeholder="Landmark (optional)"
+                  className="rounded border border-[#FCD34D] bg-white px-2 py-1 text-xs text-[#14181F] placeholder:text-[#9CA3AF] focus:border-[#D97706] focus:outline-none"
+                />
+              </div>
+            )}
           </div>
         )}
 
@@ -322,6 +503,216 @@ export function ChatThread({
           })
         )}
       </div>
+
+      {/* Ops Write-back Panel (task 5.1 — shown only during HUMAN_TAKEOVER) */}
+      {isHumanTakeover && !isOptedOut && (
+        <div className="border-t border-[#E5E7EB] bg-[#F6F7F8] px-5 py-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-[#14181F]">
+              Manual TMS booking
+            </span>
+            <button
+              type="button"
+              disabled={actionPending}
+              onClick={() => {
+                setWritebackOpen((open) => !open);
+                setWbConfirming(false);
+              }}
+              className="inline-flex h-7 items-center gap-1.5 rounded-md border border-[#E5E7EB] bg-white px-2.5 text-xs font-medium text-[#0F6E6E] hover:bg-[#EEF6F6] disabled:opacity-50"
+            >
+              <CalendarCheck className="size-3.5" />
+              <span>{writebackOpen ? "Hide form" : "Book outcome"}</span>
+            </button>
+          </div>
+
+          {writebackOpen && (
+            <div className="mt-2.5 space-y-2.5 rounded-md border border-[#E5E7EB] bg-white p-3">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                <label className="flex flex-col gap-1 text-[11px] font-medium text-[#5A6577]">
+                  <span>Action</span>
+                  <select
+                    value={wbAction}
+                    onChange={(e) => {
+                      setWbAction(e.target.value as AllowedAction);
+                      setWbConfirming(false);
+                    }}
+                    className="rounded border border-[#E5E7EB] bg-white px-2 py-1.5 text-xs text-[#14181F] focus:border-[#0F6E6E] focus:outline-none"
+                  >
+                    <option value="reattempt">Re-attempt delivery</option>
+                    <option value="address_update">Update address</option>
+                    <option value="prepaid">Switch to prepaid</option>
+                    <option value="rto">Confirm RTO</option>
+                  </select>
+                </label>
+
+                {wbAction === "reattempt" && (
+                  <>
+                    <label className="flex flex-col gap-1 text-[11px] font-medium text-[#5A6577]">
+                      <span>Date (IST, no Sunday)</span>
+                      <input
+                        type="date"
+                        value={wbDate}
+                        onChange={(e) => {
+                          setWbDate(e.target.value);
+                          setWbConfirming(false);
+                        }}
+                        className="rounded border border-[#E5E7EB] bg-white px-2 py-1.5 text-xs text-[#14181F] focus:border-[#0F6E6E] focus:outline-none"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-1 text-[11px] font-medium text-[#5A6577]">
+                      <span>Slot</span>
+                      <select
+                        value={wbSlot}
+                        onChange={(e) => {
+                          setWbSlot(
+                            e.target.value as "morning" | "afternoon" | "evening",
+                          );
+                          setWbConfirming(false);
+                        }}
+                        className="rounded border border-[#E5E7EB] bg-white px-2 py-1.5 text-xs text-[#14181F] focus:border-[#0F6E6E] focus:outline-none"
+                      >
+                        <option value="morning">Morning</option>
+                        <option value="afternoon">Afternoon</option>
+                        <option value="evening">Evening</option>
+                      </select>
+                    </label>
+                    <label className="flex flex-col gap-1 text-[11px] font-medium text-[#5A6577] sm:col-span-3">
+                      <span>Note (optional, masked in logs)</span>
+                      <input
+                        type="text"
+                        value={wbNote}
+                        onChange={(e) => setWbNote(e.target.value)}
+                        placeholder="Delivery note…"
+                        className="rounded border border-[#E5E7EB] bg-white px-2 py-1.5 text-xs text-[#14181F] placeholder:text-[#9CA3AF] focus:border-[#0F6E6E] focus:outline-none"
+                      />
+                    </label>
+                  </>
+                )}
+
+                {wbAction === "address_update" && (
+                  <>
+                    <label className="flex flex-col gap-1 text-[11px] font-medium text-[#5A6577] sm:col-span-2">
+                      <span>Street address (line1)</span>
+                      <input
+                        type="text"
+                        value={wbLine1}
+                        onChange={(e) => {
+                          setWbLine1(e.target.value);
+                          setWbConfirming(false);
+                        }}
+                        placeholder="Flat / house, street"
+                        className="rounded border border-[#E5E7EB] bg-white px-2 py-1.5 text-xs text-[#14181F] placeholder:text-[#9CA3AF] focus:border-[#0F6E6E] focus:outline-none"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-1 text-[11px] font-medium text-[#5A6577]">
+                      <span>Pincode (6 digits)</span>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={6}
+                        value={wbPincode}
+                        onChange={(e) => {
+                          setWbPincode(e.target.value.replace(/\D/g, "").slice(0, 6));
+                          setWbConfirming(false);
+                        }}
+                        placeholder="411021"
+                        className="rounded border border-[#E5E7EB] bg-white px-2 py-1.5 font-mono text-xs text-[#14181F] placeholder:text-[#9CA3AF] focus:border-[#0F6E6E] focus:outline-none"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-1 text-[11px] font-medium text-[#5A6577]">
+                      <span>Landmark (optional)</span>
+                      <input
+                        type="text"
+                        value={wbLandmark}
+                        onChange={(e) => setWbLandmark(e.target.value)}
+                        placeholder="Near…"
+                        className="rounded border border-[#E5E7EB] bg-white px-2 py-1.5 text-xs text-[#14181F] placeholder:text-[#9CA3AF] focus:border-[#0F6E6E] focus:outline-none"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-1 text-[11px] font-medium text-[#5A6577]">
+                      <span>City (optional)</span>
+                      <input
+                        type="text"
+                        value={wbCity}
+                        onChange={(e) => setWbCity(e.target.value)}
+                        placeholder="City"
+                        className="rounded border border-[#E5E7EB] bg-white px-2 py-1.5 text-xs text-[#14181F] placeholder:text-[#9CA3AF] focus:border-[#0F6E6E] focus:outline-none"
+                      />
+                    </label>
+                  </>
+                )}
+
+                {wbAction === "rto" && (
+                  <label className="flex flex-col gap-1 text-[11px] font-medium text-[#5A6577] sm:col-span-2">
+                    <span>Reason</span>
+                    <input
+                      type="text"
+                      value={wbReason}
+                      onChange={(e) => {
+                        setWbReason(e.target.value);
+                        setWbConfirming(false);
+                      }}
+                      placeholder="ops_confirmed"
+                      className="rounded border border-[#E5E7EB] bg-white px-2 py-1.5 text-xs text-[#14181F] focus:border-[#0F6E6E] focus:outline-none"
+                    />
+                  </label>
+                )}
+
+                {wbAction === "prepaid" && (
+                  <div className="flex items-end text-xs text-[#5A6577] sm:col-span-2">
+                    Requests a prepaid payment link from TMS for {detail.awb}.
+                  </div>
+                )}
+              </div>
+
+              {!wbConfirming ? (
+                <div className="flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setWritebackOpen(false)}
+                    className="h-7 rounded-md border border-[#E5E7EB] bg-white px-2.5 text-xs font-medium text-[#5A6577] hover:bg-[#F6F7F8]"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!writebackValid || actionPending}
+                    onClick={() => setWbConfirming(true)}
+                    className="h-7 rounded-md bg-[#0F6E6E] px-3 text-xs font-medium text-white hover:bg-[#0B5656] disabled:cursor-not-allowed disabled:opacity-45"
+                  >
+                    Review booking
+                  </button>
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[#CDE3E3] bg-[#EEF6F6] px-3 py-2 text-xs text-[#14181F]">
+                  <span>
+                    Confirm TMS write for <strong className="font-mono">{detail.awb}</strong>:{" "}
+                    <strong>{writebackSummary}</strong>
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={actionPending}
+                      onClick={() => setWbConfirming(false)}
+                      className="h-7 rounded-md border border-[#E5E7EB] bg-white px-2.5 text-xs font-medium text-[#5A6577] hover:bg-[#F6F7F8]"
+                    >
+                      Back
+                    </button>
+                    <button
+                      type="button"
+                      disabled={actionPending}
+                      onClick={() => void handleConfirmWriteback()}
+                      className="h-7 rounded-md bg-[#0F6E6E] px-3 text-xs font-medium text-white hover:bg-[#0B5656] disabled:opacity-45"
+                    >
+                      {actionPending ? "Writing…" : "Confirm & write to TMS"}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Composer */}
       <div className="border-t border-[#E5E7EB] bg-white px-5 py-3">

@@ -16,7 +16,9 @@ import {
   listBrands,
   listConversations,
   releaseConversation,
+  retryOpsUnknownWrite,
   sendOpsReply,
+  submitOpsWriteback,
   takeoverConversation,
 } from "../lib/api";
 import type {
@@ -310,6 +312,12 @@ export function OpsConsole({ onAuthChanged }: OpsConsoleProps) {
                 }
                 onSendReply={(text) =>
                   runAction(() => sendOpsReply(detail.id, text).then(() => undefined))
+                }
+                onWriteback={(payload) =>
+                  runAction(() => submitOpsWriteback(detail.id, payload).then(() => undefined))
+                }
+                onRetryWrite={(payload) =>
+                  runAction(() => retryOpsUnknownWrite(detail.id, payload).then(() => undefined))
                 }
                 onOpenVoiceModal={() => void handleStartVoiceCall()}
                 onShowAuditTab={() => setCompactAuditOpen(true)}

@@ -621,3 +621,286 @@ async def execute_idempotent_write(
     )
     await session.commit()
     return result
+
+
+async def retry_or_reconcile_write(
+    session: AsyncSession,
+    client: TmsClient,
+    shipment: Shipment,
+    conversation_id: UUID | None,
+    idempotency_key: str,
+    endpoint: str,
+    payload: dict[str, Any],
+) -> tuple[TmsWriteResult, bool, bool]:
+    """Check current TMS state first, then retry an unknown write with the exact same key.
+
+    Returns ``(result, reconciled, retried)`` where:
+    - ``reconciled=True, retried=False`` means GET confirmed the write landed (or already succeeded), zero POSTs sent.
+    - ``reconciled=False, retried=True`` means the write was retried with the original ``idempotency_key`` and succeeded.
+    """
+    shipment_id = shipment.id
+    tms_key_hash = shipment.tms_key_hash
+    awb = shipment.awb
+
+    if client.tms_key_hash != tms_key_hash:
+        raise ValueError("Tenant mismatch between TmsClient and Shipment")
+
+    ledger = await _lock_ledger_row(
+        session,
+        idempotency_key=idempotency_key,
+        tms_key_hash=tms_key_hash,
+    )
+    if ledger.awb != awb:
+        raise ValueError("AWB mismatch on idempotency ledger retry")
+
+    action = ledger.action
+    if ledger.status == IdempotencyStatus.SUCCEEDED.value:
+        cached = _build_cached_result(
+            ledger, awb=awb, action=action, idempotency_key=idempotency_key
+        )
+        await session.commit()
+        return cached, True, False
+
+    if ledger.status == IdempotencyStatus.FAILED_PERMANENT.value:
+        status_code = ledger.response_code
+        attempts = ledger.attempts
+        await session.commit()
+        raise TmsWritePermanentError(
+            f"TMS write previously failed permanently for {action} on {awb}",
+            idempotency_key=idempotency_key,
+            awb=awb,
+            action=action,
+            status_code=status_code,
+            attempts=attempts,
+        )
+
+    prior_attempts = ledger.attempts
+    # Release DB row lock before external TMS GET and optional POST.
+    await session.commit()
+
+    # Step 1: check current remote state before sending another POST.
+    try:
+        remote_shipment = await client.get_shipment(awb)
+        reconciled, reconciled_details = _reconcile_shipment_write(
+            remote_shipment, action, payload
+        )
+    except TmsError as recon_exc:
+        logger.warning(
+            "tms_retry_reconcile_get_error awb=%s action=%s tms_key_hash=%s error=%s",
+            awb,
+            action,
+            tms_key_hash,
+            recon_exc.safe_detail,
+        )
+        remote_shipment = None
+        reconciled = False
+        reconciled_details = {}
+
+    if reconciled and remote_shipment is not None:
+        reconciled_result = TmsWriteResult(
+            ok=True,
+            awb=awb,
+            action=action,
+            status=remote_shipment.status,
+            idempotency_key=idempotency_key,
+            deduped=True,
+            data=mask_write_payload(reconciled_details),
+        )
+        ledger = await _lock_ledger_row(
+            session,
+            idempotency_key=idempotency_key,
+            tms_key_hash=tms_key_hash,
+        )
+        if ledger.status == IdempotencyStatus.SUCCEEDED.value:
+            cached = _build_cached_result(
+                ledger, awb=awb, action=action, idempotency_key=idempotency_key
+            )
+            await session.commit()
+            return cached, True, False
+        ledger.status = IdempotencyStatus.SUCCEEDED.value
+        ledger.response_code = 200
+        ledger.response_body = _mask_write_result_dict(
+            reconciled_result.model_dump(mode="json")
+        )
+        _append_timeline_event(
+            session,
+            shipment_id=shipment_id,
+            tms_key_hash=tms_key_hash,
+            awb=awb,
+            conversation_id=conversation_id,
+            actor=TimelineActor.TMS,
+            event_type="tms_write_succeeded",
+            payload_masked={
+                "action": action,
+                "idempotency_key": idempotency_key,
+                "status": remote_shipment.status,
+                "reconciled": True,
+                "attempts": ledger.attempts,
+            },
+        )
+        await session.commit()
+        return reconciled_result, True, False
+
+    # Step 2: retry POST using the exact same idempotency_key.
+    masked_payload = mask_write_payload(payload)
+    ledger = await _lock_ledger_row(
+        session,
+        idempotency_key=idempotency_key,
+        tms_key_hash=tms_key_hash,
+    )
+    if ledger.status == IdempotencyStatus.SUCCEEDED.value:
+        cached = _build_cached_result(
+            ledger, awb=awb, action=action, idempotency_key=idempotency_key
+        )
+        await session.commit()
+        return cached, True, False
+    ledger.attempts = prior_attempts + 1
+    _append_timeline_event(
+        session,
+        shipment_id=shipment_id,
+        tms_key_hash=tms_key_hash,
+        awb=awb,
+        conversation_id=conversation_id,
+        actor=TimelineActor.SYSTEM,
+        event_type="tms_write_attempted",
+        payload_masked={
+            "action": action,
+            "endpoint": endpoint,
+            "idempotency_key": idempotency_key,
+            "attempt": ledger.attempts,
+            "retry": True,
+            "payload": masked_payload,
+        },
+    )
+    await session.commit()
+
+    try:
+        result, status_code, http_attempts = await client._write_with_meta(
+            endpoint, payload, idempotency_key
+        )
+    except TmsPermanentError as exc:
+        total_attempts = prior_attempts + max(exc.attempts, 1)
+        ledger = await _lock_ledger_row(
+            session,
+            idempotency_key=idempotency_key,
+            tms_key_hash=tms_key_hash,
+        )
+        if ledger.status == IdempotencyStatus.SUCCEEDED.value:
+            cached = _build_cached_result(
+                ledger, awb=awb, action=action, idempotency_key=idempotency_key
+            )
+            await session.commit()
+            return cached, True, False
+        ledger.status = IdempotencyStatus.FAILED_PERMANENT.value
+        ledger.response_code = exc.status_code
+        ledger.response_body = {"ok": False, "error": exc.safe_detail}
+        ledger.attempts = max(ledger.attempts, total_attempts)
+        _append_timeline_event(
+            session,
+            shipment_id=shipment_id,
+            tms_key_hash=tms_key_hash,
+            awb=awb,
+            conversation_id=conversation_id,
+            actor=TimelineActor.TMS,
+            event_type="tms_write_failed",
+            payload_masked={
+                "action": action,
+                "idempotency_key": idempotency_key,
+                "status": IdempotencyStatus.FAILED_PERMANENT.value,
+                "status_code": exc.status_code,
+                "error": exc.safe_detail,
+                "attempts": ledger.attempts,
+                "retry": True,
+            },
+        )
+        await session.commit()
+        raise TmsWritePermanentError(
+            exc.safe_detail,
+            idempotency_key=idempotency_key,
+            awb=awb,
+            action=action,
+            status_code=exc.status_code,
+            attempts=ledger.attempts,
+        ) from exc
+    except TmsRetryableError as exc:
+        total_attempts = prior_attempts + max(exc.attempts, 1)
+        ledger = await _lock_ledger_row(
+            session,
+            idempotency_key=idempotency_key,
+            tms_key_hash=tms_key_hash,
+        )
+        if ledger.status == IdempotencyStatus.SUCCEEDED.value:
+            cached = _build_cached_result(
+                ledger, awb=awb, action=action, idempotency_key=idempotency_key
+            )
+            await session.commit()
+            return cached, True, False
+        ledger.status = IdempotencyStatus.UNKNOWN_TIMEOUT.value
+        ledger.response_code = exc.status_code
+        ledger.attempts = max(ledger.attempts, total_attempts)
+        recorded_attempts = ledger.attempts
+        _append_timeline_event(
+            session,
+            shipment_id=shipment_id,
+            tms_key_hash=tms_key_hash,
+            awb=awb,
+            conversation_id=conversation_id,
+            actor=TimelineActor.TMS,
+            event_type="tms_write_failed",
+            payload_masked={
+                "action": action,
+                "idempotency_key": idempotency_key,
+                "status": IdempotencyStatus.UNKNOWN_TIMEOUT.value,
+                "status_code": exc.status_code,
+                "error": exc.safe_detail,
+                "attempts": recorded_attempts,
+                "retry": True,
+            },
+        )
+        await session.commit()
+        raise TmsWriteUnknownOutcomeError(
+            f"TMS write still has unknown outcome for {action} on {awb}",
+            idempotency_key=idempotency_key,
+            awb=awb,
+            action=action,
+            status_code=exc.status_code,
+            attempts=recorded_attempts,
+        ) from exc
+
+    total_attempts = prior_attempts + max(http_attempts, 1)
+    ledger = await _lock_ledger_row(
+        session,
+        idempotency_key=idempotency_key,
+        tms_key_hash=tms_key_hash,
+    )
+    if ledger.status == IdempotencyStatus.SUCCEEDED.value:
+        cached = _build_cached_result(
+            ledger, awb=awb, action=action, idempotency_key=idempotency_key
+        )
+        await session.commit()
+        return cached, True, False
+    ledger.status = IdempotencyStatus.SUCCEEDED.value
+    ledger.response_code = status_code
+    ledger.response_body = _mask_write_result_dict(result.model_dump(mode="json"))
+    ledger.attempts = max(ledger.attempts, total_attempts)
+    _append_timeline_event(
+        session,
+        shipment_id=shipment_id,
+        tms_key_hash=tms_key_hash,
+        awb=awb,
+        conversation_id=conversation_id,
+        actor=TimelineActor.TMS,
+        event_type="tms_write_succeeded",
+        payload_masked={
+            "action": action,
+            "idempotency_key": idempotency_key,
+            "status_code": status_code,
+            "status": result.status,
+            "deduped": result.deduped,
+            "reconciled": False,
+            "retried": True,
+            "attempts": ledger.attempts,
+        },
+    )
+    await session.commit()
+    return result, False, True

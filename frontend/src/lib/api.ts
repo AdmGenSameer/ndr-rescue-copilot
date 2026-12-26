@@ -8,6 +8,8 @@ import type {
   EvalReportData,
   MetricsResponse,
   OpsMessage,
+  OpsRetryWriteRequest,
+  OpsWritebackRequest,
   SpawnSandboxRequest,
   SpawnSandboxResponse,
   TimelineEvent,
@@ -156,6 +158,47 @@ export async function sendOpsReply(
     {
       method: "POST",
       body: JSON.stringify({ text }),
+    },
+  );
+}
+
+export async function submitOpsWriteback(
+  conversationId: string,
+  payload: OpsWritebackRequest,
+): Promise<{
+  ok: boolean;
+  conversation_id: string;
+  state: string;
+  final_action: string;
+  idempotency_key: string;
+  deduped: boolean;
+}> {
+  return requestJson(
+    `/api/conversations/${encodeURIComponent(conversationId)}/writeback`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export async function retryOpsUnknownWrite(
+  conversationId: string,
+  payload: OpsRetryWriteRequest = {},
+): Promise<{
+  ok: boolean;
+  conversation_id: string;
+  state: string;
+  final_action: string | null;
+  idempotency_key: string;
+  reconciled: boolean;
+  retried: boolean;
+}> {
+  return requestJson(
+    `/api/conversations/${encodeURIComponent(conversationId)}/retry-write`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
     },
   );
 }

@@ -234,7 +234,7 @@ async def _is_voice_eligible(session: AsyncSession, conv_id: UUID, now: datetime
     return (
         (not is_eval)
         and (not opted_out)
-        and (state == ConversationState.REMINDER_SENT.value)
+        and (state not in _SKIP_TIMER_STATES)
         and (reminder_count == 1)
         and (next_voice_at is not None)
         and (_ensure_utc(next_voice_at) <= now)
@@ -282,7 +282,6 @@ async def run_timers_once(
                         Conversation.is_eval.is_(False),
                         Conversation.opted_out.is_(False),
                         Conversation.state.not_in(_SKIP_TIMER_STATES),
-                        Conversation.state == ConversationState.REMINDER_SENT.value,
                         Conversation.reminder_count == 1,
                         Conversation.next_voice_at.is_not(None),
                         Conversation.next_voice_at <= now,

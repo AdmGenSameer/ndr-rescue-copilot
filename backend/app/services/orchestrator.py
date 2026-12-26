@@ -2372,7 +2372,11 @@ class Orchestrator:
         if outcome.pending_action != "__UNCHANGED__":
             conv.pending_action = outcome.pending_action
         if outcome.final_action is not None:
-            conv.final_action = outcome.final_action
+            if not (
+                outcome.set_opted_out
+                and conv.final_action in _CONFIRMABLE_ACTIONS
+            ):
+                conv.final_action = outcome.final_action
         if outcome.set_opted_out:
             conv.opted_out = True
         if outcome.set_resolved:
@@ -2384,6 +2388,10 @@ class Orchestrator:
             conv.next_voice_at = None
         elif (not conv.is_eval) and conv.reminder_count == 0:
             conv.next_reminder_at = now + timedelta(seconds=self.settings.REMINDER_AFTER_SECONDS)
+        elif (not conv.is_eval) and conv.reminder_count >= 1:
+            # Customer replied after the single reminder: if they go silent again, escalate to voice.
+            conv.next_reminder_at = None
+            conv.next_voice_at = now + timedelta(seconds=self.settings.VOICE_AFTER_SECONDS)
 
         for actor, event_type, payload in outcome.timeline_events:
             session.add(
@@ -2574,7 +2582,9 @@ class Orchestrator:
             await session.commit()
             return
 
-        if conv.state in _SKIP_SILENCE_STATES:
+        if conv.state in _SKIP_SILENCE_STATES or conv.final_action in _CONFIRMABLE_ACTIONS:
+            conv.next_reminder_at = None
+            conv.next_voice_at = None
             await session.commit()
             return
 

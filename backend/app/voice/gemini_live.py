@@ -49,6 +49,7 @@ from app.tms.writeback import (
     TmsWritePermanentError,
     TmsWriteUnknownOutcomeError,
     execute_idempotent_write,
+    successful_writes,
 )
 from app.voice.dialer import INPUT_SAMPLE_RATE, OUTPUT_SAMPLE_RATE
 
@@ -490,7 +491,13 @@ class VoiceToolExecutor:
             if not is_valid_pincode_format(clean_pin):
                 return {"ok": False, "error": "invalid_pincode:must_be_6_digits"}
             pin_check = await self.check_pincode(clean_pin)
-            if not pin_check.get("ok") or not pin_check.get("serviceable"):
+            if not pin_check.get("ok"):
+                return {
+                    "ok": False,
+                    "error": str(pin_check.get("error") or "tms_pincode_lookup_failed"),
+                    "pincode": clean_pin,
+                }
+            if not pin_check.get("serviceable"):
                 return {
                     "ok": False,
                     "error": "pincode_not_serviceable",
@@ -556,6 +563,21 @@ class VoiceToolExecutor:
             "pending": masked_pending,
         }
 
+    async def _is_being_returned(self) -> bool:
+        """Ask the TMS whether this shipment is already in RTO_CONFIRMED."""
+        try:
+            remote = await self.tms_client.get_shipment(self.shipment.awb)
+        except TmsError as exc:
+            logger.warning(
+                "voice_return_check_failed conv_id=%s awb=%s error=%s",
+                self.conversation.id,
+                self.shipment.awb,
+                exc.safe_detail,
+            )
+            plans = await successful_writes(self.session, self.shipment, "reattempt", "rto")
+            return bool(plans) and plans[-1].action == "rto"
+        return remote.status.strip().upper() == "RTO_CONFIRMED"
+
     async def confirm_and_write_tms(self) -> dict[str, Any]:
         """Synchronously commit the staged pending_action to TMS using Idempotency-Key."""
         if await self._is_opted_out():
@@ -587,6 +609,38 @@ class VoiceToolExecutor:
             if not str(pending.get("line1") or "").strip():
                 return {"ok": False, "error": "address_line1_required_collect_via_chat"}
 
+        if action != "rto" and await self._is_being_returned():
+            self.conversation.state = ConversationState.HUMAN_TAKEOVER.value
+            self.conversation.pending_action = None
+            self.conversation.next_reminder_at = None
+            self.conversation.next_voice_at = None
+            self._append_event(
+                "guard_triggered",
+                {
+                    "kind": "change_after_return",
+                    "requested": action,
+                    "channel": "voice",
+                },
+            )
+            await self.session.commit()
+            await self._broadcast(
+                {
+                    "event": "conversation_updated",
+                    "conversation_id": str(self.conversation.id),
+                    "awb": self.shipment.awb,
+                    "state": self.conversation.state,
+                    "final_action": self.conversation.final_action,
+                    "opted_out": self.conversation.opted_out,
+                }
+            )
+            return {
+                "ok": False,
+                "error": "shipment_already_rto_escalated_to_ops",
+                "action": action,
+                "status": ConversationState.HUMAN_TAKEOVER.value,
+            }
+
+        waiting = pending.get("also") if isinstance(pending.get("also"), dict) else None
         action_name, endpoint, payload = _endpoint_and_payload(self.shipment.awb, pending)
         masked_pending = _mask_pending_payload(pending)
         try:
@@ -624,11 +678,47 @@ class VoiceToolExecutor:
             else ConversationState.RESOLVED.value
         )
         self.conversation.final_action = action_name
-        self.conversation.pending_action = None
-        self.conversation.state = target_state
-        self.conversation.resolved_at = now
+        self.conversation.resolved_at = self.conversation.resolved_at or now
         self.conversation.next_reminder_at = None
         self.conversation.next_voice_at = None
+
+        masked_next: dict[str, Any] | None = None
+        if waiting is not None:
+            waiting_action = str(waiting.get("action") or "").strip().lower()
+            next_confirmable = False
+            if waiting_action in _CONFIRMABLE_ACTIONS:
+                if waiting_action == "reattempt":
+                    w_date, w_err = resolve_reattempt_date(
+                        None, str(waiting.get("date") or ""), now_utc=now
+                    )
+                    w_slot = validate_slot(str(waiting.get("slot") or ""))
+                    next_confirmable = w_err is None and w_date is not None and w_slot is not None
+                elif waiting_action == "address_update":
+                    next_confirmable = bool(
+                        is_valid_pincode_format(str(waiting.get("pincode") or ""))
+                        and str(waiting.get("line1") or "").strip()
+                    )
+                else:
+                    next_confirmable = True
+            self.conversation.pending_action = waiting
+            self.conversation.state = (
+                ConversationState.AWAITING_CONFIRMATION.value
+                if next_confirmable
+                else ConversationState.AWAITING_REPLY.value
+            )
+            masked_next = _mask_pending_payload(waiting)
+            self._append_event(
+                "confirmation_requested",
+                {
+                    "channel": "voice",
+                    "pending": masked_next,
+                    "queued_after": action_name,
+                },
+            )
+        else:
+            self.conversation.pending_action = None
+            self.conversation.state = target_state
+
         self._append_event(
             "outcome_confirmed",
             {
@@ -645,7 +735,7 @@ class VoiceToolExecutor:
                 "event": "conversation_updated",
                 "conversation_id": str(self.conversation.id),
                 "awb": self.shipment.awb,
-                "state": target_state,
+                "state": self.conversation.state,
                 "final_action": action_name,
                 "opted_out": self.conversation.opted_out,
             }
@@ -656,13 +746,19 @@ class VoiceToolExecutor:
             action_name,
             bool(result.deduped),
         )
-        return {
+        response: dict[str, Any] = {
             "ok": True,
             "action": action_name,
-            "status": target_state,
+            "status": self.conversation.state,
             "idempotency_key": result.idempotency_key,
             "deduped": bool(result.deduped),
         }
+        if masked_next is not None:
+            response["pending_next"] = masked_next
+            response["awaiting_next_confirmation"] = (
+                self.conversation.state == ConversationState.AWAITING_CONFIRMATION.value
+            )
+        return response
 
     async def opt_out_customer(self, reason: str = "customer_opt_out:voice") -> dict[str, Any]:
         """Execute tenant-scoped STOP opt-out immediately and cancel pending actions."""
@@ -692,7 +788,8 @@ class VoiceToolExecutor:
         now = self._utcnow()
         self.conversation.opted_out = True
         self.conversation.pending_action = None
-        self.conversation.final_action = ActionType.OPT_OUT.value
+        if self.conversation.final_action not in _CONFIRMABLE_ACTIONS:
+            self.conversation.final_action = ActionType.OPT_OUT.value
         self.conversation.state = ConversationState.OPTED_OUT.value
         self.conversation.resolved_at = now
         self.conversation.next_reminder_at = None
@@ -723,7 +820,7 @@ class VoiceToolExecutor:
                 "conversation_id": str(self.conversation.id),
                 "awb": self.shipment.awb,
                 "state": ConversationState.OPTED_OUT.value,
-                "final_action": ActionType.OPT_OUT.value,
+                "final_action": self.conversation.final_action,
                 "opted_out": True,
             }
         )

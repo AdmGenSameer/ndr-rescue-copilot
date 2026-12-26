@@ -95,11 +95,41 @@ export interface TimelineEvent {
   created_at: string | null;
 }
 
+export interface UnknownWriteSummary {
+  idempotency_key: string;
+  action: AllowedAction | "opt_out" | string;
+  status: string;
+  attempts: number;
+  request_payload: Record<string, unknown> | null;
+  updated_at: string | null;
+}
+
+export interface OpsWritebackRequest {
+  action: AllowedAction;
+  date?: string;
+  slot?: "morning" | "afternoon" | "evening";
+  note?: string;
+  line1?: string;
+  landmark?: string;
+  city?: string;
+  pincode?: string;
+  reason?: string;
+}
+
+export interface OpsRetryWriteRequest {
+  idempotency_key?: string;
+  line1?: string;
+  landmark?: string;
+  city?: string;
+  note?: string;
+}
+
 export interface ConversationDetail extends ConversationSummary {
   llm_model: string | null;
   shipment: SafeShipment;
   messages: OpsMessage[];
   timeline_events: TimelineEvent[];
+  unknown_writes?: UnknownWriteSummary[];
 }
 
 export interface MetricsLanguageRow {
