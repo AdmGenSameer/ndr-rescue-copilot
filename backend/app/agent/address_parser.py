@@ -228,6 +228,18 @@ _DEFENSE_STREET_CLAUSE_RE = re.compile(
     r"(?:road|rd\.?|street|st\.?|marg|gali))"
     r")(?![A-Za-z0-9])"
 )
+# A locality named without commas or labels, in any script. The Latin form needs a house number
+# (or the pattern above); the Indic form also matches one word before the noun.
+_INDIC_NOUN = r"(?:नगर|कॉलोनी|गली|रोड|मार्ग|विहार|मोहल्ला|चौक|நகர்|தெரு|சாலை|காலனி|வீதி)"
+_INDIC_WORD = r"[\u0900-\u097F\u0B80-\u0BFF]+"
+_DEFENSE_LOCALITY_RE = re.compile(
+    rf"(?i){_WORD_START}(?:"
+    rf"[0-9]{{1,5}}[A-Za-z]?\s+(?:{_INDIC_WORD}\s+){{0,3}}{_INDIC_NOUN}|"
+    rf"{_INDIC_WORD}\s+{_INDIC_NOUN}|"
+    r"[0-9]{1,5}[A-Za-z]?\s+(?:[A-Za-z]+\s+){0,3}"
+    r"(?:chowk|bagh|park|garden|bazaar|mohalla|nagar|colony|vihar|gali|marg|road|street)"
+    rf"){_WORD_END}"
+)
 _REPEATED_NEW_ADDR_RE = re.compile(r"\[NEW_ADDRESS\](?:\s*,\s*\[NEW_ADDRESS\])+")
 
 
@@ -477,6 +489,7 @@ def parse_address_locally(text: str, existing_partial: dict[str, Any] | None = N
         or (has_landmark_marker and bool(_BARE_PIN_6_RE.search(sanitized)))
         or (has_struct and (has_landmark_marker or has_labeled_pin or comma_count >= 1))
         or (has_labeled_pin and comma_count >= 2)
+        or (has_struct and bool(_BARE_PIN_6_RE.search(sanitized) or _BARE_PIN_BAD_RE.search(sanitized)))
     )
 
     allow_unlabeled = address_intent or has_existing or is_bare_pin_reply or is_correction_reply
@@ -647,6 +660,7 @@ def redact_for_llm(
     redacted = _DEFENSE_HOUSE_COMMA_CLAUSE_RE.sub(r"\1[NEW_ADDRESS]", redacted)
     redacted = _DEFENSE_NUMBERED_UNIT_RE.sub("[NEW_ADDRESS]", redacted)
     redacted = _DEFENSE_STREET_CLAUSE_RE.sub("[NEW_ADDRESS]", redacted)
+    redacted = _DEFENSE_LOCALITY_RE.sub("[NEW_ADDRESS]", redacted)
 
     # Fail-closed masking for explicit "new/full/correct address:" labels when line1 wasn't extracted.
     label_matches = list(_NEW_ADDR_LABEL_RE.finditer(redacted))
