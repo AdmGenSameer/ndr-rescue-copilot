@@ -1,6 +1,7 @@
 """Application settings loaded from environment variables."""
 
 from functools import lru_cache
+from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -27,6 +28,9 @@ class Settings(BaseSettings):
     TEXT_LLM_API_KEY: str = ""
     GEMINI_API_KEY: str = ""
     LLM_TIMEOUT_SECONDS: float = 12.0
+    # How long the model may reason. At its own default, a request for a Sunday often outlasted the
+    # timeout. "default" leaves it to the provider.
+    LLM_THINKING: Literal["default", "minimal", "low", "medium", "high"] = "low"
     VOICE_LIVE_MODEL: str = ""
     VOICE_LIVE_API_VERSION: str = "v1beta"
 

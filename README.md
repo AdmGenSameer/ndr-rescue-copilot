@@ -120,6 +120,7 @@ Dokploy already manages **Traefik**, automatic **Let's Encrypt HTTPS**, and **We
 | `TEXT_LLM_MODEL` | `""` | Model-agnostic PydanticAI ID (e.g., `google-gla:gemini-2.5-flash`). |
 | `TEXT_LLM_API_KEY` | `""` | Text LLM API key (falls back to `GEMINI_API_KEY`). |
 | `LLM_TIMEOUT_SECONDS` | `12` | Time limit for one text LLM call. A failed call is retried once, then the customer gets a safe reply. |
+| `LLM_THINKING` | `low` | How long the text model may reason: `minimal`, `low`, `medium`, `high`, or `default` (the provider decides). At the provider default, requests for a Sunday often ran past the time limit. |
 | `GEMINI_API_KEY` | `""` | Gemini API key (also powers Gemini Live outbound voice). |
 | `VOICE_LIVE_MODEL` | `""` | Gemini Live model ID for outbound voice calls. |
 | `VOICE_LIVE_API_VERSION` | `v1beta` | Gemini Live WebSocket API version (`v1beta` or `v1alpha`). |

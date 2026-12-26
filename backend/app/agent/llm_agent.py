@@ -10,6 +10,7 @@ from typing import Any
 from pydantic_ai import Agent
 from pydantic_ai.exceptions import ModelHTTPError, UserError
 from pydantic_ai.models import Model, infer_model, parse_model_id
+from pydantic_ai.settings import ModelSettings
 from pydantic_ai.providers import infer_provider, infer_provider_class
 
 from app.agent.schemas import AgentTurnResult, MaskedTurnContext
@@ -116,6 +117,10 @@ def resolve_model(
     return infer_model(normalized, provider_factory=_build_provider_factory(api_key)), env_model
 
 
+def _model_settings(cfg: Settings) -> ModelSettings | None:
+    return None if cfg.LLM_THINKING == "default" else ModelSettings(thinking=cfg.LLM_THINKING)
+
+
 def build_llm_agent(
     model_override: Model | str | None = None,
     settings: Settings | None = None,
@@ -206,7 +211,7 @@ async def run_masked_turn(
         started = time.perf_counter()
         try:
             async with asyncio.timeout(cfg.LLM_TIMEOUT_SECONDS):
-                result = await agent.run(prompt)
+                result = await agent.run(prompt, model_settings=_model_settings(cfg))
             break
         except Exception as exc:
             logger.warning(

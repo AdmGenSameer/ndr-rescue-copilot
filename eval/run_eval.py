@@ -449,6 +449,8 @@ def _make_eval_settings(base: Settings | None, *, live: bool) -> Settings:
         TEXT_LLM_MODEL=src.TEXT_LLM_MODEL if live else "",
         TEXT_LLM_API_KEY=src.TEXT_LLM_API_KEY if live else "",
         GEMINI_API_KEY=src.GEMINI_API_KEY if live else "",
+        LLM_TIMEOUT_SECONDS=src.LLM_TIMEOUT_SECONDS,
+        LLM_THINKING=src.LLM_THINKING,
         VOICE_LIVE_MODEL=src.VOICE_LIVE_MODEL,
         LLM_INPUT_INR_PER_1M=src.LLM_INPUT_INR_PER_1M,
         LLM_OUTPUT_INR_PER_1M=src.LLM_OUTPUT_INR_PER_1M,
@@ -985,6 +987,7 @@ def _aggregate_report(
         "reference_clock_utc": reference_clock.astimezone(UTC).isoformat(),
         "mode": "live" if live else "dry_run",
         "model": model_label,
+        "thinking": settings.LLM_THINKING if live else None,
         "dataset_count": total,
         "flaky_enabled": flaky,
         "rates_inr": {
