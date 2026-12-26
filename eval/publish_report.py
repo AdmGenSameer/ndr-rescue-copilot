@@ -33,7 +33,8 @@ _HELD_OUT_FIRST_RUN = {
 
 _RATES_NOTE = (
     "Gemini 3.8 Flash list price ($0.75 in, $3.75 out per 1M tokens, ai.google.dev, read "
-    "2026-12-26) at about Rs 95 per dollar. The list price doubles after 2026-12-31."
+    "2026-12-26) at an assumed Rs 95 per dollar, slightly above the December rate. The list price "
+    "doubles after 2026-12-31."
 )
 
 
