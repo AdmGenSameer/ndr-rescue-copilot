@@ -175,7 +175,10 @@ uv run --directory backend --python 3.12 python ../eval/run_eval.py \
 # Optional flags: --live (real TEXT_LLM_MODEL calls), --flaky (inject TMS faults)
 ```
 
-Writes `eval/latest_report.json` (gitignored), displayed in the Ops Console at `/eval` (`GET /api/eval-report`).
+Writes `eval/latest_report.json` (gitignored). The Ops Console shows it at `/eval` (`GET /api/eval-report`).
+
+The Docker image ships `eval/published_report.json` instead: totals and case IDs from a live run, made with
+`python eval/publish_report.py <live report> eval/published_report.json`. `EVAL_REPORT_PATH` selects the file.
 
 ---
 

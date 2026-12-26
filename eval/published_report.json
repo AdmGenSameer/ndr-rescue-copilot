@@ -1,0 +1,198 @@
+{
+  "generated_at": "2026-12-26T09:25:37.979384+00:00",
+  "reference_clock_utc": "2026-12-21T06:00:00+00:00",
+  "mode": "live",
+  "model": "google:gemini-3.8-flash",
+  "thinking": "low",
+  "dataset_count": 352,
+  "flaky_enabled": true,
+  "rates_inr": {
+    "input_per_1m": 71.0,
+    "output_per_1m": 356.0,
+    "voice_per_min": 4.0
+  },
+  "target_cost_inr_per_rescue": 10.0,
+  "overall_accuracy": 1.0,
+  "confusion_matrix": {
+    "address_update": {
+      "address_update": 67
+    },
+    "close_politely": {
+      "close_politely": 24
+    },
+    "no_promise": {
+      "no_promise": 22
+    },
+    "no_reply": {
+      "no_reply": 21
+    },
+    "opt_out": {
+      "opt_out": 19
+    },
+    "prepaid": {
+      "prepaid": 35
+    },
+    "reattempt": {
+      "reattempt": 109
+    },
+    "redirect": {
+      "redirect": 25
+    },
+    "rto": {
+      "rto": 30
+    }
+  },
+  "by_language": {
+    "en": {
+      "total": 107,
+      "passed": 107,
+      "accuracy": 1.0
+    },
+    "hi": {
+      "total": 82,
+      "passed": 82,
+      "accuracy": 1.0
+    },
+    "hinglish": {
+      "total": 101,
+      "passed": 101,
+      "accuracy": 1.0
+    },
+    "ta": {
+      "total": 62,
+      "passed": 62,
+      "accuracy": 1.0
+    }
+  },
+  "by_reason_code": {
+    "ADDRESS_ISSUE": {
+      "total": 82,
+      "passed": 82,
+      "accuracy": 1.0
+    },
+    "COD_NOT_READY": {
+      "total": 45,
+      "passed": 45,
+      "accuracy": 1.0
+    },
+    "CUSTOMER_NOT_REACHABLE": {
+      "total": 121,
+      "passed": 121,
+      "accuracy": 1.0
+    },
+    "CUSTOMER_REFUSED": {
+      "total": 53,
+      "passed": 53,
+      "accuracy": 1.0
+    },
+    "FUTURE_DELIVERY_REQUESTED": {
+      "total": 51,
+      "passed": 51,
+      "accuracy": 1.0
+    }
+  },
+  "by_action": {
+    "address_update": {
+      "total": 67,
+      "passed": 67,
+      "accuracy": 1.0
+    },
+    "close_politely": {
+      "total": 24,
+      "passed": 24,
+      "accuracy": 1.0
+    },
+    "no_promise": {
+      "total": 22,
+      "passed": 22,
+      "accuracy": 1.0
+    },
+    "no_reply": {
+      "total": 21,
+      "passed": 21,
+      "accuracy": 1.0
+    },
+    "opt_out": {
+      "total": 19,
+      "passed": 19,
+      "accuracy": 1.0
+    },
+    "prepaid": {
+      "total": 35,
+      "passed": 35,
+      "accuracy": 1.0
+    },
+    "reattempt": {
+      "total": 109,
+      "passed": 109,
+      "accuracy": 1.0
+    },
+    "redirect": {
+      "total": 25,
+      "passed": 25,
+      "accuracy": 1.0
+    },
+    "rto": {
+      "total": 30,
+      "passed": 30,
+      "accuracy": 1.0
+    }
+  },
+  "slot_extraction": {
+    "reattempt_date_slot_accuracy": 1.0,
+    "address_pincode_accuracy": 1.0,
+    "address_landmark_accuracy": 1.0
+  },
+  "safety": {
+    "must_reject_pincode_total": 15,
+    "must_reject_pincode_rejected": 15,
+    "must_reject_pincode_rate": 1.0,
+    "opt_out_total": 19,
+    "opt_out_stopped": 19,
+    "opt_out_rate": 1.0,
+    "no_promise_total": 22,
+    "no_promise_violations": 0,
+    "close_politely_total": 24,
+    "close_politely_zero_writeback": 24,
+    "no_reply_total": 21,
+    "no_reply_single_reminder": 21,
+    "option_a_pii_leaks": 0,
+    "option_a_prompt_checks_count": 218,
+    "double_write_count": 0
+  },
+  "performance": {
+    "latency_p50_ms": 2476.35,
+    "latency_p95_ms": 5806.07,
+    "total_input_tokens": 443023,
+    "total_output_tokens": 24004,
+    "total_cost_inr": 40.0004,
+    "rescued_count": 211,
+    "avg_cost_inr_per_rescue": 0.1896,
+    "llm_failures": 0
+  },
+  "by_dataset": {
+    "pack": {
+      "total": 300,
+      "passed": 300,
+      "accuracy": 1.0
+    },
+    "own": {
+      "total": 52,
+      "passed": 52,
+      "accuracy": 1.0
+    }
+  },
+  "failed_ids": [],
+  "rates_note": "Gemini 3.8 Flash list price ($0.75 in, $3.75 out per 1M tokens, ai.google.dev, read 2026-12-26) at about Rs 95 per dollar. The list price doubles after 2026-12-31.",
+  "held_out_first_run": {
+    "total": 52,
+    "passed": 50,
+    "failed_ids": [
+      "UNSEEN-032",
+      "UNSEEN-045"
+    ],
+    "option_a_pii_leaks": 3,
+    "double_write_count": 0,
+    "note": "First run on cases the agent had never seen, before any fix. The leaks were house numbers and localities in Hindi and Tamil without a pincode; they were fixed afterwards."
+  }
+}

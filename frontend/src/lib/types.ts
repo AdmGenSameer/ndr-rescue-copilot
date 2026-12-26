@@ -249,6 +249,17 @@ export interface EvalReportData {
     llm_failures?: number;
   };
   cases?: EvalCaseRecord[];
+  by_dataset?: Record<string, EvalBucketStats>;
+  failed_ids?: string[];
+  rates_note?: string;
+  held_out_first_run?: {
+    total: number;
+    passed: number;
+    failed_ids: string[];
+    option_a_pii_leaks: number;
+    double_write_count: number;
+    note: string;
+  };
 }
 
 export interface SpawnSandboxRequest {

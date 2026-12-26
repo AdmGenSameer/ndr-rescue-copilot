@@ -5,6 +5,11 @@ import { UnauthorizedError, getEvalReport } from "../lib/api";
 import { ACTION_LABELS, LANGUAGE_LABELS, formatInr, formatTimestamp } from "../lib/format";
 import type { EvalReportData } from "../lib/types";
 
+const DATASET_LABELS: Record<string, string> = {
+  pack: "Pilot pack conversations",
+  own: "Own phrasings, after fixes",
+};
+
 interface EvalReportPageProps {
   onAuthChanged?: (authenticated: boolean) => void;
 }
@@ -232,6 +237,57 @@ export function EvalReportPage({ onAuthChanged }: EvalReportPageProps) {
         </div>
       </section>
 
+      {report.by_dataset && (
+        <section>
+          <h2 className="mb-3 text-sm font-semibold text-[#14181F]">Where the cases come from</h2>
+          <table className="w-full border-y border-[#E5E7EB] text-left text-xs">
+            <thead>
+              <tr className="border-b border-[#E5E7EB] text-[#5A6577]">
+                <th className="py-2.5 font-medium">Cases</th>
+                <th className="py-2.5 text-right font-medium">Passed</th>
+                <th className="py-2.5 text-right font-medium">PII leaks</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#F1F3F5]">
+              {Object.entries(report.by_dataset).map(([name, stats]) => (
+                <tr key={name}>
+                  <td className="py-2.5 font-medium text-[#14181F]">
+                    {DATASET_LABELS[name] || name}
+                  </td>
+                  <td className="py-2.5 text-right tabular-nums text-[#14181F]">
+                    {stats.passed} / {stats.total}
+                  </td>
+                  <td className="py-2.5 text-right tabular-nums text-[#5A6577]">
+                    {report.safety.option_a_pii_leaks === 0 ? "0" : "See checks below"}
+                  </td>
+                </tr>
+              ))}
+              {report.held_out_first_run && (
+                <tr>
+                  <td className="py-2.5 pr-4 font-medium text-[#14181F]">
+                    Own phrasings, first run before any fix
+                    <div className="mt-0.5 max-w-prose font-normal text-[#5A6577] text-pretty">
+                      {report.held_out_first_run.note}
+                    </div>
+                  </td>
+                  <td className="py-2.5 text-right align-top tabular-nums text-[#14181F]">
+                    {report.held_out_first_run.passed} / {report.held_out_first_run.total}
+                  </td>
+                  <td className="py-2.5 text-right align-top tabular-nums text-[#B91C1C]">
+                    {report.held_out_first_run.option_a_pii_leaks}
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+          {report.failed_ids && report.failed_ids.length > 0 && (
+            <p className="mt-2 text-xs text-[#5A6577]">
+              Failed in this run: <span className="font-mono">{report.failed_ids.join(", ")}</span>
+            </p>
+          )}
+        </section>
+      )}
+
       {/* Safety Table */}
       <section>
         <h2 className="mb-3 text-sm font-semibold text-[#14181F]">
@@ -339,7 +395,7 @@ export function EvalReportPage({ onAuthChanged }: EvalReportPageProps) {
       <p className="text-xs text-[#7C8798] tabular-nums">
         Configured INR rates: input ₹{report.rates_inr.input_per_1m.toFixed(2)} / 1M,
         output ₹{report.rates_inr.output_per_1m.toFixed(2)} / 1M, voice ₹
-        {report.rates_inr.voice_per_min.toFixed(2)} / min.
+        {report.rates_inr.voice_per_min.toFixed(2)} / min. {report.rates_note}
       </p>
     </div>
   );

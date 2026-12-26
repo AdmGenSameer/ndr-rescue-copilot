@@ -33,6 +33,10 @@ COPY backend/migrations ./migrations
 COPY backend/app ./app
 RUN uv sync --frozen --no-dev
 
+# The published evaluation report (totals only), shown at /eval
+COPY eval/published_report.json ./eval/published_report.json
+ENV EVAL_REPORT_PATH=/app/eval/published_report.json
+
 # Copy built frontend SPA into STATIC_DIR
 COPY --from=frontend-builder /frontend/dist /app/static
 

@@ -99,7 +99,7 @@ Returns customer-facing chat metadata and message history (no raw PII or ops-int
 | `GET` | `/api/brands/{brand_name}` | Fetches one brand's config. |
 | `PUT` | `/api/brands/{brand_name}` | Updates `tone`, `allowed_actions` (`reattempt`, `address_update`, `prepaid`, `rto`), `languages` (`en`, `hi`, `hinglish`, `ta`), and `escalation_contact`. |
 | `GET` | `/api/metrics` | Recovery KPIs (`contacted`, `resolved`, `rescued_pct`, `rescued_count`, `rto_confirmed`, `opted_out`, `median_time_to_resolve_seconds`, `avg_cost_inr_per_rescue`). Accepts `include_eval`. |
-| `GET` | `/api/eval-report` | Returns `eval/latest_report.json` when generated, or `404` when absent. |
+| `GET` | `/api/eval-report` | Returns the report at `EVAL_REPORT_PATH` (the image sets `eval/published_report.json`; the default is `eval/latest_report.json`), or `404` when absent. |
 
 ---
 
