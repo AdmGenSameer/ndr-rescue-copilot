@@ -214,6 +214,14 @@ async def test_voice_confirm_preserves_second_pending_request_under_also(
         assert conv.pending_action is not None
         assert conv.pending_action["action"] == "address_update"
         assert conv.pending_action["line1"] == "Flat 12, Rose Street"
+
+        # The yes was for the first request only: the second needs the customer to answer.
+        early = await executor.confirm_and_write_tms()
+        assert early == {"ok": False, "error": "ask_customer_and_wait_for_reply"}
+        executor.note_customer_turn()
+        second = await executor.confirm_and_write_tms()
+        assert second["ok"] is True
+        assert second["action"] == "address_update"
     finally:
         await tms_client.aclose()
 

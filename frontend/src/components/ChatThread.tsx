@@ -171,7 +171,10 @@ export function ChatThread({
     wbAction === "reattempt"
       ? `Re-attempt on ${wbDate} (${wbSlot})`
       : wbAction === "address_update"
-        ? `Address update to pincode ${wbPincode.trim()}${wbCity.trim() ? ` (${wbCity.trim()})` : ""}`
+        ? `Address update to ${[wbLine1, wbLandmark, wbCity, wbPincode]
+            .map((part) => part.trim())
+            .filter(Boolean)
+            .join(", ")}`
         : wbAction === "prepaid"
           ? "Send prepaid payment link"
           : `Confirm RTO (${wbReason.trim() || "ops_confirmed"})`;

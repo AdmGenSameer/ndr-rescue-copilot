@@ -44,6 +44,7 @@ from app.models.schema import (
 from app.services.brands import get_brand_config
 from app.tms.client import TmsError
 from app.tms.writeback import (
+    TmsRetryRefused,
     TmsWritePermanentError,
     TmsWriteUnknownOutcomeError,
     execute_idempotent_write,
@@ -979,6 +980,15 @@ async def ops_retry_unknown_write(
         )
 
     action = ledger.action
+    # A STOP can always be retried. Anything else needs the desk to hold the chat.
+    if action != "opt_out" and conv.state not in (
+        ConversationState.HUMAN_TAKEOVER.value,
+        ConversationState.OPTED_OUT.value,
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Take over the conversation before retrying this write",
+        )
     idempotency_key = ledger.idempotency_key
     stored_payload = dict(ledger.request_payload or {})
     endpoint = _endpoint_for_action(shipment.awb, action)
@@ -1018,6 +1028,13 @@ async def ops_retry_unknown_write(
                 endpoint,
                 retry_payload,
             )
+        except TmsRetryRefused as exc:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY
+                if exc.tms_unreadable
+                else status.HTTP_409_CONFLICT,
+                detail=exc.detail,
+            ) from exc
         except TmsWriteUnknownOutcomeError as exc:
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
@@ -1181,6 +1198,11 @@ async def voice_escalate_conversation(
                 "awb": conv.awb,
                 "state": conv.state,
             },
+        )
+    if conv.state != ConversationState.VOICE_ESCALATED.value:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Not escalated: this chat already has a confirmed outcome",
         )
     return {"ok": True, "conversation_id": str(conv.id), "state": conv.state}
 

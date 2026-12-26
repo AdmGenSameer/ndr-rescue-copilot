@@ -3,6 +3,7 @@
 import hashlib
 import json
 import logging
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
@@ -11,6 +12,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.logging import scrub_pii
+from app.agent.validators import resolve_reattempt_date
 from app.models.schema import (
     IdempotencyLedger,
     IdempotencyStatus,
@@ -623,6 +625,36 @@ async def execute_idempotent_write(
     return result
 
 
+class TmsRetryRefused(Exception):
+    """An ops retry that must not be sent, or whose result the TMS does not show."""
+
+    def __init__(self, detail: str, *, tms_unreadable: bool = False) -> None:
+        super().__init__(detail)
+        self.detail = detail
+        self.tms_unreadable = tms_unreadable
+
+
+async def _refusal_reason(
+    session: AsyncSession,
+    shipment: Shipment,
+    remote: TmsShipment,
+    ledger_created_at: datetime,
+    action: str,
+    payload: dict[str, Any],
+) -> str | None:
+    """Why sending this old write now could undo something newer."""
+    if action != "rto" and remote.status.strip().upper() == "RTO_CONFIRMED":
+        return "The shipment is now being returned, so this change was not sent"
+    rivals = ("reattempt", "address_update", "prepaid", "rto") if action == "rto" else (action, "rto")
+    if any(w.updated_at > ledger_created_at for w in await successful_writes(session, shipment, *rivals)):
+        return "A newer change has been written since, so this one was not sent"
+    if action == "reattempt":
+        _, expired = resolve_reattempt_date(None, payload["date"], now_utc=datetime.now(UTC))
+        if expired:
+            return "That re-attempt date is no longer allowed; make a new booking"
+    return None
+
+
 async def retry_or_reconcile_write(
     session: AsyncSession,
     client: TmsClient,
@@ -675,6 +707,7 @@ async def retry_or_reconcile_write(
         )
 
     prior_attempts = ledger.attempts
+    created_at = ledger.created_at
     # Release DB row lock before external TMS GET and optional POST.
     await session.commit()
 
@@ -692,6 +725,12 @@ async def retry_or_reconcile_write(
             tms_key_hash,
             recon_exc.safe_detail,
         )
+        # A STOP goes out even when the TMS cannot be read. Nothing else is sent blind.
+        if action != "opt_out":
+            raise TmsRetryRefused(
+                "Could not read the shipment from the TMS, so nothing was sent",
+                tms_unreadable=True,
+            ) from recon_exc
         remote_shipment = None
         reconciled = False
         reconciled_details = {}
@@ -740,6 +779,12 @@ async def retry_or_reconcile_write(
         )
         await session.commit()
         return reconciled_result, True, False
+
+    if action != "opt_out" and remote_shipment is not None:
+        reason = await _refusal_reason(session, shipment, remote_shipment, created_at, action, payload)
+        await session.commit()
+        if reason:
+            raise TmsRetryRefused(reason)
 
     # Step 2: retry POST using the exact same idempotency_key.
     masked_payload = mask_write_payload(payload)
@@ -866,6 +911,20 @@ async def retry_or_reconcile_write(
             status_code=exc.status_code,
             attempts=recorded_attempts,
         ) from exc
+
+    # A reused key replays the first response, so only the shipment shows what stands now.
+    if action != "opt_out":
+        try:
+            stands, _ = _reconcile_shipment_write(await client.get_shipment(awb), action, payload)
+        except TmsError as exc:
+            raise TmsRetryRefused(
+                "Sent, but the TMS could not be read to confirm it; check again shortly",
+                tms_unreadable=True,
+            ) from exc
+        if not stands:
+            raise TmsRetryRefused(
+                "The TMS does not show these values; check the shipment and make a new booking"
+            )
 
     total_attempts = prior_attempts + max(http_attempts, 1)
     ledger = await _lock_ledger_row(

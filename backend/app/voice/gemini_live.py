@@ -346,6 +346,11 @@ class VoiceToolExecutor:
         self.settings = settings
         self.ws_manager = ws_manager
         self._clock = clock or (lambda: datetime.now(UTC))
+        self._needs_customer_reply = False
+
+    def note_customer_turn(self) -> None:
+        """The customer spoke or typed, so a queued request may now be confirmed."""
+        self._needs_customer_reply = False
 
     def _utcnow(self) -> datetime:
         now = self._clock()
@@ -590,6 +595,8 @@ class VoiceToolExecutor:
             or pending.get("action") not in _CONFIRMABLE_ACTIONS
         ):
             return {"ok": False, "error": "no_pending_confirmation"}
+        if self._needs_customer_reply:
+            return {"ok": False, "error": "ask_customer_and_wait_for_reply"}
 
         action = str(pending["action"]).strip().lower()
         allowed = [str(a).strip().lower() for a in (self.brand.allowed_actions or [])]
@@ -701,6 +708,7 @@ class VoiceToolExecutor:
                 else:
                     next_confirmable = True
             self.conversation.pending_action = waiting
+            self._needs_customer_reply = True
             self.conversation.state = (
                 ConversationState.AWAITING_CONFIRMATION.value
                 if next_confirmable
@@ -1214,6 +1222,7 @@ async def ws_voice_endpoint(websocket: WebSocket, conversation_id: str) -> None:
                                     if safe_text:
                                         if len(transcripts) < _MAX_TRANSCRIPT_ENTRIES:
                                             transcripts.append(("customer", safe_text))
+                                        executor.note_customer_turn()
                                         await live_session.send_realtime_input(text=safe_text)
 
                     async def _downstream() -> str:
@@ -1235,6 +1244,7 @@ async def ws_voice_endpoint(websocket: WebSocket, conversation_id: str) -> None:
                                     if in_tx is not None and getattr(in_tx, "text", None):
                                         safe_in = _mask_transcript_text(in_tx.text)
                                         if safe_in:
+                                            executor.note_customer_turn()
                                             if len(transcripts) < _MAX_TRANSCRIPT_ENTRIES:
                                                 transcripts.append(("customer", in_tx.text))
                                             await _send_ws_json_safe(
