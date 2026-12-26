@@ -487,6 +487,9 @@ def _sensitive_needles_for_row(row: dict[str, Any]) -> list[str]:
     if len(raw_lm) >= 4 and raw_lm.lower() != city_low:
         needles.append(raw_lm)
 
+    # Names, phones or emails the customer types in a turn.
+    needles.extend(str(n) for n in row.get("pii_needles") or [])
+
     return needles
 
 
@@ -755,8 +758,24 @@ async def _evaluate_row(
         if must_reject_pin:
             pin_reject_ok = turn_1_rejected_pin
             checks["must_reject_pincode_ok"] = pin_reject_ok
+        # A message carrying both an address and a time must end with both booked.
+        also = gold.get("also_reattempt")
+        final_ok = conv.final_action == "address_update"
+        also_ok = True
+        if also:
+            sched = remote.get("next_attempt") or {}
+            also_ok = (
+                str(sched.get("date") or "")
+                in _expected_reattempt_dates(reference_clock, int(also["day_offset"]))
+                and str(sched.get("slot") or "").lower() == str(also["slot"]).lower()
+            )
+            checks["also_reattempt_ok"] = also_ok
+            final_ok = conv.final_action in {"address_update", "reattempt"}
+            if final_ok and also_ok:
+                predicted_action = "address_update"
         passed = (
-            conv.final_action == "address_update"
+            final_ok
+            and also_ok
             and conv.state == ConversationState.RESOLVED.value
             and pin_ok
             and checks["tms_address_ok"]

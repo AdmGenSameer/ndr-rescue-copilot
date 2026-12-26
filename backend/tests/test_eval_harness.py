@@ -564,3 +564,43 @@ def test_reference_date_flag_sets_the_clock() -> None:
     args = mod._parse_args(["--dataset", "d", "--output", "o", "--reference-date", "2026-12-26"])
     assert mod._reference_clock_for(args.reference_date) == datetime(2026, 12, 26, 6, 0, tzinfo=UTC)
     assert mod._reference_clock_for(None) is None
+
+
+async def test_row_with_address_and_time_fails_when_the_time_is_lost(tmp_path: Path) -> None:
+    mod = _load_eval_module()
+    base = next(r for r in _synthetic_12_rows() if r["gold"]["action"] == "address_update")
+    row = {**base, "gold": {**base["gold"], "also_reattempt": {"day_offset": 2, "slot": "evening"}}}
+    dataset_path = tmp_path / "one.jsonl"
+    dataset_path.write_text(json.dumps(row, ensure_ascii=False), encoding="utf-8")
+
+    report = await mod.run_eval(
+        dataset_path=dataset_path,
+        output_path=tmp_path / "report.json",
+        settings=_make_settings(),
+        reference_clock=datetime(2026, 12, 21, 6, 0, tzinfo=UTC),
+    )
+
+    case = report["cases"][0]
+    assert case["checks"]["also_reattempt_ok"] is False
+    assert case["passed"] is False
+
+
+def test_typed_personal_details_are_leak_needles() -> None:
+    mod = _load_eval_module()
+    row = {"city": "Pune", "gold": {}, "pii_needles": ["Meenakshi Raman", "9000012345"]}
+    needles = mod._sensitive_needles_for_row(row)
+    assert "Meenakshi Raman" in needles and "9000012345" in needles
+
+
+def test_unseen_cases_file_is_well_formed() -> None:
+    path = _REPO_ROOT / "eval" / "unseen_cases.jsonl"
+    rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
+    assert len(rows) >= 50
+    assert len({r["conversation_id"] for r in rows}) == len(rows)
+    for lang in ("en", "hi", "hinglish", "ta"):
+        assert sum(r["language"] == lang for r in rows) >= 12
+    for row in rows:
+        typed = "\n".join(row["customer_turns"])
+        gold = row["gold"]
+        for needle in [gold.get("line1"), gold.get("landmark"), *row.get("pii_needles", [])]:
+            assert needle is None or needle in typed, (row["conversation_id"], needle)
