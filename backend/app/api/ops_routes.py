@@ -48,6 +48,7 @@ from app.tms.writeback import (
     TmsWritePermanentError,
     TmsWriteUnknownOutcomeError,
     execute_idempotent_write,
+    execute_reattempt_over_return,
     retry_or_reconcile_write,
     unsettled_writes,
 )
@@ -95,7 +96,7 @@ class OpsWritebackRequest(BaseModel):
     city: str | None = Field(default=None, max_length=128)
     pincode: str | None = None
     reason: str | None = Field(default=None, max_length=255)
-    # The TMS accepts a change after a return and drops the return, so the desk must mean it.
+    # The TMS accepts a re-attempt after a return and drops the return, so the desk must mean it.
     override_return: bool = False
 
 
@@ -807,7 +808,8 @@ async def ops_writeback_conversation(
     await session.commit()
 
     async with open_tms_client(request, tenant_api_key) as tms_client:
-        if action != "rto" and not body.override_return:
+        returning = False
+        if action != "rto":
             try:
                 remote = await tms_client.get_shipment(shipment.awb)
             except TmsError as exc:
@@ -815,7 +817,13 @@ async def ops_writeback_conversation(
                     status_code=status.HTTP_502_BAD_GATEWAY,
                     detail="Could not read the shipment from the TMS, so nothing was sent; please try again",
                 ) from exc
-            if remote.status.strip().upper() == "RTO_CONFIRMED":
+            returning = remote.status.strip().upper() == "RTO_CONFIRMED"
+            if returning and action != "reattempt":
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="This shipment is being returned; book a re-attempt first",
+                )
+            if returning and not body.override_return:
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,
                     detail={
@@ -824,15 +832,27 @@ async def ops_writeback_conversation(
                     },
                 )
         try:
-            result = await execute_idempotent_write(
-                session,
-                tms_client,
-                shipment,
-                conv.id,
-                action,
-                endpoint,
-                payload,
-            )
+            if returning:
+                result = await execute_reattempt_over_return(
+                    session, tms_client, shipment, conv.id, endpoint, payload
+                )
+            else:
+                result = await execute_idempotent_write(
+                    session,
+                    tms_client,
+                    shipment,
+                    conv.id,
+                    action,
+                    endpoint,
+                    payload,
+                )
+        except TmsRetryRefused as exc:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY
+                if exc.tms_unreadable
+                else status.HTTP_409_CONFLICT,
+                detail=exc.detail,
+            ) from exc
         except TmsWriteUnknownOutcomeError as exc:
             conv = (
                 await session.execute(

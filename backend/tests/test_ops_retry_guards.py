@@ -278,3 +278,42 @@ async def test_release_returns_a_booked_chat_to_its_settled_state(
     async with _make_async_client(app) as client:
         resp = await client.post(f"/api/conversations/{conv.id}/release", headers=_AUTH)
     assert resp.json()["state"] == expected
+
+
+@pytest.mark.parametrize("answer_lost", [False, True])
+async def test_override_really_rebooks_the_same_values_after_a_return_made_elsewhere(
+    db_session: AsyncSession, db_engine: AsyncEngine, answer_lost: bool
+) -> None:
+    payload = _slot("morning")
+    app, fake, api_key, shipment, conv, key = await _setup(db_session, db_engine, "reattempt", payload)
+    async with httpx.AsyncClient(transport=fake.transport(), base_url="http://tms") as tms:
+        sent = await tms.post(
+            f"/v1/shipments/{shipment.awb}/reattempt",
+            json=payload,
+            headers={"Authorization": f"Bearer {api_key}", "Idempotency-Key": key},
+        )
+        assert sent.status_code == 200
+    if not answer_lost:
+        row = await db_session.get(IdempotencyLedger, key)
+        row.status = IdempotencyStatus.SUCCEEDED.value
+        await db_session.commit()
+    fake._tenants[api_key].shipments[shipment.awb]["status"] = "RTO_CONFIRMED"
+    async with _make_async_client(app) as client:
+        resp = await _write(
+            client, conv, action="reattempt", date=payload["date"], slot="morning", override_return=True
+        )
+    assert resp.status_code == 200, resp.text
+    assert fake.get_shipment_state(api_key, shipment.awb)["status"] == "REATTEMPT_SCHEDULED"
+
+
+@pytest.mark.parametrize("body", [{"action": "prepaid"}, {"action": "address_update", "line1": "Flat 7", "pincode": "411021"}])
+async def test_only_a_reattempt_can_override_a_return(
+    db_session: AsyncSession, db_engine: AsyncEngine, body: dict
+) -> None:
+    app, fake, api_key, shipment, conv, _ = await _setup(db_session, db_engine, "reattempt", _slot("morning"))
+    fake._tenants[api_key].shipments[shipment.awb]["status"] = "RTO_CONFIRMED"
+    async with _make_async_client(app) as client:
+        resp = await _write(client, conv, **body, override_return=True)
+    assert resp.status_code == 409, resp.text
+    assert isinstance(resp.json()["detail"], str)
+    assert _posts(fake) == 0

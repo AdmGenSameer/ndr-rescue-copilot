@@ -337,8 +337,13 @@ async def execute_idempotent_write(
     action: str,
     endpoint: str,
     payload: dict[str, Any],
+    *,
+    over_return: bool = False,
 ) -> TmsWriteResult:
-    """Execute a tenant-isolated, ledger-backed idempotent TMS write with reconciliation."""
+    """Execute a tenant-isolated, ledger-backed idempotent TMS write with reconciliation.
+
+    ``over_return`` means the TMS shows a return, so no earlier write of ours still stands.
+    """
     # Capture plain scalars before any commit so AsyncSession never triggers lazy loads.
     shipment_id = shipment.id
     tms_key_hash = shipment.tms_key_hash
@@ -352,7 +357,7 @@ async def execute_idempotent_write(
     first_key = compute_idempotency_key(tms_key_hash, awb, ndr_id, action, payload)
     replaceable = _DELIVERY_PLAN_ACTIONS if action in _DELIVERY_PLAN_ACTIONS else (action,)
     earlier = await successful_writes(session, shipment, *replaceable)
-    if earlier and _still_stands(
+    if earlier and not over_return and _still_stands(
         earlier[-1], action, _key_prefix(tms_key_hash, awb, ndr_id, action), first_key
     ):
         standing = earlier[-1]
@@ -636,6 +641,35 @@ class TmsRetryRefused(Exception):
         self.tms_unreadable = tms_unreadable
 
 
+async def execute_reattempt_over_return(
+    session: AsyncSession,
+    client: TmsClient,
+    shipment: Shipment,
+    conversation_id: UUID | None,
+    endpoint: str,
+    payload: dict[str, Any],
+) -> TmsWriteResult:
+    """Book over a return, and succeed only once the TMS shows the booking.
+
+    If an earlier booking of the same values lost its answer, the first try reuses its key and
+    the TMS only replays it. That settles the old key, so the second try is a new write.
+    """
+    for _ in range(2):
+        result = await execute_idempotent_write(
+            session, client, shipment, conversation_id, "reattempt", endpoint, payload, over_return=True
+        )
+        try:
+            remote = await client.get_shipment(shipment.awb)
+        except TmsError as exc:
+            raise TmsRetryRefused(
+                "Sent, but the TMS could not be read to confirm it; check again shortly",
+                tms_unreadable=True,
+            ) from exc
+        if _reconcile_shipment_write(remote, "reattempt", payload)[0]:
+            return result
+    raise TmsRetryRefused("The TMS still does not show this booking; check the shipment")
+
+
 async def unsettled_writes(session: AsyncSession, shipment: Shipment) -> list[IdempotencyLedger]:
     """Writes with an unknown outcome that still matter, newest first.
 
@@ -680,6 +714,8 @@ async def _refusal_reason(
         return "The shipment is now being returned, so this change was not sent"
     rivals = ("reattempt", "address_update", "prepaid", "rto") if action == "rto" else (action, "rto")
     if any(w.updated_at > ledger_created_at for w in await successful_writes(session, shipment, *rivals)):
+        if action == "rto":
+            return "The order has changed since; book the return from the form if it is still wanted"
         return "A newer change has been written since, so this one was not sent"
     if action == "reattempt":
         _, expired = resolve_reattempt_date(None, payload["date"], now_utc=datetime.now(UTC))
