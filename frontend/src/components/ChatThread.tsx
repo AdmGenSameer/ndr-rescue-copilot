@@ -169,7 +169,7 @@ export function ChatThread({
 
   const writebackSummary =
     wbAction === "reattempt"
-      ? `Re-attempt on ${wbDate} (${wbSlot})`
+      ? `Re-attempt on ${wbDate} (${wbSlot})${wbNote.trim() ? `, note: ${wbNote.trim()}` : ""}`
       : wbAction === "address_update"
         ? `Address update to ${[wbLine1, wbLandmark, wbCity, wbPincode]
             .map((part) => part.trim())
@@ -530,7 +530,10 @@ export function ChatThread({
 
           {writebackOpen && (
             <div className="mt-2.5 space-y-2.5 rounded-md border border-[#E5E7EB] bg-white p-3">
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              <fieldset
+                disabled={wbConfirming}
+                className="grid grid-cols-1 gap-2 disabled:opacity-60 sm:grid-cols-3"
+              >
                 <label className="flex flex-col gap-1 text-[11px] font-medium text-[#5A6577]">
                   <span>Action</span>
                   <select
@@ -666,7 +669,7 @@ export function ChatThread({
                     Requests a prepaid payment link from TMS for {detail.awb}.
                   </div>
                 )}
-              </div>
+              </fieldset>
 
               {!wbConfirming ? (
                 <div className="flex items-center justify-end gap-2">
