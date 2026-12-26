@@ -522,11 +522,16 @@ def is_acknowledgement(text: str) -> bool:
 
 
 _SLOT_WORDS: dict[str, str] = {
-    **dict.fromkeys(("morning", "subah", "सुबह", "காலை", "காலையில்"), "morning"),
+    **dict.fromkeys(("morning", "subah", "सुबह", "காலை", "காலையில்", "காலைல"), "morning"),
+    **dict.fromkeys(("kaalai", "kaalaila", "kaalaiyil", "kalaila", "kaalaile"), "morning"),
     **dict.fromkeys(
         ("afternoon", "dopahar", "dopeher", "दोपहर", "மதியம்", "மதியத்தில்"), "afternoon"
     ),
+    **dict.fromkeys(("மத்தியானம்", "madhiyam", "mathiyam", "matiyam"), "afternoon"),
     **dict.fromkeys(("evening", "shaam", "sham", "शाम", "மாலை", "மாலையில்"), "evening"),
+    # Not "malai": it also means hill and is common in place names.
+    **dict.fromkeys(("மாலைல", "சாயங்காலம்", "maalai", "maalaila", "maalaiyil"), "evening"),
+    **dict.fromkeys(("saayangalam", "sayangalam", "saayankaalam", "sayankalam"), "evening"),
 }
 _SLOT_FILLERS = frozenset(
     "in the slot time ko me mein ke liye is works fine hai को में के लिए समय है நேரம்".split()

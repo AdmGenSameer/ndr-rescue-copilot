@@ -150,6 +150,20 @@ _HINGLISH_MARKERS = frozenset(
     }
 )
 
+# Tamil typed in Latin letters. Words that are also Hindi or part of place names are left out.
+_ROMAN_TAMIL_MARKERS = frozenset(
+    "naalai naalaikku naalaiku naalaki naalaikki nalaikku nalaiku innaikku innaiku innikku "
+    "marunaal kaalaila kaalaiyil maalaila saayangalam sayangalam madhiyam mathiyam "
+    "vaanga anuppunga anupunga venum vendam vendaam illai irukku enakku enga pannunga mudiyuma "
+    "mugavari kodunga romba aama seri".split()
+)
+
+# Words of an English sentence, as opposed to a street line written in Latin letters.
+_ENGLISH_SENTENCE_RE = re.compile(
+    r"(?i)\b(?:please|pls|my|i|i'm|is|it|this|the|to|send|deliver|change|update|correct|wrong|"
+    r"moved|live|can|you|will|want|need)\b"
+)
+
 _HINGLISH_PHRASE_RE = re.compile(
     r"(?i)\b(?:band\s+karo|kar\s+do|de\s+do|le\s+lo|ke\s+paas|ke\s+saamne|ke\s+samne|ke\s+piche|ke\s+peeche|ghar\s+pe|poora\s+address|pura\s+address)\b"
 )
@@ -234,8 +248,21 @@ def detect_language(text: str, fallback: Language) -> Language:
     if _HINGLISH_PHRASE_RE.search(cleaned) or any(w in _HINGLISH_MARKERS for w in words):
         return Language.HINGLISH
 
+    if any(w in _ROMAN_TAMIL_MARKERS for w in words):
+        return Language.TA
+
     # Preserve fallback on short neutral acknowledgements (e.g. "yes", "ok", "STOP", "Sorry, 400021").
     if len(words) <= 3 and all(w in _NEUTRAL_TOKENS for w in words):
         return fallback
 
     return Language.EN
+
+
+def keeps_language_with_address(text: str, current: Language) -> bool:
+    """Tell whether a street line in Latin letters leaves the chat's language as it was.
+
+    Hindi and Tamil may be only a guess from the city, so an English sentence still switches them.
+    """
+    if current == Language.HINGLISH:
+        return True
+    return current in (Language.HI, Language.TA) and not _ENGLISH_SENTENCE_RE.search(text)

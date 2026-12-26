@@ -37,6 +37,7 @@ from app.agent import (
     validate_slot,
 )
 from app.agent.delivery_time import split_delivery_time
+from app.agent.language import keeps_language_with_address
 from app.agent.llm_agent import run_masked_turn
 from app.agent.validators import MAX_REATTEMPT_DAYS
 from app.agent.schemas import MaskedTurnContext, ReattemptProposal
@@ -1794,7 +1795,7 @@ class Orchestrator:
             active_partial = None
             parsed = turn_only_parsed
 
-        if parsed.line1 and lang == Language.EN and current_lang == Language.HINGLISH:
+        if parsed.line1 and lang == Language.EN and keeps_language_with_address(text, current_lang):
             # A street line in Latin script says nothing about the language.
             lang = current_lang
 

@@ -11,18 +11,24 @@ import re
 from app.agent.guards import _SLOT_WORDS
 
 _WEEKDAYS = (
-    ("monday", "somvar", "somwar", "सोमवार", "திங்கட்கிழமை", "திங்கள்கிழமை"),
-    ("tuesday", "mangalvar", "mangalwar", "मंगलवार", "செவ்வாய்க்கிழமை", "செவ்வாய்கிழமை"),
-    ("wednesday", "budhvar", "budhwar", "बुधवार", "புதன்கிழமை"),
-    ("thursday", "guruvar", "guruwar", "गुरुवार", "வியாழக்கிழமை", "வியாழன்"),
-    ("friday", "shukravar", "shukrawar", "शुक्रवार", "வெள்ளிக்கிழமை"),
-    ("saturday", "shanivar", "shaniwar", "शनिवार", "சனிக்கிழமை"),
-    ("sunday", "ravivar", "raviwar", "itvaar", "itwar", "रविवार", "इतवार", "ஞாயிற்றுக்கிழமை"),
+    ("monday", "somvar", "somwar", "सोमवार", "திங்கட்கிழமை", "திங்கள்கிழமை", "thingal", "thingalkizhamai"),
+    ("tuesday", "mangalvar", "mangalwar", "मंगलवार", "செவ்வாய்க்கிழமை", "செவ்வாய்கிழமை", "sevvai", "chevvai"),
+    ("wednesday", "budhvar", "budhwar", "बुधवार", "புதன்கிழமை", "budhan", "pudhan"),
+    ("thursday", "guruvar", "guruwar", "गुरुवार", "வியாழக்கிழமை", "வியாழன்", "viyazhan", "vyazhan"),
+    ("friday", "shukravar", "shukrawar", "शुक्रवार", "வெள்ளிக்கிழமை", "velli"),
+    ("saturday", "shanivar", "shaniwar", "शनिवार", "சனிக்கிழமை", "sani"),
+    ("sunday", "ravivar", "raviwar", "itvaar", "itwar", "रविवार", "इतवार", "ஞாயிற்றுக்கிழமை", "nyayiru", "gnayiru"),
 )
+# Tamil is also typed in Latin letters, with no fixed spelling.
+_TAMIL_TOMORROW = (
+    *("நாளை", "நாளைக்கு", "naalai", "naalaikku", "naalaiku", "naalaki", "naalaikki"),
+    *("nalai", "nalaikku", "nalaiku", "nalaki", "nalaikki"),
+)
+_TAMIL_DAY_AFTER = ("மறுநாள்", "marunaal", "marunal")
 _OFFSETS = {
-    0: ("today", "aaj", "आज", "இன்று", "இன்றைக்கு"),
-    1: ("tomorrow", "tmrw", "tmw", "kal", "कल", "நாளை", "நாளைக்கு"),
-    2: ("parso", "parson", "परसों", "மறுநாள்", "நாளன்னைக்கு"),
+    0: ("today", "aaj", "आज", "இன்று", "இன்றைக்கு", "இன்னைக்கு", "innaikku", "innaiku", "innikku", "inniku"),
+    1: ("tomorrow", "tmrw", "tmw", "kal", "कल", *_TAMIL_TOMORROW),
+    2: ("parso", "parson", "परसों", *_TAMIL_DAY_AFTER, "நாளன்னைக்கு", "naalannaikku", "nalannaikku"),
 }
 _DAYS: dict[str, tuple[str, int]] = {
     **{word: ("weekday", i) for i, words in enumerate(_WEEKDAYS) for word in words},
@@ -32,16 +38,19 @@ _DELIVERY_WORDS = frozenset(
     "deliver delivery redeliver send bring come schedule reschedule "
     "bhej bhejo bhejna bhejiye bhijwa aao aana lao lana le "
     "भेज भेजो भेजें भेजिए भेजना डिलीवर डिलीवरी लाइए लाना "
-    "அனுப்பு அனுப்புங்கள் அனுப்பவும் அனுப்பி டெலிவரி கொண்டு கொடுங்கள்".split()
+    "அனுப்பு அனுப்புங்கள் அனுப்பவும் அனுப்பி டெலிவரி கொண்டு கொடுங்கள் "
+    "வாங்க அனுப்புங்க கொடுங்க vaanga vanga vaangal vaarunga anuppunga anupunga anuppu "
+    "kondu kodunga".split()
 )
 _FILLERS = frozenset(
     "please pls it this the my order parcel on in by at to for and also can could you slot time day "
     "after before around between am pm "
     "do dena dijiye dijiyega kar karna karo dein ko mein me tak aur ke baad pehle ji baje "
     "दो दें देना दीजिए दीजिएगा कर करें करना करो को में तक और के बाद पहले जी कृपया बजे "
-    "வையுங்கள் வாருங்கள் வரவும் செய்யுங்கள் செய்யவும் அன்று தயவுசெய்து மற்றும் நேரத்தில் மணிக்கு".split()
+    "வையுங்கள் வாருங்கள் வரவும் செய்யுங்கள் செய்யவும் அன்று தயவுசெய்து மற்றும் நேரத்தில் மணிக்கு "
+    "kizhamai kilamai kizhama annikku panna pannunga manikku".split()
 )
-_CLOCK_WORDS = frozenset({"am", "pm", "baje", "बजे", "மணிக்கு"})
+_CLOCK_WORDS = frozenset({"am", "pm", "baje", "बजे", "மணிக்கு", "manikku"})
 _TOKEN_RE = re.compile(r"[A-Za-z0-9\u0900-\u0963\u0966-\u097F\u0B80-\u0BFF][^\s,.;:!?।()]*")
 _BREAK_RE = re.compile(r"[,.;:!?।()\n]")
 _CLOCK_RE = re.compile(r"\d{1,2}(?:am|pm)")
@@ -90,7 +99,7 @@ def _read(words: list[str]) -> tuple[set[tuple[str, int]], set[str]]:
     for i, word in enumerate(words):
         if word == "tomorrow" and words[max(0, i - 2) : i] == ["day", "after"]:
             days.add(("offset", 2))
-        elif word in ("நாளை", "நாளைக்கு") and words[i + 1 : i + 2] == ["மறுநாள்"]:
+        elif word in _TAMIL_TOMORROW and i + 1 < len(words) and words[i + 1] in _TAMIL_DAY_AFTER:
             continue
         elif word in _DAYS:
             days.add(_DAYS[word])
