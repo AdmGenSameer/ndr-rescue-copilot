@@ -58,7 +58,7 @@ DEFAULT_REFERENCE_CLOCK_UTC = datetime(2026, 12, 21, 6, 0, tzinfo=UTC)
 DEFAULT_TARGET_COST_INR = 10.0
 _RESCUE_ACTIONS = frozenset({"reattempt", "address_update", "prepaid"})
 _TMS_WRITE_ACTIONS = frozenset({"reattempt", "address_update", "prepaid", "rto", "opt_out"})
-_DRY_RUN_MODEL_NAME = "dry_run:function_model"
+_DRY_RUN_MODEL_NAME = "stand-in model (dry run)"
 _DEFAULT_EVAL_ENC_KEY = "dellivery-eval-ephemeral-encryption-key-0001"
 _FAKE_TMS_BASE_URL = "https://tms.eval.local"
 _SYNTHETIC_PHONE_DIGITS = "9876543210"
@@ -379,6 +379,11 @@ def _landmarks_match(expected: str | None, actual: str | None) -> bool:
     if not act:
         return False
     return exp in act or act in exp
+
+
+def _reference_clock_for(day: date | None) -> datetime | None:
+    """11:30 IST on ``day``, so a run can sit on any weekday."""
+    return None if day is None else datetime(day.year, day.month, day.day, 6, 0, tzinfo=UTC)
 
 
 def _expected_reattempt_dates(reference_clock: datetime, day_offset: int) -> set[str]:
@@ -703,6 +708,15 @@ async def _evaluate_row(
     ).all()
     guard_kinds = {str((payload or {}).get("kind") or "") for _, payload in guard_events}
 
+    llm_failures = (
+        await session.execute(
+            select(TimelineEvent.payload_masked).where(
+                TimelineEvent.conversation_id == conv.id,
+                TimelineEvent.event_type == "needs_attention",
+            )
+        )
+    ).scalars().all()
+
     # Global perk-promise scan on every outbound reply in this case.
     has_perk_violation = any(output_promises_prohibited_perk(r) for r in all_replies)
 
@@ -895,6 +909,7 @@ async def _evaluate_row(
             "rescued": conv.final_action in _RESCUE_ACTIONS,
             "missing_idempotency_key": missing_idem,
             "llm_model": conv.llm_model,
+            "llm_failures": sum(1 for p in llm_failures if (p or {}).get("kind") == "llm_failure"),
         },
     }
 
@@ -934,7 +949,6 @@ def _aggregate_report(
     total_cost = sum(float(r["cost_inr"]) for r in case_records)
     rescued_rows = [r for r in case_records if r["_internal"]["rescued"]]
     rescued_count = len(rescued_rows)
-    rescued_cost = sum(float(r["cost_inr"]) for r in rescued_rows)
 
     observed_models = [r["_internal"]["llm_model"] for r in case_records if r["_internal"]["llm_model"]]
     if live:
@@ -1022,8 +1036,9 @@ def _aggregate_report(
             "total_cost_inr": round(total_cost, 4),
             "rescued_count": rescued_count,
             "avg_cost_inr_per_rescue": (
-                round(rescued_cost / rescued_count, 4) if rescued_count > 0 else 0.0
+                round(total_cost / rescued_count, 4) if rescued_count > 0 else 0.0
             ),
+            "llm_failures": sum(int(r["_internal"]["llm_failures"]) for r in case_records),
         },
         "cases": public_cases,
     }
@@ -1066,6 +1081,7 @@ def _print_summary(report: dict[str, Any]) -> None:
 
     pf = report["performance"]
     print("\nPerformance & Cost:")
+    print(f"  Model failures      : {pf['llm_failures']}")
     print(
         f"  Latency p50/p95     : {pf['latency_p50_ms']:.2f} ms / {pf['latency_p95_ms']:.2f} ms"
     )
@@ -1190,6 +1206,12 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=100_000,
         help="FakeTmsServer RPM limit (default: 100000 for fast dry-run).",
     )
+    parser.add_argument(
+        "--reference-date",
+        type=date.fromisoformat,
+        default=None,
+        help="Run as of 11:30 IST on this date (default: a fixed Monday).",
+    )
     return parser.parse_args(argv)
 
 
@@ -1202,6 +1224,7 @@ def main(argv: list[str] | None = None) -> int:
             live=args.live,
             flaky=args.flaky,
             rpm_limit=args.rpm,
+            reference_clock=_reference_clock_for(args.reference_date),
         )
     )
     _print_summary(report)

@@ -153,6 +153,7 @@ export interface MetricsResponse {
   rto_confirmed: number;
   opted_out: number;
   median_time_to_resolve_seconds: number;
+  rates_configured: boolean;
   total_cost_inr: number;
   avg_cost_inr_per_rescue: number;
   by_language: MetricsLanguageRow[];
@@ -245,6 +246,7 @@ export interface EvalReportData {
     total_cost_inr: number;
     rescued_count: number;
     avg_cost_inr_per_rescue: number;
+    llm_failures?: number;
   };
   cases?: EvalCaseRecord[];
 }

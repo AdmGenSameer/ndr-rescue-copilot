@@ -96,7 +96,8 @@ export function EvalReportPage({ onAuthChanged }: EvalReportPageProps) {
 
   const avgCost = report.performance.avg_cost_inr_per_rescue;
   const costTarget = report.target_cost_inr_per_rescue || 10;
-  const underCeiling = avgCost <= costTarget;
+  const ratesMissing = !(report.rates_inr?.input_per_1m > 0 && report.rates_inr?.output_per_1m > 0);
+  const underCeiling = !ratesMissing && avgCost <= costTarget;
 
   const safetyRows = [
     {
@@ -160,7 +161,7 @@ export function EvalReportPage({ onAuthChanged }: EvalReportPageProps) {
               Evaluation and unit economics
             </h1>
             <span className="rounded bg-[#EEF6F6] px-2 py-0.5 text-xs font-medium text-[#0F6E6E]">
-              {report.mode === "live" ? "Live model" : "Dry run"}
+              {report.mode === "live" ? "Live model" : "Stand-in model"}
             </span>
           </div>
           <p className="mt-1 text-xs text-[#5A6577] tabular-nums">
@@ -210,7 +211,7 @@ export function EvalReportPage({ onAuthChanged }: EvalReportPageProps) {
         <div className="px-4 py-3">
           <div className="text-xs text-[#5A6577]">Total run cost</div>
           <div className="mt-1 text-xl font-semibold text-[#14181F] tabular-nums">
-            {formatInr(report.performance.total_cost_inr, 2)}
+            {ratesMissing ? "Rates not set" : formatInr(report.performance.total_cost_inr, 2)}
           </div>
           <div className="text-[11px] text-[#7C8798] tabular-nums">
             {report.performance.rescued_count} rescued
@@ -223,7 +224,7 @@ export function EvalReportPage({ onAuthChanged }: EvalReportPageProps) {
               underCeiling ? "text-[#15803D]" : "text-[#B45309]"
             }`}
           >
-            {formatInr(avgCost, 3)}
+            {ratesMissing ? "Rates not set" : formatInr(avgCost, 3)}
           </div>
           <div className="text-[11px] text-[#7C8798] tabular-nums">
             target &lt; {formatInr(costTarget, 0)}

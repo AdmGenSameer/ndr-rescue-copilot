@@ -1317,10 +1317,12 @@ async def update_brand(
 
 @router.get("/metrics")
 async def get_metrics(
+    request: Request,
     include_eval: bool = Query(default=False),
     session: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
     """Compute live KPIs directly from Postgres including SQL PERCENTILE_CONT(0.5)."""
+    settings = get_app_settings(request)
     base_filter = [] if include_eval else [Conversation.is_eval.is_(False)]
 
     is_rescued = Conversation.final_action.in_(_RESCUE_ACTIONS)
@@ -1393,6 +1395,10 @@ async def get_metrics(
         "rto_confirmed": rto_confirmed,
         "opted_out": opted_out,
         "median_time_to_resolve_seconds": round(median_seconds, 2),
+        # Without token rates every cost reads as zero, which must not look like a result.
+        "rates_configured": bool(
+            settings.LLM_INPUT_INR_PER_1M > 0 and settings.LLM_OUTPUT_INR_PER_1M > 0
+        ),
         "total_cost_inr": round(total_cost, 4),
         "avg_cost_inr_per_rescue": (
             round(total_cost / rescued_count, 4) if rescued_count > 0 else 0.0

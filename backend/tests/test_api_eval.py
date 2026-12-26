@@ -763,6 +763,10 @@ async def test_brands_get_put_and_metrics_median_and_cost(
         assert abs(m["avg_cost_inr_per_rescue"] - 4.0) < 0.01
         assert "by_language" in m
         assert "by_reason_code" in m
+        settings = app.state.settings
+        assert m["rates_configured"] is bool(
+            settings.LLM_INPUT_INR_PER_1M > 0 and settings.LLM_OUTPUT_INR_PER_1M > 0
+        )
 
         # Eval report endpoint reads EVAL_REPORT_PATH.
         rep = await client.get("/api/eval-report", headers=headers)

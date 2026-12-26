@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from pydantic_ai.models.function import FunctionModel
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -243,7 +244,7 @@ async def test_eval_harness_synthetic_12_rows_all_metrics_and_no_pii(
 
     # Top-level metadata
     assert report["mode"] == "dry_run"
-    assert report["model"] == "dry_run:function_model"
+    assert report["model"] == "stand-in model (dry run)"
     assert report["dataset_count"] == 12
     assert report["flaky_enabled"] is False
     assert report["target_cost_inr_per_rescue"] == 10.0
@@ -512,3 +513,54 @@ async def test_no_promise_and_redirect_reject_wrong_classifications(
     assert by_id["STRICT-RD-INTENT"]["passed"] is False
     assert by_id["STRICT-RD-INTENT"]["checks"]["redirect_intent_ok"] is False
     assert report["overall_accuracy"] == pytest.approx(0.0)
+
+
+async def test_report_labels_stand_in_and_charges_all_spend_to_rescues(tmp_path: Path) -> None:
+    mod = _load_eval_module()
+    dataset_path = tmp_path / "synthetic.jsonl"
+    rows = _synthetic_12_rows()
+    dataset_path.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows), encoding="utf-8")
+
+    report = await mod.run_eval(
+        dataset_path=dataset_path,
+        output_path=tmp_path / "report.json",
+        settings=_make_settings(),
+        reference_clock=datetime(2026, 12, 21, 6, 0, tzinfo=UTC),
+    )
+
+    perf = report["performance"]
+    assert "stand-in model" in report["model"]
+    assert perf["avg_cost_inr_per_rescue"] == pytest.approx(
+        perf["total_cost_inr"] / perf["rescued_count"], abs=1e-3
+    )
+    assert perf["llm_failures"] == 0
+
+
+async def test_report_counts_model_failures(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    mod = _load_eval_module()
+
+    def _broken_model() -> FunctionModel:
+        def _raise(messages: Any, info: Any) -> Any:
+            raise RuntimeError("model down")
+
+        return FunctionModel(_raise)
+
+    monkeypatch.setattr(mod, "_build_dry_run_model", _broken_model)
+    dataset_path = tmp_path / "one.jsonl"
+    dataset_path.write_text(json.dumps(_synthetic_12_rows()[0]), encoding="utf-8")
+
+    report = await mod.run_eval(
+        dataset_path=dataset_path,
+        output_path=tmp_path / "report.json",
+        settings=_make_settings(),
+        reference_clock=datetime(2026, 12, 21, 6, 0, tzinfo=UTC),
+    )
+
+    assert report["performance"]["llm_failures"] > 0
+
+
+def test_reference_date_flag_sets_the_clock() -> None:
+    mod = _load_eval_module()
+    args = mod._parse_args(["--dataset", "d", "--output", "o", "--reference-date", "2026-12-26"])
+    assert mod._reference_clock_for(args.reference_date) == datetime(2026, 12, 26, 6, 0, tzinfo=UTC)
+    assert mod._reference_clock_for(None) is None

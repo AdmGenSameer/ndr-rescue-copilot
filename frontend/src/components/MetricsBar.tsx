@@ -53,6 +53,7 @@ export function MetricsBar({ metrics, loading = false }: MetricsBarProps) {
   const medianSeconds = metrics?.median_time_to_resolve_seconds ?? 0;
   const avgCost = metrics?.avg_cost_inr_per_rescue ?? 0;
   const underBudget = avgCost <= TARGET_COST_INR;
+  const ratesMissing = metrics !== null && metrics !== undefined && !metrics.rates_configured;
 
   return (
     <section
@@ -95,9 +96,9 @@ export function MetricsBar({ metrics, loading = false }: MetricsBarProps) {
       />
       <StatCell
         label="Avg cost / rescue"
-        value={empty ? "—" : formatInr(avgCost, 2)}
-        hint={underBudget ? "< ₹10" : "> ₹10"}
-        tone={underBudget ? "good" : "warn"}
+        value={empty ? "—" : ratesMissing ? "Rates not set" : formatInr(avgCost, 2)}
+        hint={ratesMissing ? undefined : underBudget ? "< ₹10" : "> ₹10"}
+        tone={ratesMissing || !underBudget ? "warn" : "good"}
       />
     </section>
   );
