@@ -334,6 +334,15 @@ async def test_an_unclear_reply_is_not_a_yes(call: Any, reply: str) -> None:
         "जी हाँ, बुक कर दीजिए",
         "ஆமா, பண்ணுங்க",
         "yes morning is fine",
+        "Aamaam, sari.",
+        "Seri, pannunga",
+        "ఆమమ్, సరే.",
+        "ama",
+        "यस",
+        "ओके ठीक है",
+        "Hmm, haan",
+        "Achha theek hai",
+        "Haan chalo theek hai",
     ],
 )
 async def test_a_natural_spoken_yes_books(call: Any, reply: str) -> None:
@@ -374,3 +383,10 @@ async def test_a_yes_after_being_asked_again_books_once(call: Any) -> None:
     call.note_customer_turn("haan")
     assert (await call.confirm_and_write_tms())["ok"] is True
     assert len(call.writes("/reattempt")) == 1
+
+
+async def test_the_agent_speaking_before_the_tool_call_keeps_the_hint(call: Any) -> None:
+    await _asked(call)
+    call.note_customer_turn("hello")
+    call.note_agent_speech()
+    assert "clear yes" in (await call.confirm_and_write_tms())["say"]

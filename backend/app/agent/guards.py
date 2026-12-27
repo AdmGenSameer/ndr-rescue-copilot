@@ -503,12 +503,13 @@ def _is_plain_yes(
     normalized: str,
     fillers: frozenset[str] = _CONFIRM_FILLERS,
     max_words: int = _MAX_CONFIRM_WORDS,
+    yeses: frozenset[str] = _CONFIRM_YES_SET,
 ) -> bool:
     """True if the whole message is yes-phrases plus politeness, with at least one yes.
 
     Any other word ("but", "evening", "nahi") or a "?" makes it a qualified reply for the LLM.
     """
-    if normalized in _CONFIRM_YES_SET:
+    if normalized in yeses:
         return True
     words = normalized.split()
     if not words or len(words) > max_words or set(words) == {"ha"}:  # "ha ha" is laughter
@@ -521,7 +522,7 @@ def _is_plain_yes(
             phrase = " ".join(words[start:end])
             if phrase in fillers:
                 states[end] |= states[start]
-            elif phrase in _CONFIRM_YES_SET and states[start]:
+            elif phrase in yeses and states[start]:
                 states[end].add(True)
     return True in states[-1]
 
@@ -574,9 +575,17 @@ _SPOKEN_FILLERS = frozenset(
         "bhai", "yaar", "arey", "भाई", "यार", "अरे",
         "book", "book it", "book karo", "kar dijiye", "de do", "de dijiye",
         "बुक", "बुक करो", "कर दीजिए", "कर दीजिये", "दे दो", "दे दीजिए",
-        "பண்ணுங்க", "புக் பண்ணுங்க", "அனுப்புங்க",
+        "பண்ணுங்க", "புக் பண்ணுங்க", "அனுப்புங்க", "pannunga", "book pannunga",
+        "hmm", "um", "uh", "achha", "accha", "acha", "अच्छा", "chalo", "chalu", "चलो",
     }
 )
+# Spellings the call transcript uses that the chat lists don't have.
+_SPOKEN_YES = _CONFIRM_YES_SET | {
+    "aama", "aamaa", "aamam", "aamaam", "ama", "amam", "seri", "sari",
+    "ஆமாங்க", "சரிங்க", "यस", "ओके", "யெஸ்",
+    # A Tamil yes is sometimes transcribed in Telugu script.
+    "ఆమమ్", "సరే",
+}
 _MAX_SPOKEN_WORDS = 16
 
 
@@ -590,7 +599,7 @@ def is_spoken_yes(text: str, slot: str | None = None) -> bool:
     fillers = _CONFIRM_FILLERS | _SPOKEN_FILLERS
     if repeated & set(words):
         fillers |= repeated | _SLOT_FILLERS
-    return _is_plain_yes(" ".join(words), fillers, _MAX_SPOKEN_WORDS)
+    return _is_plain_yes(" ".join(words), fillers, _MAX_SPOKEN_WORDS, _SPOKEN_YES)
 
 
 def check_pre_llm_guards(text: str, language: Language) -> GuardResult | None:

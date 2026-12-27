@@ -438,7 +438,7 @@ class VoiceToolExecutor:
         """The agent spoke, so what the customer says next answers it."""
         if self._waiting_for == "read_back":
             self._waiting_for = "customer"
-        self._answer, self._unclear = "", False
+        self._answer = ""
 
     def note_customer_turn(self, text: str) -> None:
         """The customer answered. Only a clear yes, with no condition, is consent.
