@@ -1,18 +1,24 @@
 @import "tailwindcss";
 
 @theme {
-  --font-sans: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-sans: "IBM Plex Sans", "IBM Plex Sans Devanagari", "Noto Sans Tamil", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 
   --color-ink: #14181f;
   --color-ink-muted: #5a6577;
-  --color-ink-subtle: #7c8798;
+  --color-ink-subtle: #677285;
   --color-surface: #ffffff;
   --color-rail: #f6f7f8;
-  --color-rule: #e5e7eb;
+  --color-rule: #e2e6e9;
+  --color-rule-strong: #c9d0d6;
   --color-accent: #0f6e6e;
   --color-accent-hover: #0b5656;
   --color-accent-soft: #eef6f6;
+
+  /* Customer chat */
+  --color-canvas: #e6eeee;
+  --color-canvas-deep: #d3dfdf;
+  --color-bubble: #cdebe3;
 }
 
 @layer base {
@@ -44,9 +50,17 @@
   }
 }
 
-/* Warm stone-linen canvas reserved for the customer chat stream */
-.wa-wallpaper {
-  background-color: #f4f1ea;
-  background-image: radial-gradient(rgba(15, 110, 110, 0.045) 1px, transparent 1px);
-  background-size: 22px 22px;
+.typing-dot {
+  animation: typing-dot 1.2s ease-in-out infinite;
+}
+
+@keyframes typing-dot {
+  0%,
+  60%,
+  100% {
+    opacity: 0.35;
+  }
+  30% {
+    opacity: 1;
+  }
 }

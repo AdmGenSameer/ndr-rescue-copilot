@@ -140,7 +140,7 @@ export function CustomerCall({
     if (!failure && !waiting) return null;
     // Declined or dropped: don't ring again, but leave a way back in.
     return (
-      <div className="flex items-center justify-between gap-3 border-b border-[#C3E6DC] bg-[#F0FAF7] px-4 py-2 text-xs text-[#475569]">
+      <div className="flex items-center justify-between gap-3 border-b border-[#C3E6DC] bg-[#F0FAF7] px-4 py-2 text-[13px] text-[#475569]">
         <span role="status">{failure ?? `${brandName} ${text.calling}`}</span>
         {waiting && (
           <button
@@ -149,7 +149,7 @@ export function CustomerCall({
               setFailure(null);
               void answer();
             }}
-            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-[#0F6E6E] px-3 font-medium text-white hover:bg-[#0B5656]"
+            className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full bg-[#0F6E6E] px-3 font-medium text-white hover:bg-[#0B5656]"
           >
             <Phone className="size-3.5" />
             {text.rejoin}
@@ -173,7 +173,7 @@ export function CustomerCall({
             {brandName} {text.calling}
           </span>
         </p>
-        <p id="call-notice" className="mt-1.5 text-xs leading-relaxed text-[#475569]">
+        <p id="call-notice" className="mt-1.5 text-[13px] leading-relaxed text-[#475569]">
           {text.notice}
         </p>
         <div className="mt-3 flex gap-2">
@@ -181,7 +181,7 @@ export function CustomerCall({
             type="button"
             disabled={phase === "joining"}
             onClick={() => void answer()}
-            className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-full bg-[#0F6E6E] px-4 text-sm font-medium text-white hover:bg-[#0B5656] disabled:opacity-60"
+            className="inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-full bg-[#0F6E6E] px-4 text-sm font-medium text-white hover:bg-[#0B5656] disabled:opacity-60"
           >
             <Phone className="size-4" />
             {phase === "joining" ? text.connecting : text.answer}
@@ -190,7 +190,7 @@ export function CustomerCall({
             type="button"
             disabled={phase === "joining"}
             onClick={() => setPhase("done")}
-            className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-full border border-[#DDE3E1] bg-white px-4 text-sm font-medium text-[#334155] hover:bg-[#F8FAFC] disabled:opacity-60"
+            className="inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-full border border-[#DDE3E1] bg-white px-4 text-sm font-medium text-[#334155] hover:bg-[#F8FAFC] disabled:opacity-60"
           >
             {text.decline}
           </button>
@@ -215,7 +215,7 @@ export function CustomerCall({
             type="button"
             disabled={!call.micActive}
             onClick={() => call.setMicMuted((muted) => !muted)}
-            className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[#DDE3E1] bg-white px-3 text-xs font-medium text-[#334155] disabled:opacity-50"
+            className="inline-flex h-11 items-center gap-1.5 rounded-full border border-[#DDE3E1] bg-white px-3 text-xs font-medium text-[#334155] disabled:opacity-50"
           >
             {call.micMuted ? <MicOff className="size-4" /> : <Mic className="size-4" />}
             {call.micMuted ? text.unmute : text.mute}
@@ -223,7 +223,7 @@ export function CustomerCall({
           <button
             type="button"
             onClick={call.hangup}
-            className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#B91C1C] px-3 text-xs font-medium text-white hover:bg-[#991B1B]"
+            className="inline-flex h-11 items-center gap-1.5 rounded-full bg-[#B91C1C] px-3 text-xs font-medium text-white hover:bg-[#991B1B]"
           >
             <PhoneOff className="size-4" />
             {text.hangUp}
