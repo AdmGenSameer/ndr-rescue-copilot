@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, Search, SlidersHorizontal, X } from "lucide-react";
+import { AlertTriangle, ChevronLeft, ChevronRight, Search, SlidersHorizontal, X } from "lucide-react";
 import type { ConversationFilters } from "../lib/api";
 import {
   ATTENTION_LABELS,
@@ -9,9 +9,8 @@ import {
   REASON_CODES,
   REASON_LABELS,
   STATE_LABELS,
-  formatInr,
   formatLabel,
-  formatTimeOnly,
+  formatQueueTime,
   getStateDotColor,
 } from "../lib/format";
 import type { BrandConfig, ConversationListItem } from "../lib/types";
@@ -82,15 +81,15 @@ export function ConversationList({
   const pagerClass =
     "inline-flex size-8 items-center justify-center rounded-md border border-[#E5E7EB] bg-white text-[#14181F] hover:bg-[#F6F7F8] disabled:opacity-40";
   const selectClass =
-    "w-full rounded-md border border-[#E5E7EB] bg-white px-2.5 py-1.5 text-xs text-[#14181F] focus:border-[#0F6E6E] focus:outline-none";
+    "w-full rounded-md border border-[#E5E7EB] bg-white px-2.5 py-2 text-[13px] text-[#14181F] focus:border-[#0F6E6E] focus:outline-none";
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-white">
-      {/* Compact Search + Filter Header */}
+      {/* Search and filters */}
       <div className="border-b border-[#E5E7EB] px-4 py-3">
         <div className="flex items-center justify-between gap-2">
           <span className="text-sm font-medium text-[#14181F] tabular-nums">
-            Queue <span className="font-normal text-[#7C8798]">({total})</span>
+            Queue <span className="font-normal text-[#5F6B7C]">({total})</span>
           </span>
 
           <div className="flex items-center gap-1.5">
@@ -117,7 +116,7 @@ export function ConversationList({
               <SlidersHorizontal className="size-3.5" />
               <span>Filters</span>
               {activeFilterCount > 0 && (
-                <span className="rounded bg-[#0F6E6E] px-1 text-[10px] font-semibold text-white tabular-nums">
+                <span className="rounded bg-[#0F6E6E] px-1 text-[11px] font-semibold text-white tabular-nums">
                   {activeFilterCount}
                 </span>
               )}
@@ -135,7 +134,7 @@ export function ConversationList({
               type="button"
               aria-pressed={attentionOnly === view.attention}
               onClick={() => updateFilter("attention", view.attention)}
-              className={`inline-flex items-center justify-center gap-1.5 rounded px-2 py-1 text-xs font-medium ${
+              className={`inline-flex items-center justify-center gap-1.5 rounded px-2 py-1.5 text-[13px] font-medium ${
                 attentionOnly === view.attention
                   ? "bg-white text-[#14181F] shadow-sm"
                   : "text-[#5A6577] hover:text-[#14181F]"
@@ -143,7 +142,7 @@ export function ConversationList({
             >
               <span>{view.label}</span>
               {view.attention && attentionTotal > 0 && (
-                <span className="rounded bg-[#B45309] px-1 text-[10px] font-semibold text-white tabular-nums">
+                <span className="rounded-full bg-[#B45309] px-1.5 text-[11px] font-semibold text-white tabular-nums">
                   {attentionTotal}
                 </span>
               )}
@@ -152,13 +151,14 @@ export function ConversationList({
         </div>
 
         <div className="relative mt-2.5">
-          <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-[#7C8798]" />
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-[#5F6B7C]" />
           <input
             type="search"
             value={filters.q ?? ""}
             onChange={(e) => updateFilter("q", e.target.value)}
+            aria-label="Search by AWB"
             placeholder="Search by AWB"
-            className="w-full rounded-md border border-[#E5E7EB] bg-[#F6F7F8] py-1.5 pl-8 pr-2.5 text-xs text-[#14181F] placeholder:text-[#7C8798] focus:border-[#0F6E6E] focus:bg-white focus:outline-none"
+            className="w-full rounded-md border border-rule-strong bg-white h-10 pl-8 pr-2.5 text-base sm:h-9 sm:text-[13px] text-[#14181F] placeholder:text-[#5F6B7C] focus:border-[#0F6E6E] focus:bg-white focus:outline-none"
           />
         </div>
 
@@ -236,7 +236,7 @@ export function ConversationList({
       </div>
 
       {/* Scrollable Queue Rows */}
-      <div ref={rowsRef} className="flex-1 divide-y divide-[#F1F3F5] overflow-y-auto overscroll-contain">
+      <div ref={rowsRef} className="flex-1 divide-y divide-rule overflow-y-auto overscroll-contain">
         {loading && items.length === 0 ? (
           <div className="space-y-3 p-4">
             {[0, 1, 2].map((n) => (
@@ -281,60 +281,57 @@ export function ConversationList({
                 key={item.id}
                 type="button"
                 onClick={() => onSelect(item.id)}
-                className={`block w-full border-l-2 px-4 py-3 text-left transition-colors ${
+                aria-current={isSelected ? "true" : undefined}
+                className={`block w-full border-l-[3px] py-3 pr-4 pl-[13px] text-left ${
                   isSelected
-                    ? "border-l-[#0F6E6E] bg-[#EEF6F6]/60"
-                    : "border-l-transparent hover:bg-[#F6F7F8]"
+                    ? "border-l-accent bg-accent-soft"
+                    : "border-l-transparent hover:bg-rail"
                 }`}
               >
-                <div className="flex items-baseline justify-between gap-2">
-                  <div className="flex min-w-0 items-center gap-1.5">
-                    <span className="truncate font-mono text-[13px] font-medium text-[#14181F]">
+                <span className="flex items-baseline justify-between gap-2">
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <span className="truncate font-mono text-sm font-medium text-ink">
                       {item.awb}
                     </span>
                     {item.is_eval && (
-                      <span className="rounded bg-[#ECEEF0] px-1.5 py-0.5 text-[10px] font-medium text-[#5A6577]">
+                      <span className="rounded bg-rule px-1.5 py-0.5 text-[11px] font-medium text-ink-muted">
                         Eval
                       </span>
                     )}
-                  </div>
-                  <span className="shrink-0 text-[11px] text-[#7C8798] tabular-nums">
-                    {formatTimeOnly(item.updated_at || item.created_at)}
                   </span>
-                </div>
+                  <span className="shrink-0 text-xs text-ink-muted tabular-nums">
+                    {formatQueueTime(item.updated_at || item.created_at)}
+                  </span>
+                </span>
 
-                <div className="mt-0.5 flex items-center justify-between gap-2 text-xs text-[#5A6577]">
-                  <span className="truncate">
-                    {item.brand_name} — {formatLabel(REASON_LABELS, item.reason_code)}
+                <span className="mt-1 flex items-baseline justify-between gap-2 text-[13px]">
+                  <span className="truncate text-ink">
+                    {item.brand_name}
+                    <span className="ml-2 text-ink-muted">
+                      {formatLabel(REASON_LABELS, item.reason_code)}
+                    </span>
                   </span>
-                  <span className="shrink-0 text-[11px] text-[#7C8798] tabular-nums">
-                    {formatInr(item.estimated_cost_inr, 2)}
+                  <span className="shrink-0 text-xs text-ink-muted">
+                    {formatLabel(LANGUAGE_LABELS, item.language)}
                   </span>
-                </div>
+                </span>
 
-                <div className="mt-1.5 flex items-center gap-2 text-[11px] text-[#5A6577]">
-                  <span className="inline-flex items-center gap-1.5 font-medium text-[#14181F]">
-                    <span
-                      className={`size-1.5 rounded-full ${getStateDotColor(item.state)}`}
-                    />
-                    {formatLabel(STATE_LABELS, item.state)}
-                  </span>
-                  <span className="text-[#C5CBD3]">/</span>
-                  <span>{formatLabel(LANGUAGE_LABELS, item.language)}</span>
-                </div>
-
-                {item.attention_reasons.length > 0 && (
-                  <p className="mt-1 text-[11px] font-medium text-[#B45309] text-pretty">
+                {item.attention_reasons.length > 0 ? (
+                  // The reason already tells the state, for example "With the desk".
+                  <span className="mt-1 flex items-start gap-1.5 text-[13px] font-medium text-[#92400E]">
+                    <AlertTriangle aria-hidden="true" className="mt-[3px] size-3.5 shrink-0" />
                     {item.attention_reasons
                       .map((reason) => formatLabel(ATTENTION_LABELS, reason))
                       .join(", ")}
-                  </p>
-                )}
-
-                {item.preview_masked && (
-                  <p className="mt-1.5 line-clamp-1 text-xs text-[#5A6577]">
-                    {item.preview_masked}
-                  </p>
+                  </span>
+                ) : (
+                  <span className="mt-1 flex items-center gap-1.5 text-[13px] text-ink-muted">
+                    <span
+                      aria-hidden="true"
+                      className={`size-2 shrink-0 rounded-full ${getStateDotColor(item.state)}`}
+                    />
+                    {formatLabel(STATE_LABELS, item.state)}
+                  </span>
                 )}
               </button>
             );

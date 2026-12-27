@@ -45,7 +45,7 @@ function OpsShell({
   };
 
   const navLinkClass = ({ isActive }: { isActive: boolean }) =>
-    `flex items-center gap-2.5 rounded-md px-2.5 py-2 text-sm font-medium transition-colors ${
+    `flex flex-col items-center gap-1 rounded-md py-1.5 text-xs whitespace-nowrap font-medium lg:flex-row lg:gap-2.5 lg:px-2.5 lg:py-2 lg:text-sm ${
       isActive
         ? "bg-[#EEF6F6] text-[#0F6E6E]"
         : "text-[#5A6577] hover:bg-[#ECEEF0] hover:text-[#14181F]"
@@ -53,13 +53,13 @@ function OpsShell({
 
   return (
     <div className="min-h-dvh bg-white text-[#14181F] lg:grid lg:grid-cols-[216px_minmax(0,1fr)]">
-      <aside className="flex flex-col border-b border-[#E5E7EB] bg-[#F6F7F8] px-3 py-3 lg:sticky lg:top-0 lg:h-dvh lg:border-b-0 lg:border-r lg:py-4">
+      <aside className="flex flex-col border-b border-[#E5E7EB] bg-[#F6F7F8] px-3 py-2 lg:sticky lg:top-0 lg:h-dvh lg:border-b-0 lg:border-r lg:py-4">
         <div className="flex items-center justify-between gap-2 px-1.5">
           <div className="flex items-center gap-2.5">
             <BrandMark className="size-7" />
             <div className="leading-tight">
               <div className="text-sm font-semibold text-[#14181F]">Dellivery</div>
-              <div className="text-[11px] text-[#5A6577]">NDR rescue</div>
+              <div className="text-xs text-[#5A6577]">NDR rescue</div>
             </div>
           </div>
 
@@ -79,7 +79,7 @@ function OpsShell({
 
         <nav
           aria-label="Primary navigation"
-          className="mt-3 flex flex-wrap gap-1 lg:mt-6 lg:flex-1 lg:flex-col"
+          className="mt-2 grid grid-cols-4 gap-1 lg:mt-6 lg:flex lg:flex-1 lg:flex-col"
         >
           <NavLink to="/" end className={navLinkClass}>
             <Inbox className="size-4 shrink-0" />
@@ -100,7 +100,7 @@ function OpsShell({
         </nav>
 
         <div className="mt-4 hidden border-t border-[#E5E7EB] pt-3 lg:block">
-          <div className="px-2.5 text-[11px] leading-relaxed text-[#5A6577]">
+          <div className="px-2.5 text-xs leading-relaxed text-[#5A6577]">
             Chat text is masked before AI sees it. Call audio goes to Google.
           </div>
 

@@ -213,7 +213,7 @@ export function BrandConfigPage({ onAuthChanged }: BrandConfigPageProps) {
                         ? "Default fallback"
                         : brand.brand_name}
                     </h2>
-                    <p className="text-xs text-[#7C8798] tabular-nums">
+                    <p className="text-xs text-[#5F6B7C] tabular-nums">
                       Updated{" "}
                       {brand.updated_at
                         ? new Date(brand.updated_at).toLocaleString()

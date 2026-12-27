@@ -290,13 +290,12 @@ export function OpsConsole({ onAuthChanged }: OpsConsoleProps) {
 
   return (
     <div className="flex min-h-dvh flex-col lg:h-dvh lg:overflow-hidden">
-      {/* Top Bar */}
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E5E7EB] bg-white px-5 py-3">
-        <div className="flex items-center gap-3">
-          <h1 className="text-base font-semibold text-[#14181F] text-balance">
+      <header className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-[#E5E7EB] bg-white px-4 py-2.5 sm:px-5">
+        <div className="flex items-center gap-2 sm:gap-3">
+          <h1 className="text-base font-semibold text-[#14181F] sm:text-lg">
             Operations queue
           </h1>
-          <span className="inline-flex items-center gap-1.5 text-xs text-[#5A6577]">
+          <span className="inline-flex items-center gap-1.5 text-[13px] text-[#5A6577]">
             <span
               className={`size-1.5 rounded-full ${
                 wsStatus === "connected"
@@ -316,13 +315,13 @@ export function OpsConsole({ onAuthChanged }: OpsConsoleProps) {
           </span>
         </div>
 
-        <div className="flex items-center gap-3">
-          <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-[#5A6577]">
+        <div className="flex items-center gap-2 sm:gap-3">
+          <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs sm:gap-2 sm:text-[13px] text-[#5A6577]">
             <input
               type="checkbox"
               checked={includeEval}
               onChange={(e) => handleToggleIncludeEval(e.target.checked)}
-              className="size-3.5 rounded border-[#CBD5E1] accent-[#0F6E6E]"
+              className="size-4 rounded border-[#CBD5E1] accent-[#0F6E6E]"
             />
             <span>Include eval runs</span>
           </label>
@@ -333,10 +332,10 @@ export function OpsConsole({ onAuthChanged }: OpsConsoleProps) {
               void loadDashboard();
               if (selectedId) void loadDetail(selectedId);
             }}
-            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[#E5E7EB] bg-white px-2.5 text-xs font-medium text-[#14181F] hover:bg-[#F6F7F8]"
+            className="inline-flex h-9 items-center gap-1.5 rounded-md border border-rule-strong bg-white px-2.5 text-[13px] font-medium text-[#14181F] hover:bg-[#F6F7F8]"
           >
             <RefreshCw className={`size-3.5 text-[#5A6577] ${loadingList ? "animate-spin" : ""}`} />
-            <span>Refresh</span>
+            <span className="sr-only sm:not-sr-only">Refresh</span>
           </button>
         </div>
       </header>
@@ -347,11 +346,9 @@ export function OpsConsole({ onAuthChanged }: OpsConsoleProps) {
         </div>
       )}
 
-      {/* Flat Hairline KPI Ledger */}
-      <MetricsBar metrics={metrics} loading={loadingList} />
+      <MetricsBar metrics={metrics} />
 
-      {/* Edge-to-Edge Split Operational Workspace */}
-      <div className="grid flex-1 grid-cols-1 divide-y divide-[#E5E7EB] lg:min-h-0 lg:grid-cols-[316px_minmax(0,1fr)] lg:divide-x lg:divide-y-0 xl:grid-cols-[316px_minmax(0,1fr)_328px]">
+      <div className="grid flex-1 grid-cols-1 divide-y divide-[#E5E7EB] lg:min-h-0 lg:grid-cols-[320px_minmax(0,1fr)] lg:divide-x lg:divide-y-0 xl:grid-cols-[320px_minmax(0,1fr)_312px]">
         <div className={`min-h-[280px] lg:block lg:min-h-0 ${mobileChatOpen ? "hidden" : ""}`}>
           <ConversationList
             items={conversations}
@@ -374,71 +371,73 @@ export function OpsConsole({ onAuthChanged }: OpsConsoleProps) {
         {/* Center Pane (Conversation; switches to Audit Trail on <xl screens) */}
         <div
           ref={chatPaneRef}
-          className={`min-h-dvh lg:block lg:min-h-0 ${mobileChatOpen ? "" : "hidden"}`}
+          className={`h-dvh min-h-0 flex-col lg:flex lg:h-auto ${mobileChatOpen ? "flex" : "hidden"}`}
         >
-          <div className="border-b border-[#E5E7EB] bg-white px-4 py-2.5 lg:hidden">
+          <div className="border-b border-[#E5E7EB] bg-white px-4 lg:hidden">
             <button
               type="button"
               onClick={() => setMobileChatOpen(false)}
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-[#0F6E6E] hover:underline"
+              className="inline-flex h-11 items-center gap-1.5 text-sm font-medium text-[#0F6E6E] hover:underline"
             >
               <ArrowLeft className="size-3.5" />
               <span>Back to queue</span>
             </button>
           </div>
-          {detail ? (
-            compactAuditOpen ? (
-              <div className="flex h-full min-h-0 flex-col bg-white xl:hidden">
-                <div className="border-b border-[#E5E7EB] px-4 py-2.5">
-                  <button
-                    type="button"
-                    onClick={() => setCompactAuditOpen(false)}
-                    className="inline-flex items-center gap-1.5 text-xs font-medium text-[#0F6E6E] hover:underline"
-                  >
-                    <ArrowLeft className="size-3.5" />
-                    <span>Back to conversation</span>
-                  </button>
+          <div className="min-h-0 flex-1">
+            {detail ? (
+              compactAuditOpen ? (
+                <div className="flex h-full min-h-0 flex-col bg-white xl:hidden">
+                  <div className="border-b border-[#E5E7EB] px-4 py-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setCompactAuditOpen(false)}
+                      className="inline-flex items-center gap-1.5 text-xs font-medium text-[#0F6E6E] hover:underline"
+                    >
+                      <ArrowLeft className="size-3.5" />
+                      <span>Back to conversation</span>
+                    </button>
+                  </div>
+                  <div className="flex-1 min-h-0">
+                    <ShipmentTimeline awb={detail.awb} events={detail.timeline_events} />
+                  </div>
                 </div>
-                <div className="flex-1 min-h-0">
-                  <ShipmentTimeline awb={detail.awb} events={detail.timeline_events} />
-                </div>
-              </div>
+              ) : (
+                <ChatThread
+                  key={detail.id}
+                  detail={detail}
+                  allowedActions={
+                    brands.find((brand) => brand.brand_name === detail.brand_name)?.allowed_actions
+                  }
+                  onTakeover={() =>
+                    runAction(() => takeoverConversation(detail.id))
+                  }
+                  onRelease={() =>
+                    runAction(() => releaseConversation(detail.id))
+                  }
+                  onSendReply={(text) =>
+                    runAction(() => sendOpsReply(detail.id, text))
+                  }
+                  onWriteback={(payload) =>
+                    runAction(() => submitOpsWriteback(detail.id, payload))
+                  }
+                  onRetryWrite={(payload) =>
+                    runAction(() => retryOpsUnknownWrite(detail.id, payload))
+                  }
+                  onRingCustomer={() => void handleRing(false)}
+                  onOpenVoiceModal={() => void handleRing(true)}
+                  onShowAuditTab={() => setCompactAuditOpen(true)}
+                  actionPending={actionPending || detail.id !== selectedId}
+                  actionError={actionError}
+                />
+              )
             ) : (
-              <ChatThread
-                key={detail.id}
-                detail={detail}
-                allowedActions={
-                  brands.find((brand) => brand.brand_name === detail.brand_name)?.allowed_actions
-                }
-                onTakeover={() =>
-                  runAction(() => takeoverConversation(detail.id))
-                }
-                onRelease={() =>
-                  runAction(() => releaseConversation(detail.id))
-                }
-                onSendReply={(text) =>
-                  runAction(() => sendOpsReply(detail.id, text))
-                }
-                onWriteback={(payload) =>
-                  runAction(() => submitOpsWriteback(detail.id, payload))
-                }
-                onRetryWrite={(payload) =>
-                  runAction(() => retryOpsUnknownWrite(detail.id, payload))
-                }
-                onRingCustomer={() => void handleRing(false)}
-                onOpenVoiceModal={() => void handleRing(true)}
-                onShowAuditTab={() => setCompactAuditOpen(true)}
-                actionPending={actionPending || detail.id !== selectedId}
-                actionError={actionError}
-              />
-            )
-          ) : (
-            <div className="flex h-full min-h-[320px] items-center justify-center bg-[#FAFBFC] p-6 text-center text-sm text-[#5A6577]">
-              {loadingDetail
-                ? "Loading conversation…"
-                : "Select a shipment from the queue to view messages and take action."}
-            </div>
-          )}
+              <div className="flex h-full min-h-[320px] items-center justify-center bg-[#FAFBFC] p-6 text-center text-sm text-[#5A6577]">
+                {loadingDetail
+                  ? "Loading conversation…"
+                  : "Select a shipment from the queue to view messages and take action."}
+              </div>
+            )}
+          </div>
         </div>
 
         {/* Wide-screen side-by-side Audit Trail */}
@@ -446,7 +445,7 @@ export function OpsConsole({ onAuthChanged }: OpsConsoleProps) {
           {detail ? (
             <ShipmentTimeline awb={detail.awb} events={detail.timeline_events} />
           ) : (
-            <div className="flex h-full items-center justify-center bg-white p-6 text-center text-xs text-[#7C8798]">
+            <div className="flex h-full items-center justify-center bg-white p-6 text-center text-xs text-[#5F6B7C]">
               Audit trail appears when a shipment is selected.
             </div>
           )}

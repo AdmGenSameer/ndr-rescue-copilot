@@ -38,6 +38,15 @@ export function formatTimeOnly(iso: string | null | undefined): string {
   return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
+/** Time for today, date for anything older. */
+export function formatQueueTime(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  if (d.toDateString() === new Date().toDateString()) return formatTimeOnly(iso);
+  return d.toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+}
+
 export const LANGUAGE_LABELS: Record<string, string> = {
   en: "English",
   hi: "Hindi",

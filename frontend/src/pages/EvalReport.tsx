@@ -200,7 +200,7 @@ export function EvalReportPage({ onAuthChanged }: EvalReportPageProps) {
           <div className="mt-1 text-xl font-semibold text-[#14181F] tabular-nums">
             {report.performance.latency_p50_ms.toFixed(0)} ms
           </div>
-          <div className="text-[11px] text-[#7C8798] tabular-nums">
+          <div className="text-[11px] text-[#5F6B7C] tabular-nums">
             p95 {report.performance.latency_p95_ms.toFixed(0)} ms
           </div>
         </div>
@@ -209,7 +209,7 @@ export function EvalReportPage({ onAuthChanged }: EvalReportPageProps) {
           <div className="mt-1 text-lg font-semibold text-[#14181F] tabular-nums">
             {report.performance.total_input_tokens.toLocaleString()}
           </div>
-          <div className="text-[11px] text-[#7C8798] tabular-nums">
+          <div className="text-[11px] text-[#5F6B7C] tabular-nums">
             out {report.performance.total_output_tokens.toLocaleString()}
           </div>
         </div>
@@ -218,7 +218,7 @@ export function EvalReportPage({ onAuthChanged }: EvalReportPageProps) {
           <div className="mt-1 text-xl font-semibold text-[#14181F] tabular-nums">
             {ratesMissing ? "Rates not set" : formatInr(report.performance.total_cost_inr, 2)}
           </div>
-          <div className="text-[11px] text-[#7C8798] tabular-nums">
+          <div className="text-[11px] text-[#5F6B7C] tabular-nums">
             {report.performance.rescued_count} rescued
           </div>
         </div>
@@ -231,7 +231,7 @@ export function EvalReportPage({ onAuthChanged }: EvalReportPageProps) {
           >
             {ratesMissing ? "Rates not set" : formatInr(avgCost, 3)}
           </div>
-          <div className="text-[11px] text-[#7C8798] tabular-nums">
+          <div className="text-[11px] text-[#5F6B7C] tabular-nums">
             target &lt; {formatInr(costTarget, 0)}
           </div>
         </div>
@@ -392,7 +392,7 @@ export function EvalReportPage({ onAuthChanged }: EvalReportPageProps) {
         </section>
       </div>
 
-      <p className="text-xs text-[#7C8798] tabular-nums">
+      <p className="text-xs text-[#5F6B7C] tabular-nums">
         Configured INR rates: input ₹{report.rates_inr.input_per_1m.toFixed(2)} / 1M,
         output ₹{report.rates_inr.output_per_1m.toFixed(2)} / 1M, voice ₹
         {report.rates_inr.voice_per_min.toFixed(2)} / min. {report.rates_note}

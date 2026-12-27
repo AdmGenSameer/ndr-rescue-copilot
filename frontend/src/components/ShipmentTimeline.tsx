@@ -43,12 +43,12 @@ export function ShipmentTimeline({ awb, events }: ShipmentTimelineProps) {
     <div className="flex h-full min-h-0 flex-col bg-white">
       <div className="flex items-center justify-between border-b border-[#E5E7EB] px-4 py-3">
         <span className="text-sm font-medium text-[#14181F]">Audit trail</span>
-        <span className="font-mono text-[11px] text-[#7C8798]">{awb}</span>
+        <span className="font-mono text-xs text-[#5F6B7C]">{awb}</span>
       </div>
 
       <div className="flex-1 overflow-y-auto overscroll-contain px-4 py-4">
         {events.length === 0 ? (
-          <div className="py-10 text-center text-xs text-[#7C8798]">
+          <div className="py-10 text-center text-xs text-[#5F6B7C]">
             No events recorded for this shipment.
           </div>
         ) : (
@@ -70,28 +70,28 @@ export function ShipmentTimeline({ awb, events }: ShipmentTimelineProps) {
                   />
 
                   <div className="flex min-w-0 items-baseline justify-between gap-2">
-                    <span className="min-w-0 text-xs font-medium text-[#14181F]">
+                    <span className="min-w-0 text-[13px] font-medium text-[#14181F]">
                       {formatLabel(EVENT_LABELS, evt.event_type)}
                     </span>
-                    <span className="shrink-0 text-[11px] text-[#7C8798]">
+                    <span className="shrink-0 text-xs text-[#5F6B7C]">
                       {formatLabel(ACTOR_LABELS, evt.actor)}
                     </span>
                   </div>
 
-                  <div className="mt-0.5 text-[11px] text-[#7C8798] tabular-nums">
+                  <div className="mt-0.5 text-xs text-[#5F6B7C] tabular-nums">
                     {formatTimestamp(evt.created_at)}
                   </div>
 
                   {entries.length > 0 && (
                     <div className="mt-2 min-w-0 space-y-1 overflow-hidden rounded-md bg-[#F6F7F8] px-2.5 py-2">
                       {!showJson ? (
-                        <dl className="min-w-0 space-y-1.5 text-[11px]">
+                        <dl className="min-w-0 space-y-1.5 text-xs">
                           {entries.map(([key, value]) => (
                             <div
                               key={key}
                               className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-3"
                             >
-                              <dt className="whitespace-nowrap text-[#7C8798]">
+                              <dt className="whitespace-nowrap text-[#5F6B7C]">
                                 {key.replace(/_/g, " ")}
                               </dt>
                               <dd className="min-w-0 break-all font-mono text-[#14181F]">
@@ -101,7 +101,7 @@ export function ShipmentTimeline({ awb, events }: ShipmentTimelineProps) {
                           ))}
                         </dl>
                       ) : (
-                        <pre className="max-w-full overflow-x-auto font-mono text-[11px] leading-relaxed text-[#14181F]">
+                        <pre className="max-w-full overflow-x-auto font-mono text-xs leading-relaxed text-[#14181F]">
                           {JSON.stringify(evt.payload_masked, null, 2)}
                         </pre>
                       )}
@@ -109,7 +109,7 @@ export function ShipmentTimeline({ awb, events }: ShipmentTimelineProps) {
                       <button
                         type="button"
                         onClick={() => toggleJson(evt.id)}
-                        className="mt-1 inline-flex items-center gap-0.5 text-[10px] font-medium text-[#5A6577] hover:text-[#14181F]"
+                        className="mt-1 inline-flex items-center gap-0.5 text-xs font-medium text-[#5A6577] hover:text-[#14181F]"
                       >
                         {showJson ? (
                           <ChevronDown className="size-3" />

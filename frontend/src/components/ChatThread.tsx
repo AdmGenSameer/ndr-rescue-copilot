@@ -14,6 +14,7 @@ import {
   ShieldOff,
   UserCheck,
 } from "lucide-react";
+import { istReattemptDates } from "../lib/dates";
 import {
   ACTION_LABELS,
   CHANNEL_LABELS,
@@ -34,6 +35,7 @@ import type {
   OpsRetryWriteRequest,
   OpsWritebackRequest,
 } from "../lib/types";
+import { useStickToBottom } from "../lib/useStickToBottom";
 
 interface ChatThreadProps {
   detail: ConversationDetail;
@@ -58,33 +60,21 @@ const WRITEBACK_OPTIONS: [AllowedAction, string][] = [
   ["rto", "Confirm RTO"],
 ];
 
-/** Today to +3 days in IST, without Sundays: the only dates the TMS accepts. */
-function istReattemptDates(): { value: string; label: string }[] {
-  const istNow = Date.now() + 5.5 * 60 * 60 * 1000;
-  return [0, 1, 2, 3]
-    .map((offset) => ({ offset, day: new Date(istNow + offset * 24 * 60 * 60 * 1000) }))
-    .filter(({ day }) => day.getUTCDay() !== 0)
-    .map(({ offset, day }) => {
-      const label = day.toLocaleDateString("en-IN", {
-        weekday: "short",
-        day: "numeric",
-        month: "short",
-        timeZone: "UTC",
-      });
-      return {
-        value: day.toISOString().slice(0, 10),
-        label: offset === 0 ? `Today, ${label}` : label,
-      };
-    });
-}
+const ICON_BUTTON =
+  "inline-flex size-9 items-center justify-center rounded-md text-ink-muted hover:bg-rail hover:text-ink";
+const SECONDARY_BUTTON =
+  "inline-flex h-9 items-center gap-1.5 rounded-md border border-rule-strong bg-white px-3 text-[13px] font-medium text-ink hover:bg-rail disabled:cursor-not-allowed disabled:opacity-45";
 
 function formatPending(pending: Record<string, unknown>): string {
-  return Object.entries(pending)
+  const { action, ...rest } = pending;
+  const details = Object.entries(rest)
     .filter(([, v]) => v !== null && v !== undefined && v !== "")
     .map(([k, v]) => {
       const value = typeof v === "object" ? `(${formatPending(v as Record<string, unknown>)})` : v;
-      return `${k.replace(/_/g, " ")}: ${String(value)}`;
-    })
+      return `${k.replace(/_/g, " ")} ${String(value)}`;
+    });
+  return [action ? formatLabel(ACTION_LABELS, String(action)) : null, ...details]
+    .filter(Boolean)
     .join(", ");
 }
 
@@ -102,6 +92,9 @@ export function ChatThread({
   actionPending,
   actionError,
 }: ChatThreadProps) {
+  const { ref: feedRef, onScroll: onFeedScroll } = useStickToBottom<HTMLDivElement>(
+    detail.messages.length,
+  );
   const [viewMode, setViewMode] = useState<"masked" | "raw">("masked");
   const [replyText, setReplyText] = useState("");
   const [copiedId, setCopiedId] = useState(false);
@@ -269,61 +262,51 @@ export function ChatThread({
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-white">
-      {/* Clean Two-Line Thread Header */}
-      <div className="border-b border-[#E5E7EB] px-5 py-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex min-w-0 flex-wrap items-center gap-2.5">
-            <h2 className="font-mono text-sm font-semibold text-[#14181F]">
-              {detail.awb}
-            </h2>
-            <button
-              type="button"
-              onClick={() => void handleCopyText(detail.id, "id")}
-              title={`Copy conversation UUID: ${detail.id}`}
-              aria-label={`Copy conversation UUID ${detail.id}`}
-              className="inline-flex items-center gap-1 rounded border border-[#E5E7EB] bg-[#F6F7F8] px-1.5 py-0.5 font-mono text-[11px] text-[#5A6577] transition-colors hover:border-[#CBD5E1] hover:text-[#14181F]"
-            >
-              <span>{copiedId ? "Copied" : `${detail.id.slice(0, 8)}…`}</span>
-              {copiedId ? (
-                <Check className="size-3 text-[#0F6E6E]" />
-              ) : (
-                <Copy className="size-3" />
-              )}
-            </button>
+      <div className="border-b border-rule px-4 py-3 sm:px-5">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+            <h2 className="font-mono text-base font-medium text-ink">{detail.awb}</h2>
             <span
-              className={`inline-flex items-center gap-1.5 text-xs font-medium ${getStateTextColor(
+              className={`inline-flex items-center gap-1.5 text-[13px] font-medium ${getStateTextColor(
                 detail.state,
               )}`}
             >
               <span
-                className={`size-1.5 rounded-full ${getStateDotColor(detail.state)}`}
+                aria-hidden="true"
+                className={`size-2 rounded-full ${getStateDotColor(detail.state)}`}
               />
               {stateLabel}
             </span>
             {showOutcomeBadge && outcomeLabel && (
-              <span className="rounded bg-[#EEF6F6] px-1.5 py-0.5 text-[11px] font-medium text-[#0F6E6E]">
+              <span className="rounded bg-accent-soft px-1.5 py-0.5 text-xs font-medium text-accent">
                 {outcomeLabel}
               </span>
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="-mr-1.5 flex shrink-0 items-center">
+            <button
+              type="button"
+              onClick={() => void handleCopyText(detail.id, "id")}
+              aria-label="Copy conversation ID"
+              title={copiedId ? "Copied" : "Copy conversation ID"}
+              className={ICON_BUTTON}
+            >
+              {copiedId ? <Check className="size-4 text-accent" /> : <Copy className="size-4" />}
+            </button>
             <button
               type="button"
               onClick={() =>
-                void handleCopyText(
-                  `${window.location.origin}/chat/${detail.id}`,
-                  "link",
-                )
+                void handleCopyText(`${window.location.origin}/chat/${detail.id}`, "link")
               }
               aria-label="Copy customer chat link"
-              title={copiedLink ? "Chat link copied" : "Copy customer chat link"}
-              className="inline-flex size-8 items-center justify-center rounded-md border border-[#E5E7EB] text-[#5A6577] hover:bg-[#F6F7F8] hover:text-[#14181F]"
+              title={copiedLink ? "Copied" : "Copy customer chat link"}
+              className={ICON_BUTTON}
             >
               {copiedLink ? (
-                <Check className="size-3.5 text-[#0F6E6E]" />
+                <Check className="size-4 text-accent" />
               ) : (
-                <Link2 className="size-3.5" />
+                <Link2 className="size-4" />
               )}
             </button>
             <a
@@ -332,118 +315,118 @@ export function ChatThread({
               rel="noreferrer"
               aria-label="Open customer chat in new tab"
               title="Open customer chat"
-              className="inline-flex size-8 items-center justify-center rounded-md border border-[#E5E7EB] text-[#5A6577] hover:bg-[#F6F7F8] hover:text-[#14181F]"
+              className={ICON_BUTTON}
             >
-              <ExternalLink className="size-3.5" />
+              <ExternalLink className="size-4" />
             </a>
-
-            {onShowAuditTab && (
-              <button
-                type="button"
-                onClick={onShowAuditTab}
-                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[#E5E7EB] px-2.5 text-xs font-medium text-[#5A6577] hover:bg-[#F6F7F8] hover:text-[#14181F] xl:hidden"
-              >
-                <Activity className="size-3.5" />
-                <span>Audit ({detail.timeline_events.length})</span>
-              </button>
-            )}
-
-            {!isHumanTakeover ? (
-              <button
-                type="button"
-                disabled={isOptedOut || actionPending}
-                onClick={() => void onTakeover()}
-                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[#E5E7EB] bg-white px-2.5 text-xs font-medium text-[#14181F] hover:bg-[#F6F7F8] disabled:cursor-not-allowed disabled:opacity-45"
-              >
-                <UserCheck className="size-3.5 text-[#5A6577]" />
-                <span>Take over</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                disabled={isOptedOut || actionPending}
-                onClick={() => void onRelease()}
-                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[#0F6E6E] bg-[#EEF6F6] px-2.5 text-xs font-medium text-[#0F6E6E] hover:bg-[#E1F0F0] disabled:cursor-not-allowed disabled:opacity-45"
-              >
-                <Bot className="size-3.5" />
-                <span>Release to AI</span>
-              </button>
-            )}
-
-            <button
-              type="button"
-              disabled={voiceDisabled || actionPending}
-              onClick={onOpenVoiceModal}
-              title="Speak to the voice agent yourself. The customer can't answer meanwhile."
-              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[#E5E7EB] bg-white px-2.5 text-xs font-medium text-[#14181F] hover:bg-[#F6F7F8] disabled:cursor-not-allowed disabled:opacity-45"
-            >
-              <span>Test call</span>
-            </button>
-
-            <button
-              type="button"
-              disabled={voiceDisabled || actionPending || detail.state === "VOICE_ESCALATED"}
-              onClick={onRingCustomer}
-              title={
-                voiceDisabled
-                  ? "Voice calls are disabled for opted-out, taken-over, or closed conversations"
-                  : "Ring the customer's chat page"
-              }
-              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-transparent bg-[#0F6E6E] px-2.5 text-xs font-medium text-white transition-colors hover:bg-[#0B5656] disabled:cursor-not-allowed disabled:border-[#E5E7EB] disabled:bg-[#F6F7F8] disabled:text-[#94A3B8]"
-            >
-              <PhoneCall className="size-3.5" />
-              <span>{detail.state === "VOICE_ESCALATED" ? "Waiting for customer" : "Ring customer"}</span>
-            </button>
           </div>
         </div>
 
-        {/* Quiet Metadata + Inline Masked/Raw Switch */}
-        <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 text-xs text-[#5A6577] sm:flex-nowrap">
-          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-0.5 sm:flex-nowrap sm:overflow-hidden">
-            <span className="shrink-0 font-medium text-[#14181F]">{detail.brand_name}</span>
-            <span className="shrink-0">{formatLabel(REASON_LABELS, detail.reason_code)}</span>
-            <span className="shrink-0">{formatLabel(LANGUAGE_LABELS, detail.language)}</span>
-            <span className="shrink-0 tabular-nums">
-              {detail.shipment.cod_amount !== null
-                ? `${formatInr(detail.shipment.cod_amount, 0)} COD`
-                : detail.shipment.payment_mode}
+        <p
+          title={`${detail.input_tokens + detail.output_tokens} tokens, ${detail.voice_seconds}s of voice`}
+          className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[13px] text-ink-muted tabular-nums"
+        >
+          <span className="font-medium text-ink">{detail.brand_name}</span>
+          <span>{formatLabel(REASON_LABELS, detail.reason_code)}</span>
+          <span>{formatLabel(LANGUAGE_LABELS, detail.language)}</span>
+          <span>
+            {detail.shipment.cod_amount !== null
+              ? `${formatInr(detail.shipment.cod_amount, 0)} COD`
+              : detail.shipment.payment_mode}
+          </span>
+          {(detail.shipment.city || detail.shipment.pincode) && (
+            <span>
+              {[detail.shipment.city, detail.shipment.pincode].filter(Boolean).join(" ")}
             </span>
-            <span
-              title={`${detail.shipment.city || "—"} (${detail.shipment.pincode || "—"}) — ${detail.input_tokens + detail.output_tokens} tok, ${detail.voice_seconds}s voice`}
-              className="truncate tabular-nums text-[#7C8798]"
+          )}
+          <span>AI cost {formatInr(detail.estimated_cost_inr, 2)}</span>
+        </p>
+        {detail.shipment.courier_remark && (
+          <p className="mt-1 text-[13px] text-ink-muted text-pretty">
+            Courier note: {detail.shipment.courier_remark}
+          </p>
+        )}
+
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          {isHumanTakeover ? (
+            <button
+              type="button"
+              disabled={isOptedOut || actionPending}
+              onClick={() => void onRelease()}
+              className={SECONDARY_BUTTON}
             >
-              {detail.shipment.city || "—"} ({detail.shipment.pincode || "—"}) ·{" "}
-              {formatInr(detail.estimated_cost_inr, 3)}
-            </span>
-          </div>
+              <Bot className="size-4 text-ink-muted" />
+              Release to AI
+            </button>
+          ) : (
+            !isOptedOut && (
+              <button
+                type="button"
+                disabled={actionPending}
+                onClick={() => void onTakeover()}
+                className={SECONDARY_BUTTON}
+              >
+                <UserCheck className="size-4 text-ink-muted" />
+                Take over
+              </button>
+            )
+          )}
+
+          {!voiceDisabled && (
+            <>
+              <button
+                type="button"
+                disabled={actionPending || detail.state === "VOICE_ESCALATED"}
+                onClick={onRingCustomer}
+                title="Ring the customer's chat page"
+                className="inline-flex h-9 items-center gap-1.5 rounded-md bg-accent px-3 text-[13px] font-medium text-white hover:bg-accent-hover disabled:cursor-not-allowed disabled:bg-rail disabled:text-ink-muted"
+              >
+                <PhoneCall className="size-4" />
+                {detail.state === "VOICE_ESCALATED" ? "Waiting for customer" : "Ring customer"}
+              </button>
+              <button
+                type="button"
+                disabled={actionPending}
+                onClick={onOpenVoiceModal}
+                title="Speak to the voice agent yourself. The customer can't answer meanwhile."
+                className={SECONDARY_BUTTON}
+              >
+                Test call
+              </button>
+            </>
+          )}
+
+          {onShowAuditTab && (
+            <button
+              type="button"
+              onClick={onShowAuditTab}
+              className={`${SECONDARY_BUTTON} xl:hidden`}
+            >
+              <Activity className="size-4 text-ink-muted" />
+              Audit ({detail.timeline_events.length})
+            </button>
+          )}
 
           <div
             role="group"
             aria-label="Message privacy view"
-            className="inline-flex shrink-0 rounded-md border border-[#E5E7EB] bg-[#F6F7F8] p-0.5 text-[11px] font-medium"
+            className="ml-auto inline-flex h-9 shrink-0 rounded-md bg-rail p-1 text-[13px] font-medium"
           >
-            <button
-              type="button"
-              onClick={() => setViewMode("masked")}
-              className={`rounded-[4px] px-2 py-0.5 transition-colors ${
-                viewMode === "masked"
-                  ? "bg-white text-[#14181F] shadow-2xs"
-                  : "text-[#5A6577] hover:text-[#14181F]"
-              }`}
-            >
-              Masked
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode("raw")}
-              className={`rounded-[4px] px-2 py-0.5 transition-colors ${
-                viewMode === "raw"
-                  ? "bg-white text-[#14181F] shadow-2xs"
-                  : "text-[#5A6577] hover:text-[#14181F]"
-              }`}
-            >
-              Raw
-            </button>
+            {(["masked", "raw"] as const).map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                aria-pressed={viewMode === mode}
+                onClick={() => setViewMode(mode)}
+                className={`rounded px-2.5 ${
+                  viewMode === mode
+                    ? "bg-white text-ink shadow-xs"
+                    : "text-ink-muted hover:text-ink"
+                }`}
+              >
+                {mode === "masked" ? "Masked" : "Raw"}
+              </button>
+            ))}
           </div>
         </div>
 
@@ -486,7 +469,7 @@ export function ChatThread({
                   (unknownWriteNeedsLine1 && retryLine1.trim().length === 0)
                 }
                 onClick={() => void handleRetryUnknownWrite()}
-                className="inline-flex h-7 items-center gap-1 rounded-md border border-[#D97706] bg-white px-2.5 text-[11px] font-medium text-[#92400E] hover:bg-[#FEF3C7] disabled:cursor-not-allowed disabled:opacity-50"
+                className="inline-flex h-9 items-center gap-1 rounded-md border border-[#D97706] bg-white px-3 text-[13px] font-medium text-[#92400E] hover:bg-[#FEF3C7] disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <RefreshCw className="size-3" />
                 <span>{actionPending ? "Working…" : "Check TMS & retry"}</span>
@@ -503,7 +486,7 @@ export function ChatThread({
                     maxLength={255}
                     aria-label="Type the street address again"
                     placeholder="Type the street address again"
-                    className="rounded border border-[#FCD34D] bg-white px-2 py-1 text-xs text-[#14181F] placeholder:text-[#7C8798] focus:border-[#D97706] focus:outline-none"
+                    className="rounded border border-[#FCD34D] bg-white px-2 py-1 text-xs text-[#14181F] placeholder:text-[#5F6B7C] focus:border-[#D97706] focus:outline-none"
                   />
                 )}
                 {hiddenLandmark && (
@@ -514,7 +497,7 @@ export function ChatThread({
                     maxLength={255}
                     aria-label="Type the landmark again (optional)"
                     placeholder="Type the landmark again (optional)"
-                    className="rounded border border-[#FCD34D] bg-white px-2 py-1 text-xs text-[#14181F] placeholder:text-[#7C8798] focus:border-[#D97706] focus:outline-none"
+                    className="rounded border border-[#FCD34D] bg-white px-2 py-1 text-xs text-[#14181F] placeholder:text-[#5F6B7C] focus:border-[#D97706] focus:outline-none"
                   />
                 )}
                 {hiddenNote && (
@@ -525,7 +508,7 @@ export function ChatThread({
                     maxLength={255}
                     aria-label="Type the delivery note again (optional)"
                     placeholder="Type the delivery note again (optional)"
-                    className="rounded border border-[#FCD34D] bg-white px-2 py-1 text-xs text-[#14181F] placeholder:text-[#7C8798] focus:border-[#D97706] focus:outline-none"
+                    className="rounded border border-[#FCD34D] bg-white px-2 py-1 text-xs text-[#14181F] placeholder:text-[#5F6B7C] focus:border-[#D97706] focus:outline-none"
                   />
                 )}
               </div>
@@ -543,10 +526,13 @@ export function ChatThread({
         )}
       </div>
 
-      {/* Airy Conversation Feed */}
-      <div className="flex-1 space-y-4 overflow-y-auto overscroll-contain bg-[#FAFBFC] px-5 py-5">
+      <div
+        ref={feedRef}
+        onScroll={onFeedScroll}
+        className="min-h-24 flex-1 space-y-4 overflow-y-auto overscroll-contain bg-[#F9FAFB] px-4 py-5 sm:px-5"
+      >
         {detail.messages.length === 0 ? (
-          <div className="py-12 text-center text-sm text-[#7C8798]">
+          <div className="py-12 text-center text-sm text-[#5F6B7C]">
             No messages recorded yet.
           </div>
         ) : (
@@ -561,15 +547,17 @@ export function ChatThread({
                 key={msg.id}
                 className={`flex flex-col ${isInbound ? "items-start" : "items-end"}`}
               >
-                <div className="mb-1 flex items-center gap-2 text-[11px] text-[#7C8798]">
+                <div className="mb-1 flex items-center gap-2 text-xs text-[#5F6B7C]">
                   <span className="font-medium text-[#5A6577]">
                     {isInbound
                       ? "Customer"
                       : isOps
-                        ? "Ops operator"
+                        ? "Ops desk"
                         : "AI agent"}
                   </span>
-                  <span>{formatLabel(CHANNEL_LABELS, msg.channel)}</span>
+                  {msg.channel.startsWith("voice") && (
+                    <span>{formatLabel(CHANNEL_LABELS, msg.channel)}</span>
+                  )}
                   <span className="tabular-nums">{formatTimestamp(msg.created_at)}</span>
                 </div>
 
@@ -592,9 +580,9 @@ export function ChatThread({
 
       {/* Ops Write-back Panel (task 5.1 — shown only during HUMAN_TAKEOVER) */}
       {isHumanTakeover && !isOptedOut && (
-        <div className="border-t border-[#E5E7EB] bg-[#F6F7F8] px-5 py-2.5">
+        <div className="max-h-[55dvh] shrink-0 overflow-y-auto border-t border-[#E5E7EB] bg-[#F6F7F8] px-4 py-3 sm:px-5">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-[#14181F]">
+            <span className="text-[13px] font-medium text-[#14181F]">
               Manual TMS booking
             </span>
             <button
@@ -604,9 +592,13 @@ export function ChatThread({
                 setWritebackOpen((open) => !open);
                 setWbConfirming(false);
               }}
-              className="inline-flex h-7 items-center gap-1.5 rounded-md border border-[#E5E7EB] bg-white px-2.5 text-xs font-medium text-[#0F6E6E] hover:bg-[#EEF6F6] disabled:opacity-50"
+              className={
+                writebackOpen
+                  ? SECONDARY_BUTTON
+                  : "inline-flex h-9 items-center gap-1.5 rounded-md bg-accent px-3 text-[13px] font-medium text-white hover:bg-accent-hover disabled:opacity-50"
+              }
             >
-              <CalendarCheck className="size-3.5" />
+              <CalendarCheck className="size-4" />
               <span>{writebackOpen ? "Hide form" : "Book outcome"}</span>
             </button>
           </div>
@@ -617,7 +609,7 @@ export function ChatThread({
                 disabled={wbConfirming}
                 className="grid grid-cols-1 gap-2 disabled:opacity-60 sm:grid-cols-3"
               >
-                <label className="flex flex-col gap-1 text-[11px] font-medium text-[#5A6577]">
+                <label className="flex flex-col gap-1 text-xs font-medium text-[#5A6577]">
                   <span>Action</span>
                   <select
                     value={wbAction}
@@ -625,7 +617,7 @@ export function ChatThread({
                       setWbAction(e.target.value as AllowedAction);
                       setWbConfirming(false);
                     }}
-                    className="rounded border border-[#E5E7EB] bg-white px-2 py-1.5 text-xs text-[#14181F] focus:border-[#0F6E6E] focus:outline-none"
+                    className="rounded border border-[#E5E7EB] bg-white px-2.5 py-2 text-[13px] text-[#14181F] focus:border-[#0F6E6E] focus:outline-none"
                   >
                     {actionOptions.map(([action, label]) => (
                       <option key={action} value={action}>
@@ -637,12 +629,12 @@ export function ChatThread({
 
                 {wbAction === "reattempt" && (
                   <>
-                    <label className="flex flex-col gap-1 text-[11px] font-medium text-[#5A6577]">
+                    <label className="flex flex-col gap-1 text-xs font-medium text-[#5A6577]">
                       <span>Date (IST)</span>
                       <select
                         value={wbDate}
                         onChange={(e) => setWbDate(e.target.value)}
-                        className="rounded border border-[#E5E7EB] bg-white px-2 py-1.5 text-xs text-[#14181F] focus:border-[#0F6E6E] focus:outline-none"
+                        className="rounded border border-[#E5E7EB] bg-white px-2.5 py-2 text-[13px] text-[#14181F] focus:border-[#0F6E6E] focus:outline-none"
                       >
                         {reattemptDates.map((d) => (
                           <option key={d.value} value={d.value}>
@@ -651,7 +643,7 @@ export function ChatThread({
                         ))}
                       </select>
                     </label>
-                    <label className="flex flex-col gap-1 text-[11px] font-medium text-[#5A6577]">
+                    <label className="flex flex-col gap-1 text-xs font-medium text-[#5A6577]">
                       <span>Slot</span>
                       <select
                         value={wbSlot}
@@ -661,14 +653,14 @@ export function ChatThread({
                           );
                           setWbConfirming(false);
                         }}
-                        className="rounded border border-[#E5E7EB] bg-white px-2 py-1.5 text-xs text-[#14181F] focus:border-[#0F6E6E] focus:outline-none"
+                        className="rounded border border-[#E5E7EB] bg-white px-2.5 py-2 text-[13px] text-[#14181F] focus:border-[#0F6E6E] focus:outline-none"
                       >
                         <option value="morning">Morning</option>
                         <option value="afternoon">Afternoon</option>
                         <option value="evening">Evening</option>
                       </select>
                     </label>
-                    <label className="flex flex-col gap-1 text-[11px] font-medium text-[#5A6577] sm:col-span-3">
+                    <label className="flex flex-col gap-1 text-xs font-medium text-[#5A6577] sm:col-span-3">
                       <span>Note (optional, masked in logs)</span>
                       <input
                         type="text"
@@ -676,7 +668,7 @@ export function ChatThread({
                         maxLength={255}
                         onChange={(e) => setWbNote(e.target.value)}
                         placeholder="Delivery note…"
-                        className="rounded border border-[#E5E7EB] bg-white px-2 py-1.5 text-xs text-[#14181F] placeholder:text-[#9CA3AF] focus:border-[#0F6E6E] focus:outline-none"
+                        className="rounded border border-[#E5E7EB] bg-white px-2.5 py-2 text-[13px] text-[#14181F] placeholder:text-[#677285] focus:border-[#0F6E6E] focus:outline-none"
                       />
                     </label>
                   </>
@@ -684,7 +676,7 @@ export function ChatThread({
 
                 {wbAction === "address_update" && (
                   <>
-                    <label className="flex flex-col gap-1 text-[11px] font-medium text-[#5A6577] sm:col-span-2">
+                    <label className="flex flex-col gap-1 text-xs font-medium text-[#5A6577] sm:col-span-2">
                       <span>Street address (line1)</span>
                       <input
                         type="text"
@@ -695,10 +687,10 @@ export function ChatThread({
                           setWbConfirming(false);
                         }}
                         placeholder="Flat / house, street"
-                        className="rounded border border-[#E5E7EB] bg-white px-2 py-1.5 text-xs text-[#14181F] placeholder:text-[#9CA3AF] focus:border-[#0F6E6E] focus:outline-none"
+                        className="rounded border border-[#E5E7EB] bg-white px-2.5 py-2 text-[13px] text-[#14181F] placeholder:text-[#677285] focus:border-[#0F6E6E] focus:outline-none"
                       />
                     </label>
-                    <label className="flex flex-col gap-1 text-[11px] font-medium text-[#5A6577]">
+                    <label className="flex flex-col gap-1 text-xs font-medium text-[#5A6577]">
                       <span>Pincode (6 digits)</span>
                       <input
                         type="text"
@@ -710,10 +702,10 @@ export function ChatThread({
                           setWbConfirming(false);
                         }}
                         placeholder="411021"
-                        className="rounded border border-[#E5E7EB] bg-white px-2 py-1.5 font-mono text-xs text-[#14181F] placeholder:text-[#9CA3AF] focus:border-[#0F6E6E] focus:outline-none"
+                        className="rounded border border-[#E5E7EB] bg-white px-2.5 py-2 font-mono text-[13px] text-[#14181F] placeholder:text-[#677285] focus:border-[#0F6E6E] focus:outline-none"
                       />
                     </label>
-                    <label className="flex flex-col gap-1 text-[11px] font-medium text-[#5A6577]">
+                    <label className="flex flex-col gap-1 text-xs font-medium text-[#5A6577]">
                       <span>Landmark (optional)</span>
                       <input
                         type="text"
@@ -721,10 +713,10 @@ export function ChatThread({
                         maxLength={255}
                         onChange={(e) => setWbLandmark(e.target.value)}
                         placeholder="Near…"
-                        className="rounded border border-[#E5E7EB] bg-white px-2 py-1.5 text-xs text-[#14181F] placeholder:text-[#9CA3AF] focus:border-[#0F6E6E] focus:outline-none"
+                        className="rounded border border-[#E5E7EB] bg-white px-2.5 py-2 text-[13px] text-[#14181F] placeholder:text-[#677285] focus:border-[#0F6E6E] focus:outline-none"
                       />
                     </label>
-                    <label className="flex flex-col gap-1 text-[11px] font-medium text-[#5A6577]">
+                    <label className="flex flex-col gap-1 text-xs font-medium text-[#5A6577]">
                       <span>City (optional)</span>
                       <input
                         type="text"
@@ -732,14 +724,14 @@ export function ChatThread({
                         maxLength={128}
                         onChange={(e) => setWbCity(e.target.value)}
                         placeholder="City"
-                        className="rounded border border-[#E5E7EB] bg-white px-2 py-1.5 text-xs text-[#14181F] placeholder:text-[#9CA3AF] focus:border-[#0F6E6E] focus:outline-none"
+                        className="rounded border border-[#E5E7EB] bg-white px-2.5 py-2 text-[13px] text-[#14181F] placeholder:text-[#677285] focus:border-[#0F6E6E] focus:outline-none"
                       />
                     </label>
                   </>
                 )}
 
                 {wbAction === "rto" && (
-                  <label className="flex flex-col gap-1 text-[11px] font-medium text-[#5A6577] sm:col-span-2">
+                  <label className="flex flex-col gap-1 text-xs font-medium text-[#5A6577] sm:col-span-2">
                     <span>Reason</span>
                     <input
                       type="text"
@@ -750,7 +742,7 @@ export function ChatThread({
                         setWbConfirming(false);
                       }}
                       placeholder="ops_confirmed"
-                      className="rounded border border-[#E5E7EB] bg-white px-2 py-1.5 text-xs text-[#14181F] focus:border-[#0F6E6E] focus:outline-none"
+                      className="rounded border border-[#E5E7EB] bg-white px-2.5 py-2 text-[13px] text-[#14181F] focus:border-[#0F6E6E] focus:outline-none"
                     />
                   </label>
                 )}
@@ -767,7 +759,7 @@ export function ChatThread({
                   <button
                     type="button"
                     onClick={() => setWritebackOpen(false)}
-                    className="h-7 rounded-md border border-[#E5E7EB] bg-white px-2.5 text-xs font-medium text-[#5A6577] hover:bg-[#F6F7F8]"
+                    className="h-9 rounded-md border border-[#E5E7EB] bg-white px-3 text-[13px] font-medium text-[#5A6577] hover:bg-[#F6F7F8]"
                   >
                     Cancel
                   </button>
@@ -775,7 +767,7 @@ export function ChatThread({
                     type="button"
                     disabled={!writebackValid || actionPending}
                     onClick={() => setWbConfirming(true)}
-                    className="h-7 rounded-md bg-[#0F6E6E] px-3 text-xs font-medium text-white hover:bg-[#0B5656] disabled:cursor-not-allowed disabled:opacity-45"
+                    className="h-9 rounded-md bg-[#0F6E6E] px-3 text-[13px] font-medium text-white hover:bg-[#0B5656] disabled:cursor-not-allowed disabled:opacity-45"
                   >
                     Review booking
                   </button>
@@ -801,7 +793,7 @@ export function ChatThread({
                         setWbConfirming(false);
                         setWbOverReturn(false);
                       }}
-                      className="h-7 rounded-md border border-[#E5E7EB] bg-white px-2.5 text-xs font-medium text-[#5A6577] hover:bg-[#F6F7F8]"
+                      className="h-9 rounded-md border border-[#E5E7EB] bg-white px-3 text-[13px] font-medium text-[#5A6577] hover:bg-[#F6F7F8]"
                     >
                       Back
                     </button>
@@ -809,7 +801,7 @@ export function ChatThread({
                       type="button"
                       disabled={actionPending}
                       onClick={() => void handleConfirmWriteback()}
-                      className="h-7 rounded-md bg-[#0F6E6E] px-3 text-xs font-medium text-white hover:bg-[#0B5656] disabled:opacity-45"
+                      className="h-9 rounded-md bg-[#0F6E6E] px-3 text-[13px] font-medium text-white hover:bg-[#0B5656] disabled:opacity-45"
                     >
                       {actionPending
                         ? "Writing…"
@@ -826,7 +818,7 @@ export function ChatThread({
       )}
 
       {/* Composer */}
-      <div className="border-t border-[#E5E7EB] bg-white px-5 py-3">
+      <div className="shrink-0 border-t border-[#E5E7EB] bg-white px-4 py-3 sm:px-5">
         {isOptedOut ? (
           <div className="flex items-center gap-2 text-xs text-[#B91C1C]">
             <ShieldOff className="size-4 shrink-0" />
@@ -843,30 +835,24 @@ export function ChatThread({
               onChange={(e) => setReplyText(e.target.value)}
               disabled={actionPending}
               placeholder="Write a manual ops reply…"
-              className="flex-1 rounded-md border border-[#E5E7EB] bg-[#F6F7F8] px-3 py-2 text-sm text-[#14181F] placeholder:text-[#7C8798] focus:border-[#0F6E6E] focus:bg-white focus:outline-none disabled:opacity-60"
+              aria-label="Reply to the customer"
+              className="h-10 min-w-0 flex-1 rounded-md border border-rule-strong bg-white px-3 text-base sm:text-sm text-[#14181F] placeholder:text-[#5F6B7C] focus:border-[#0F6E6E] focus:bg-white focus:outline-none disabled:opacity-60"
             />
             <button
               type="submit"
               disabled={!replyText.trim() || actionPending}
-              className="inline-flex h-9 items-center gap-1.5 rounded-md bg-[#0F6E6E] px-3.5 text-sm font-medium text-white hover:bg-[#0B5656] disabled:cursor-not-allowed disabled:opacity-45"
+              className="inline-flex h-10 items-center gap-1.5 rounded-md bg-[#0F6E6E] px-3.5 text-sm font-medium text-white hover:bg-[#0B5656] disabled:cursor-not-allowed disabled:opacity-45"
             >
               <Send className="size-3.5" />
               <span>Send</span>
             </button>
           </form>
         )}
-        <div className="mt-1.5 flex items-center justify-between text-[11px] text-[#7C8798]">
-          <span>
-            {viewMode === "masked"
-              ? "Showing redacted text sent to AI."
-              : "Showing original text visible only to ops."}
-          </span>
-          {detail.shipment.courier_remark && (
-            <span className="truncate pl-4">
-              Courier note: {detail.shipment.courier_remark}
-            </span>
-          )}
-        </div>
+        <p className="mt-1.5 text-xs text-ink-muted">
+          {viewMode === "masked"
+            ? "Showing the masked text that the AI sees."
+            : "Showing the original text, which only the desk sees."}
+        </p>
       </div>
     </div>
   );

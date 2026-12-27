@@ -3,103 +3,80 @@ import type { MetricsResponse } from "../lib/types";
 
 interface MetricsBarProps {
   metrics: MetricsResponse | null;
-  loading?: boolean;
 }
 
 const TARGET_COST_INR = 10;
 
-interface StatCellProps {
+interface StatProps {
   label: string;
   value: string;
   hint?: string;
-  tone?: "default" | "good" | "warn" | "bad";
+  /** Colour is kept for a number someone should act on. */
+  warn?: boolean;
 }
 
-function StatCell({ label, value, hint, tone = "default" }: StatCellProps) {
-  const valueClass =
-    tone === "good"
-      ? "text-[#15803D]"
-      : tone === "warn"
-        ? "text-[#B45309]"
-        : tone === "bad"
-          ? "text-[#B91C1C]"
-          : "text-[#14181F]";
-
+function Stat({ label, value, hint, warn = false }: StatProps) {
   return (
-    <div className="min-w-0 px-4 py-3 first:pl-5 last:pr-5">
-      <div className="truncate text-xs text-[#5A6577]">{label}</div>
-      <div className="mt-1 flex items-baseline gap-2">
-        <span className={`text-xl font-semibold tabular-nums ${valueClass}`}>
+    <div className="shrink-0 px-4 py-2.5 lg:min-w-0 lg:shrink lg:py-3">
+      <dt className="text-xs whitespace-nowrap text-ink-muted">{label}</dt>
+      <dd className="mt-0.5 flex items-baseline gap-1.5 whitespace-nowrap tabular-nums">
+        <span
+          className={`text-lg font-semibold lg:text-xl ${warn ? "text-[#92400E]" : "text-ink"}`}
+        >
           {value}
         </span>
-        {hint && (
-          <span className="truncate text-xs text-[#7C8798] tabular-nums">
-            {hint}
-          </span>
-        )}
-      </div>
+        {hint && <span className="truncate text-xs text-ink-muted">{hint}</span>}
+      </dd>
     </div>
   );
 }
 
-export function MetricsBar({ metrics, loading = false }: MetricsBarProps) {
-  const empty = loading && !metrics;
+const count = (value: number | undefined) => (value === undefined ? "—" : value.toLocaleString());
+
+export function MetricsBar({ metrics }: MetricsBarProps) {
   const contacted = metrics?.contacted ?? 0;
   const resolved = metrics?.resolved ?? 0;
-  const rescuedPct = metrics?.rescued_pct ?? 0;
-  const rescuedCount = metrics?.rescued_count ?? 0;
-  const rtoConfirmed = metrics?.rto_confirmed ?? 0;
-  const optedOut = metrics?.opted_out ?? 0;
-  const medianSeconds = metrics?.median_time_to_resolve_seconds ?? 0;
+  const rescued = metrics?.rescued_count ?? 0;
   const avgCost = metrics?.avg_cost_inr_per_rescue ?? 0;
-  const underBudget = avgCost <= TARGET_COST_INR;
-  const ratesMissing = metrics !== null && metrics !== undefined && !metrics.rates_configured;
+  const ratesMissing = metrics !== null && !metrics.rates_configured;
+  const overTarget = avgCost > TARGET_COST_INR;
 
   return (
-    <section
-      aria-label="Recovery metrics"
-      className="grid grid-cols-2 divide-x divide-y divide-[#E5E7EB] border-b border-[#E5E7EB] bg-white sm:grid-cols-4 lg:grid-cols-7 lg:divide-y-0"
-    >
-      <StatCell
-        label="Contacted"
-        value={empty ? "—" : contacted.toLocaleString()}
-      />
-      <StatCell
-        label="Resolved"
-        value={empty ? "—" : resolved.toLocaleString()}
-        hint={
-          empty || contacted === 0
-            ? undefined
-            : `${Math.round((resolved / contacted) * 100)}%`
-        }
-      />
-      <StatCell
-        label="Rescued"
-        value={empty ? "—" : `${rescuedPct.toFixed(1)}%`}
-        hint={empty ? undefined : `${rescuedCount}`}
-        tone={rescuedPct > 0 ? "good" : "default"}
-      />
-      <StatCell
-        label="RTO confirmed"
-        value={empty ? "—" : rtoConfirmed.toLocaleString()}
-        tone={rtoConfirmed > 0 ? "warn" : "default"}
-      />
-      <StatCell
-        label="Opted out"
-        value={empty ? "—" : optedOut.toLocaleString()}
-        tone={optedOut > 0 ? "bad" : "default"}
-      />
-      <StatCell
-        label="Median TTR"
-        value={empty ? "—" : formatDurationSeconds(medianSeconds)}
-        hint="target < 2h"
-      />
-      <StatCell
-        label="Avg cost / rescue"
-        value={empty ? "—" : ratesMissing ? "Rates not set" : formatInr(avgCost, 2)}
-        hint={ratesMissing ? undefined : underBudget ? "< ₹10" : "> ₹10"}
-        tone={ratesMissing || !underBudget ? "warn" : "good"}
-      />
+    <section aria-label="Recovery metrics" className="border-b border-rule bg-white">
+      {/* One row that scrolls sideways on a phone, so the queue stays on the first screen. */}
+      <dl
+        tabIndex={0}
+        className="flex divide-x divide-rule overflow-x-auto focus-visible:-outline-offset-2 lg:grid lg:grid-cols-[repeat(5,minmax(0,1fr))_minmax(0,1.35fr)_minmax(0,1.35fr)] lg:overflow-visible"
+      >
+        <Stat
+          label="Rescued"
+          value={contacted > 0 && metrics ? `${metrics.rescued_pct.toFixed(1)}%` : "—"}
+          hint={rescued > 0 ? `${rescued.toLocaleString()} orders` : undefined}
+        />
+        <Stat label="Contacted" value={count(metrics?.contacted)} />
+        <Stat
+          label="Resolved"
+          value={count(metrics?.resolved)}
+          hint={contacted > 0 ? `${Math.round((resolved / contacted) * 100)}%` : undefined}
+        />
+        <Stat label="Returned (RTO)" value={count(metrics?.rto_confirmed)} />
+        <Stat label="Opted out" value={count(metrics?.opted_out)} />
+        <Stat
+          label="Median time to resolve"
+          value={
+            metrics && resolved > 0
+              ? formatDurationSeconds(metrics.median_time_to_resolve_seconds)
+              : "—"
+          }
+          hint="goal under 2h"
+        />
+        <Stat
+          label="Cost per rescue"
+          value={ratesMissing ? "Rates not set" : rescued > 0 ? formatInr(avgCost, 2) : "—"}
+          hint={ratesMissing ? undefined : `goal under ₹${TARGET_COST_INR}`}
+          warn={ratesMissing || overTarget}
+        />
+      </dl>
     </section>
   );
 }

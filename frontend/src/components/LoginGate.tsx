@@ -12,7 +12,7 @@ interface LoginGateProps {
 export function LoginGate({
   onSuccess,
   title = "Sign in to operations",
-  subtitle = "Enter the configured ops API token to access the queue, brand rules, and evaluation report.",
+  subtitle = "Use the ops token to open the queue, brand rules and evaluation report.",
   onCancel,
 }: LoginGateProps) {
   const [token, setToken] = useState("");
@@ -50,10 +50,7 @@ export function LoginGate({
           <div className="flex size-9 items-center justify-center rounded-md bg-[#EEF6F6] text-[#0F6E6E]">
             <Lock className="size-4" />
           </div>
-          <div>
-            <h2 className="text-base font-semibold text-[#14181F] text-balance">{title}</h2>
-            <p className="text-xs text-[#5A6577]">HttpOnly cookie session</p>
-          </div>
+          <h2 className="text-base font-semibold text-[#14181F] text-balance">{title}</h2>
         </div>
 
         <p className="mb-5 text-sm leading-relaxed text-[#5A6577] text-pretty">
@@ -69,7 +66,7 @@ export function LoginGate({
               Ops API token
             </label>
             <div className="relative">
-              <KeyRound className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-[#7C8798]" />
+              <KeyRound className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-[#5F6B7C]" />
               <input
                 id="ops-token-input"
                 type="password"
@@ -78,7 +75,7 @@ export function LoginGate({
                 value={token}
                 onChange={(e) => setToken(e.target.value)}
                 placeholder="Paste OPS_API_TOKEN"
-                className="w-full rounded-md border border-[#E5E7EB] bg-[#F6F7F8] py-2 pl-9 pr-3 text-sm text-[#14181F] placeholder:text-[#7C8798] focus:border-[#0F6E6E] focus:bg-white focus:outline-none"
+                className="w-full rounded-md border border-[#E5E7EB] bg-[#F6F7F8] h-11 pl-9 pr-3 text-base sm:text-sm text-[#14181F] placeholder:text-[#5F6B7C] focus:border-[#0F6E6E] focus:bg-white focus:outline-none"
               />
             </div>
           </div>
