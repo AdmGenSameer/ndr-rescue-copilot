@@ -8,6 +8,7 @@ interface CallText {
   notice: string;
   answer: string;
   decline: string;
+  rejoin: string;
   connecting: string;
   onCall: string;
   mute: string;
@@ -24,6 +25,7 @@ const CALL_TEXT: Record<string, CallText> = {
       "You will talk to an AI assistant. Google's AI processes the audio of this call. Please don't say your address or phone number; type them in this chat instead.",
     answer: "Answer",
     decline: "Decline",
+    rejoin: "Join call",
     connecting: "Connecting…",
     onCall: "On call",
     mute: "Mute",
@@ -38,6 +40,7 @@ const CALL_TEXT: Record<string, CallText> = {
       "Aap ek AI assistant se baat karenge. Is call ki awaaz Google ka AI process karta hai. Apna address ya phone number mat boliye, chat mein likhiye.",
     answer: "Uthaiye",
     decline: "Abhi nahi",
+    rejoin: "Call join karein",
     connecting: "Connect ho raha hai…",
     onCall: "Call chal rahi hai",
     mute: "Mute",
@@ -52,6 +55,7 @@ const CALL_TEXT: Record<string, CallText> = {
       "आप एक एआई असिस्टेंट से बात करेंगे। इस कॉल की आवाज़ गूगल का एआई प्रोसेस करता है। अपना पता या फ़ोन नंबर मत बोलिए, चैट में लिखिए।",
     answer: "उठाइए",
     decline: "अभी नहीं",
+    rejoin: "कॉल में जुड़ें",
     connecting: "कनेक्ट हो रहा है…",
     onCall: "कॉल चल रही है",
     mute: "म्यूट",
@@ -66,6 +70,7 @@ const CALL_TEXT: Record<string, CallText> = {
       "நீங்கள் ஒரு AI உதவியாளருடன் பேசுவீர்கள். இந்த அழைப்பின் குரலை Google AI செயலாக்குகிறது. உங்கள் முகவரி அல்லது ஃபோன் எண்ணைச் சொல்ல வேண்டாம்; இந்த சாட்டில் எழுதுங்கள்.",
     answer: "எடுக்கவும்",
     decline: "இப்போது வேண்டாம்",
+    rejoin: "அழைப்பில் சேரவும்",
     connecting: "இணைக்கிறது…",
     onCall: "அழைப்பில்",
     mute: "மியூட்",
@@ -132,11 +137,26 @@ export function CustomerCall({
   };
 
   if (phase === "done" || (phase === "idle" && !waiting)) {
-    return failure ? (
-      <p role="status" className="bg-[#FEF3E2] px-4 py-2 text-xs text-[#7A4B00]">
-        {failure}
-      </p>
-    ) : null;
+    if (!failure && !waiting) return null;
+    // Declined or dropped: don't ring again, but leave a way back in.
+    return (
+      <div className="flex items-center justify-between gap-3 border-b border-[#C3E6DC] bg-[#F0FAF7] px-4 py-2 text-xs text-[#475569]">
+        <span role="status">{failure ?? `${brandName} ${text.calling}`}</span>
+        {waiting && (
+          <button
+            type="button"
+            onClick={() => {
+              setFailure(null);
+              void answer();
+            }}
+            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-[#0F6E6E] px-3 font-medium text-white hover:bg-[#0B5656]"
+          >
+            <Phone className="size-3.5" />
+            {text.rejoin}
+          </button>
+        )}
+      </div>
+    );
   }
 
   if (phase !== "on") {

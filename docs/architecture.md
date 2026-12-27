@@ -117,7 +117,7 @@ All tables are defined in [backend/app/models/schema.py](../backend/app/models/s
    - **Exception, voice calls:** Gemini Live receives the customer's raw audio, so an address spoken aloud does reach Google. We tell the customer on the incoming-call card and in the greeting, never ask for an address or phone number on a call, send new addresses to the chat, and mask saved transcripts.
 2. **At-rest encryption:** Per-tenant `tms_api_key` and raw PII fields are encrypted with Fernet (`DATA_ENCRYPTION_KEY`).
 3. **Authentication boundaries:**
-   - Ops Console, Brand Config, Metrics, Timeline, Demo Spawn, and WebSockets (`/ws/ops`, `/ws/voice/{id}`) require `OPS_API_TOKEN` via `HttpOnly` `SameSite=Lax` cookie (`ops_session`) or `Authorization: Bearer <token>` (disabled only when `OPS_API_TOKEN` is empty for local dev).
+   - Ops Console, Brand Config, Metrics, Timeline, Demo Spawn, and WebSockets (`/ws/ops`, and `/ws/voice/{id}` without a customer call pass) require `OPS_API_TOKEN` via `HttpOnly` `SameSite=Lax` cookie (`ops_session`) or `Authorization: Bearer <token>` (disabled only when `OPS_API_TOKEN` is empty for local dev).
    - A customer can join only their own waiting call: `POST /api/chat/{uuid}/call-pass` sets a 60-second `HttpOnly` `SameSite=Strict` cookie, signed for that conversation and sent only to its `/ws/voice/{uuid}`.
    - Customer chat endpoints (`GET/POST /api/chat/{uuid}*`) are intentionally unauthenticated and scoped strictly to unguessable UUIDs — AWB lookup on `/chat` routes through the authenticated `/api/conversations?q=` endpoint.
    - `/api/eval/*` is gated **solely** by `ENABLE_EVAL_HOOKS=true` (returns `404` when `false`).

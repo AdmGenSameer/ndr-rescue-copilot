@@ -127,7 +127,7 @@ Dokploy already manages **Traefik**, automatic **Let's Encrypt HTTPS**, and **We
 | `VOICE_LIVE_API_VERSION` | `v1beta` | Gemini Live WebSocket API version (`v1beta` or `v1alpha`). |
 | `LLM_INPUT_INR_PER_1M` | `0.0` | INR cost rate per 1M input tokens. |
 | `LLM_OUTPUT_INR_PER_1M` | `0.0` | INR cost rate per 1M output tokens. |
-| `VOICE_MAX_CALL_SECONDS` | `180` | Longest voice call; also caps its cost. |
+| `VOICE_MAX_CALL_SECONDS` | `140` | Longest voice call; also caps its cost. |
 | `VOICE_INR_PER_MIN` | `0.0` | INR cost rate per minute of voice call. |
 | `ENABLE_EVAL_HOOKS` | `false` | Must be `true` to expose `/api/eval/*` (returns `404` when `false`). |
 | `REMINDER_AFTER_SECONDS` | `1800` | Silence window before sending the single reminder. |

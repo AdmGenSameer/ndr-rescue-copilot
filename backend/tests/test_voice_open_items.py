@@ -205,6 +205,7 @@ async def test_voice_confirm_preserves_second_pending_request_under_also(
         )
         executor.note_agent_speech()
         executor.note_customer_turn("yes")
+        executor.read_out = conv.pending_action
         res = await executor.confirm_and_write_tms()
         assert res["ok"] is True
         assert res["action"] == "reattempt"

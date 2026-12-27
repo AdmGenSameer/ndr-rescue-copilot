@@ -392,7 +392,7 @@ export function ChatThread({
               className="inline-flex h-8 items-center gap-1.5 rounded-md border border-transparent bg-[#0F6E6E] px-2.5 text-xs font-medium text-white transition-colors hover:bg-[#0B5656] disabled:cursor-not-allowed disabled:border-[#E5E7EB] disabled:bg-[#F6F7F8] disabled:text-[#94A3B8]"
             >
               <PhoneCall className="size-3.5" />
-              <span>{detail.state === "VOICE_ESCALATED" ? "Ringing customer" : "Ring customer"}</span>
+              <span>{detail.state === "VOICE_ESCALATED" ? "Waiting for customer" : "Ring customer"}</span>
             </button>
           </div>
         </div>

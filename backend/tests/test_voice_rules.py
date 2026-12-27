@@ -130,6 +130,27 @@ async def test_stop_typed_in_the_chat_during_the_call_blocks_the_write(call: Any
     assert call.writes("/reattempt") == []
 
 
+async def test_yes_does_not_write_a_request_typed_in_the_chat_meanwhile(call: Any) -> None:
+    await call.propose_outcome("reattempt", date=_MONDAY, slot="evening")
+    call.note_agent_speech()
+    typed = {"action": "reattempt", "date": "2026-12-29", "slot": "morning", "note": ""}
+    await _elsewhere(call, pending_action=typed)
+    call.note_customer_turn("yes")
+    assert (await call.confirm_and_write_tms())["error"] == "request_changed_in_chat"
+    assert call.writes("/reattempt") == []
+
+
+async def test_a_request_never_read_out_on_this_call_cannot_be_confirmed(call: Any) -> None:
+    typed = {"action": "reattempt", "date": _MONDAY, "slot": "morning", "note": ""}
+    await _elsewhere(
+        call, pending_action=typed, state=ConversationState.AWAITING_CONFIRMATION.value
+    )
+    call.note_agent_speech()
+    call.note_customer_turn("hello")
+    assert (await call.confirm_and_write_tms())["error"] == "request_changed_in_chat"
+    assert call.writes("/reattempt") == []
+
+
 async def test_a_failed_write_goes_to_the_desk(call: Any) -> None:
     await call.propose_outcome("reattempt", date=_MONDAY, slot="morning")
     call.note_agent_speech()

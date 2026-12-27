@@ -417,6 +417,8 @@ class VoiceToolExecutor:
         # What still has to happen before a write: the agent reads the request back, then the
         # customer answers. None means the customer has answered.
         self._waiting_for: str | None = "read_back"
+        # The exact request read out on this call; the customer can type another in the chat.
+        self.read_out: dict[str, Any] | None = None
         self._wrote = False
         self.claimed_early = False
 
@@ -646,6 +648,7 @@ class VoiceToolExecutor:
         pending = carry_waiting_request(pending, self.conversation.pending_action)
         masked_pending = _mask_pending_payload(pending)
         self._waiting_for = "read_back"
+        self.read_out = pending
         self.conversation.pending_action = pending
         self.conversation.state = ConversationState.AWAITING_CONFIRMATION.value
         self._append_event(
@@ -722,6 +725,12 @@ class VoiceToolExecutor:
             or pending.get("action") not in _CONFIRMABLE_ACTIONS
         ):
             return {"ok": False, "error": "no_pending_confirmation"}
+        if pending != self.read_out:
+            return {
+                "ok": False,
+                "error": "request_changed_in_chat",
+                "say": "Nothing is booked. Ask what the customer wants now, then call propose_outcome.",
+            }
         if self._waiting_for is not None:
             return dict(_ANSWER_MISSING)
 
@@ -849,6 +858,7 @@ class VoiceToolExecutor:
                     next_confirmable = True
             self.conversation.pending_action = waiting
             self._waiting_for = "read_back"
+            self.read_out = waiting
             self.conversation.state = (
                 ConversationState.AWAITING_CONFIRMATION.value
                 if next_confirmable

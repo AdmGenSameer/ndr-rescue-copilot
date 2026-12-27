@@ -19,7 +19,6 @@ from app.api.auth import (
     set_call_pass,
 )
 from app.api.webhook_routes import ingest_shipment_from_ndr
-from app.core.config import Settings
 from app.core.crypto import decrypt_secret, hash_phone, hash_tms_key
 from app.core.db import get_db
 from app.models.schema import Conversation, ConversationState, Message, OptOut, Shipment
@@ -168,12 +167,14 @@ async def spawn_demo_conversation(
 
 
 async def _call_is_waiting(
-    session: AsyncSession, conv: Conversation, shipment: Shipment, settings: Settings
+    request: Request, session: AsyncSession, conv: Conversation, shipment: Shipment
 ) -> bool:
     """True if the customer page should ring: we escalated to voice and may still call them."""
+    settings = get_app_settings(request)
     if (
         conv.state != ConversationState.VOICE_ESCALATED.value
         or conv.opted_out
+        or conv.id in request.app.state.active_voice_calls
         or not settings.GEMINI_API_KEY.strip()
         or not settings.VOICE_LIVE_MODEL.strip()
     ):
@@ -200,13 +201,12 @@ async def issue_call_pass(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Conversation not found",
         )
-    settings = get_app_settings(request)
-    if not await _call_is_waiting(session, conv, shipment, settings):
+    if not await _call_is_waiting(request, session, conv, shipment):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="No call is waiting",
         )
-    set_call_pass(request, response, conv.id, settings)
+    set_call_pass(request, response, conv.id, get_app_settings(request))
     return {"ok": True}
 
 
@@ -248,9 +248,7 @@ async def get_chat_conversation(
         "state": conv.state,
         "language": conv.language,
         "opted_out": conv.opted_out,
-        "call_waiting": await _call_is_waiting(
-            session, conv, shipment, get_app_settings(request)
-        ),
+        "call_waiting": await _call_is_waiting(request, session, conv, shipment),
         "messages": [
             {
                 "direction": m.direction,

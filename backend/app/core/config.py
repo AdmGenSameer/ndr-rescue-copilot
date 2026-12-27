@@ -34,7 +34,7 @@ class Settings(BaseSettings):
     VOICE_LIVE_MODEL: str = ""
     VOICE_LIVE_API_VERSION: str = "v1beta"
     # Longest call, which also caps its cost.
-    VOICE_MAX_CALL_SECONDS: int = 180
+    VOICE_MAX_CALL_SECONDS: int = 140
 
     LLM_INPUT_INR_PER_1M: float = 0.0
     LLM_OUTPUT_INR_PER_1M: float = 0.0

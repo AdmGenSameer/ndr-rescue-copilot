@@ -207,6 +207,8 @@ async def test_only_one_call_at_a_time(line: _Line) -> None:
     with TestClient(line.app) as client:
         with client.websocket_connect(line.ws, headers=ops) as ws:
             ws.receive_json()
+            assert client.get(line.chat).json()["call_waiting"] is False
+            assert client.post(f"{line.chat}/call-pass").status_code == 409
             assert _refused(client, line.ws, headers=ops) == "A call is already in progress"
             ws.send_json({"type": "hangup"})
             list(_frames(ws))
