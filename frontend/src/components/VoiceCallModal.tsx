@@ -80,7 +80,7 @@ export function VoiceCallModal({
             <h2 className="text-lg font-semibold">Test the voice agent</h2>
             <p className="mt-0.5 text-[13px] text-ink-muted">
               {brandName ? `${brandName}, ` : ""}
-              <span className="font-mono">{awb || conversationId}</span>. Google processes the
+              <span>{awb || conversationId}</span>. Google processes the
               audio.
             </p>
           </div>
@@ -101,16 +101,16 @@ export function VoiceCallModal({
             <span
               role="status"
               className={`inline-flex items-center gap-2 text-sm font-medium ${
-                status === "error" ? "text-[#B91C1C]" : "text-ink"
+                status === "error" ? "text-bad" : "text-ink"
               }`}
             >
               <span
                 aria-hidden="true"
                 className={`size-2 rounded-full ${
                   status === "connected"
-                    ? "bg-[#15803D]"
+                    ? "bg-good"
                     : status === "error"
-                      ? "bg-[#B91C1C]"
+                      ? "bg-bad"
                       : "bg-ink-subtle"
                 }`}
               />
@@ -129,16 +129,16 @@ export function VoiceCallModal({
               type="button"
               disabled={!micActive || status !== "connected"}
               onClick={() => setMicMuted((prev) => !prev)}
-              className="inline-flex items-center gap-1.5 rounded-md border border-rule bg-white h-9 px-3 text-[13px] font-medium text-ink hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-md border border-rule bg-white h-9 px-3 text-[13px] font-medium text-ink hover:bg-rail disabled:cursor-not-allowed disabled:opacity-50"
             >
               {micMuted ? (
                 <>
-                  <MicOff className="h-3.5 w-3.5 text-rose-600" />
+                  <MicOff className="h-3.5 w-3.5 text-bad" />
                   <span>Unmute</span>
                 </>
               ) : (
                 <>
-                  <Mic className="h-3.5 w-3.5 text-emerald-600" />
+                  <Mic className="h-3.5 w-3.5 text-accent" />
                   <span>Mute</span>
                 </>
               )}
@@ -147,7 +147,7 @@ export function VoiceCallModal({
             <button
               type="button"
               onClick={handleHangupAndClose}
-              className="inline-flex items-center gap-1.5 rounded-md bg-[#B91C1C] h-9 px-3 text-[13px] font-semibold text-white hover:bg-[#991B1B]"
+              className="inline-flex items-center gap-1.5 rounded-md bg-bad h-9 px-3 text-[13px] font-semibold text-white hover:bg-bad-strong"
             >
               <PhoneOff className="h-3.5 w-3.5" />
               <span>Hang up</span>
@@ -157,12 +157,12 @@ export function VoiceCallModal({
 
         {/* Notices */}
         {errorCode === "voice_not_configured" ? (
-          <div className="m-4 rounded-md border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+          <div className="m-4 rounded-md border border-warn-line bg-warn-soft p-4 text-sm text-warn-strong">
             <div className="flex items-start gap-2.5">
-              <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
+              <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-warn" />
               <div>
                 <p className="font-semibold">Voice calls are not set up</p>
-                <p className="mt-1 text-xs leading-relaxed text-amber-800">
+                <p className="mt-1 text-xs leading-relaxed text-warn-strong">
                   {errorMessage ||
                     "Set GEMINI_API_KEY and VOICE_LIVE_MODEL in the backend environment to enable live Gemini Live audio sessions."}
                 </p>
@@ -170,14 +170,14 @@ export function VoiceCallModal({
             </div>
           </div>
         ) : errorMessage ? (
-          <div className="m-4 rounded-md border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700">
+          <div className="m-4 rounded-md border border-bad-line bg-bad-soft p-3 text-xs text-bad">
             <strong>Error ({errorCode || "voice"}): </strong>
             {errorMessage}
           </div>
         ) : null}
 
         {micWarning && (
-          <div className="mx-5 mt-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+          <div className="mx-5 mt-3 rounded-md border border-warn-line bg-warn-soft px-3 py-2 text-xs text-warn-strong">
             {micWarning}
           </div>
         )}
@@ -197,12 +197,12 @@ export function VoiceCallModal({
                     key={tool.id}
                     className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs ${
                       ok
-                        ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-                        : "border-rose-200 bg-rose-50 text-rose-800"
+                        ? "border-accent-line bg-accent-soft text-ink"
+                        : "border-bad-line bg-bad-soft text-bad"
                     }`}
                   >
                     <CheckCircle2 className="h-3.5 w-3.5" />
-                    <span className="font-mono font-semibold">{tool.name}</span>
+                    <span className="font-semibold">{tool.name}</span>
                     {typeof tool.result.action === "string" && (
                       <span>{tool.result.action}</span>
                     )}
@@ -234,7 +234,7 @@ export function VoiceCallModal({
                   className={`max-w-[82%] rounded-md border px-3.5 py-2 text-sm ${
                     t.role === "customer"
                       ? "border-rule bg-white text-ink"
-                      : "border-[#CDE3E3] bg-accent-soft text-ink"
+                      : "border-accent-line bg-accent-soft text-ink"
                   }`}
                 >
                   <div className="mb-0.5 flex items-center justify-between gap-3 text-xs font-medium text-ink-muted">

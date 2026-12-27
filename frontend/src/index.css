@@ -1,24 +1,41 @@
 @import "tailwindcss";
 
 @theme {
-  --font-sans: "IBM Plex Sans", "IBM Plex Sans Devanagari", "Noto Sans Tamil", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  /* Anek is one family drawn for Latin, Devanagari and Tamil, so every language looks alike. */
+  --font-sans: "Anek Latin", "Anek Devanagari", "Anek Tamil", system-ui, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
-  --color-ink: #14181f;
-  --color-ink-muted: #5a6577;
-  --color-ink-subtle: #677285;
-  --color-surface: #ffffff;
-  --color-rail: #f6f7f8;
-  --color-rule: #e2e6e9;
-  --color-rule-strong: #c9d0d6;
+  --color-ink: #16211f;
+  --color-ink-muted: #4d5d59;
+  --color-ink-subtle: #61706c;
+  --color-rail: #ecf2f0;
+  --color-rule: #d8e2df;
+  --color-rule-strong: #aebfba;
+
+  --color-deep: #0b3a3b;
   --color-accent: #0f6e6e;
   --color-accent-hover: #0b5656;
-  --color-accent-soft: #eef6f6;
+  --color-accent-soft: #e2f0ee;
+  --color-accent-line: #b9d8d4;
+
+  /* Marigold marks what is waiting on a person, and nothing else. */
+  --color-marigold: #f6b73c;
+  --color-marigold-ink: #3b2700;
+
+  --color-good: #15803d;
+  --color-warn: #b45309;
+  --color-warn-strong: #7c3f06;
+  --color-warn-soft: #fff6df;
+  --color-warn-line: #f3d48a;
+  --color-bad: #b91c1c;
+  --color-bad-strong: #991b1b;
+  --color-bad-soft: #fdf0ef;
+  --color-bad-line: #f1c4c1;
 
   /* Customer chat */
-  --color-canvas: #e6eeee;
-  --color-canvas-deep: #d3dfdf;
-  --color-bubble: #cdebe3;
+  --color-canvas: #e3eceb;
+  --color-canvas-deep: #c9d8d6;
+  --color-bubble: #c5e7de;
 }
 
 @layer base {
@@ -26,8 +43,13 @@
   body {
     margin: 0;
     background-color: #ffffff;
-    color: #14181f;
+    color: var(--color-ink);
     font-family: var(--font-sans);
+  }
+
+  h1,
+  .wide {
+    font-stretch: 112%;
   }
 
   .tabular-nums {
@@ -35,7 +57,7 @@
   }
 
   :focus-visible {
-    outline: 2px solid #0f6e6e;
+    outline: 2px solid var(--color-accent);
     outline-offset: 2px;
   }
 }

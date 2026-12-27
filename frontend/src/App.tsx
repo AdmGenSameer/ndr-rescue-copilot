@@ -45,21 +45,21 @@ function OpsShell({
   };
 
   const navLinkClass = ({ isActive }: { isActive: boolean }) =>
-    `flex flex-col items-center gap-1 rounded-md py-1.5 text-xs whitespace-nowrap font-medium lg:flex-row lg:gap-2.5 lg:px-2.5 lg:py-2 lg:text-sm ${
+    `flex flex-col items-center gap-1 rounded-md py-1.5 text-xs whitespace-nowrap font-medium lg:flex-row lg:gap-2.5 lg:px-2.5 lg:py-2 lg:text-[15px] focus-visible:outline-marigold ${
       isActive
-        ? "bg-[#EEF6F6] text-[#0F6E6E]"
-        : "text-[#5A6577] hover:bg-[#ECEEF0] hover:text-[#14181F]"
+        ? "bg-white text-deep"
+        : "text-white/85 hover:bg-white/10 hover:text-white"
     }`;
 
   return (
-    <div className="min-h-dvh bg-white text-[#14181F] lg:grid lg:grid-cols-[216px_minmax(0,1fr)]">
-      <aside className="flex flex-col border-b border-[#E5E7EB] bg-[#F6F7F8] px-3 py-2 lg:sticky lg:top-0 lg:h-dvh lg:border-b-0 lg:border-r lg:py-4">
+    <div className="min-h-dvh bg-white text-ink lg:grid lg:grid-cols-[216px_minmax(0,1fr)]">
+      <aside className="flex flex-col bg-deep px-3 py-2 text-white lg:sticky lg:top-0 lg:h-dvh lg:py-4">
         <div className="flex items-center justify-between gap-2 px-1.5">
           <div className="flex items-center gap-2.5">
             <BrandMark className="size-7" />
             <div className="leading-tight">
-              <div className="text-sm font-semibold text-[#14181F]">Dellivery</div>
-              <div className="text-xs text-[#5A6577]">NDR rescue</div>
+              <div className="wide text-base font-semibold">Dellivery</div>
+              <div className="text-xs text-white/75">NDR rescue</div>
             </div>
           </div>
 
@@ -69,7 +69,7 @@ function OpsShell({
               aria-label="Sign out"
               disabled={signingOut}
               onClick={() => void handleLogout()}
-              className="inline-flex items-center gap-1 rounded-md border border-[#E5E7EB] bg-white px-2 py-1 text-xs font-medium text-[#5A6577] hover:text-[#14181F] disabled:opacity-50 lg:hidden"
+              className="inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-xs font-medium text-white/85 hover:bg-white/10 hover:text-white disabled:opacity-50 lg:hidden"
             >
               <LogOut className="size-3.5" />
               <span>Sign out</span>
@@ -99,8 +99,8 @@ function OpsShell({
           </NavLink>
         </nav>
 
-        <div className="mt-4 hidden border-t border-[#E5E7EB] pt-3 lg:block">
-          <div className="px-2.5 text-xs leading-relaxed text-[#5A6577]">
+        <div className="mt-4 hidden pt-3 lg:block">
+          <div className="px-2.5 text-xs leading-relaxed text-white/75">
             Chat text is masked before AI sees it. Call audio goes to Google.
           </div>
 
@@ -109,7 +109,7 @@ function OpsShell({
               type="button"
               disabled={signingOut}
               onClick={() => void handleLogout()}
-              className="mt-2.5 flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium text-[#5A6577] hover:bg-[#ECEEF0] hover:text-[#14181F] disabled:opacity-50"
+              className="mt-2.5 flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium text-white/85 hover:bg-white/10 hover:text-white disabled:opacity-50"
             >
               <LogOut className="size-3.5" />
               <span>{signingOut ? "Signing out…" : "Sign out"}</span>

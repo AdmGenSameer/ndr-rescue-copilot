@@ -14,15 +14,15 @@ interface ShipmentTimelineProps {
 }
 
 function eventDotColor(eventType: string): string {
-  if (["tms_write_succeeded", "outcome_confirmed"].includes(eventType)) return "bg-[#15803D]";
-  if (["tms_write_failed", "ops_write_unknown", "opt_out", "needs_attention"].includes(eventType)) return "bg-[#B91C1C]";
+  if (["tms_write_succeeded", "outcome_confirmed"].includes(eventType)) return "bg-good";
+  if (["tms_write_failed", "ops_write_unknown", "opt_out", "needs_attention"].includes(eventType)) return "bg-bad";
   if (eventType === "guard_triggered" || eventType === "voice_escalated") {
-    return "bg-[#B45309]";
+    return "bg-warn";
   }
   if (eventType === "human_takeover" || eventType === "human_release") {
-    return "bg-[#0F6E6E]";
+    return "bg-accent";
   }
-  return "bg-[#94A3B8]";
+  return "bg-ink-subtle";
 }
 
 function formatPayloadValue(value: unknown): string {
@@ -40,19 +40,19 @@ export function ShipmentTimeline({ awb, events }: ShipmentTimelineProps) {
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-white">
-      <div className="flex items-center justify-between border-b border-[#E5E7EB] px-4 py-3">
-        <span className="text-sm font-medium text-[#14181F]">Audit trail</span>
-        <span className="font-mono text-xs text-[#5F6B7C]">{awb}</span>
+    <div className="flex h-full min-h-0 flex-col bg-rail">
+      <div className="flex items-center justify-between px-4 pt-4 pb-1">
+        <span className="text-sm font-medium text-ink">Audit trail</span>
+        <span className="text-xs text-ink-muted">{awb}</span>
       </div>
 
       <div className="flex-1 overflow-y-auto overscroll-contain px-4 py-4">
         {events.length === 0 ? (
-          <div className="py-10 text-center text-xs text-[#5F6B7C]">
+          <div className="py-10 text-center text-xs text-ink-muted">
             No events recorded for this shipment.
           </div>
         ) : (
-          <ol className="relative min-w-0 space-y-4 border-l border-[#E5E7EB] pl-4">
+          <ol className="relative min-w-0 space-y-4 border-l border-rule-strong pl-4">
             {events.map((evt) => {
               const entries = evt.payload_masked
                 ? Object.entries(evt.payload_masked).filter(
@@ -64,26 +64,26 @@ export function ShipmentTimeline({ awb, events }: ShipmentTimelineProps) {
               return (
                 <li key={evt.id} className="relative min-w-0">
                   <span
-                    className={`absolute -left-[20px] top-1.5 size-2 rounded-full ring-2 ring-white ${eventDotColor(
+                    className={`absolute -left-[20px] top-1.5 size-2 rounded-full ring-2 ring-rail ${eventDotColor(
                       evt.event_type,
                     )}`}
                   />
 
                   <div className="flex min-w-0 items-baseline justify-between gap-2">
-                    <span className="min-w-0 text-[13px] font-medium text-[#14181F]">
+                    <span className="min-w-0 text-[13px] font-medium text-ink">
                       {formatLabel(EVENT_LABELS, evt.event_type)}
                     </span>
-                    <span className="shrink-0 text-xs text-[#5F6B7C]">
+                    <span className="shrink-0 text-xs text-ink-muted">
                       {formatLabel(ACTOR_LABELS, evt.actor)}
                     </span>
                   </div>
 
-                  <div className="mt-0.5 text-xs text-[#5F6B7C] tabular-nums">
+                  <div className="mt-0.5 text-xs text-ink-muted tabular-nums">
                     {formatTimestamp(evt.created_at)}
                   </div>
 
                   {entries.length > 0 && (
-                    <div className="mt-2 min-w-0 space-y-1 overflow-hidden rounded-md bg-[#F6F7F8] px-2.5 py-2">
+                    <div className="mt-2 min-w-0 space-y-1 overflow-hidden rounded-md bg-white px-2.5 py-2">
                       {!showJson ? (
                         <dl className="min-w-0 space-y-1.5 text-xs">
                           {entries.map(([key, value]) => (
@@ -91,17 +91,17 @@ export function ShipmentTimeline({ awb, events }: ShipmentTimelineProps) {
                               key={key}
                               className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-3"
                             >
-                              <dt className="whitespace-nowrap text-[#5F6B7C]">
+                              <dt className="whitespace-nowrap text-ink-muted">
                                 {key.replace(/_/g, " ")}
                               </dt>
-                              <dd className="min-w-0 break-all font-mono text-[#14181F]">
+                              <dd className="min-w-0 break-all font-mono text-ink">
                                 {formatPayloadValue(value)}
                               </dd>
                             </div>
                           ))}
                         </dl>
                       ) : (
-                        <pre className="max-w-full overflow-x-auto font-mono text-xs leading-relaxed text-[#14181F]">
+                        <pre className="max-w-full overflow-x-auto font-mono text-xs leading-relaxed text-ink">
                           {JSON.stringify(evt.payload_masked, null, 2)}
                         </pre>
                       )}
@@ -109,7 +109,7 @@ export function ShipmentTimeline({ awb, events }: ShipmentTimelineProps) {
                       <button
                         type="button"
                         onClick={() => toggleJson(evt.id)}
-                        className="mt-1 inline-flex items-center gap-0.5 text-xs font-medium text-[#5A6577] hover:text-[#14181F]"
+                        className="mt-1 inline-flex items-center gap-0.5 text-xs font-medium text-ink-muted hover:text-ink"
                       >
                         {showJson ? (
                           <ChevronDown className="size-3" />
