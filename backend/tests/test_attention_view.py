@@ -163,6 +163,16 @@ async def test_unknown_write_is_listed_until_settled_and_stays_in_its_tenant(des
     assert await desk.reasons() == {str(stopped.id): ["write_unknown"]}
 
 
+async def test_a_rejected_change_drops_off_after_stop(desk: _Desk) -> None:
+    """The desk can't take over an opted-out chat, so it could never clear the row."""
+    await desk.chat(
+        state="OPTED_OUT",
+        opted_out=True,
+        pending_action={"action": "ops_reconcile", "status": "failed_permanent"},
+    )
+    assert await desk.reasons() == {}
+
+
 @pytest.mark.parametrize("handled_by", ["human_release", "outcome_confirmed", "ops_write_reconciled"])
 async def test_a_flagged_event_clears_once_the_desk_has_dealt_with_it(
     desk: _Desk, handled_by: str

@@ -108,8 +108,11 @@ async def attention_conditions(
     return {
         "takeover": Conversation.state == ConversationState.HUMAN_TAKEOVER.value,
         "write_unknown": Conversation.shipment_id.in_([shipment.id for shipment in unknown]),
-        "write_rejected": func.coalesce(Conversation.pending_action["status"].astext, "")
-        == "failed_permanent",
+        # After a STOP the desk can't take the chat over, so it could never clear this.
+        "write_rejected": and_(
+            Conversation.opted_out.is_(False),
+            func.coalesce(Conversation.pending_action["status"].astext, "") == "failed_permanent",
+        ),
         "flagged": _is_flagged(),
         "silent": _is_silent(settings),
     }
