@@ -3,7 +3,7 @@
 > Structured per AAS `runbook-creation` SOP guidelines. All commands assume Docker Compose on a Linux host or Dokploy container shell. Examples use placeholder domains and credentials.
 
 **Owner:** Dellivery NDR Rescue maintainers
-**Last Reviewed:** 2026-12-25
+**Last Reviewed:** 2026-12-27
 **Version:** 1.0
 **Severity if unavailable:** SEV2 (manual Ops calling fallback remains available)
 
@@ -99,7 +99,7 @@ Skipped by default. It creates its own sandbox tenant and makes about 20 request
 
 ## 6. Escalation & Safety Checks
 
-- For suspected **wrong reschedules**: follow Section 6 of [discovery.md](discovery.md) using `GET /api/shipments/{awb}/timeline` and `idempotency_ledger`.
+- For suspected **wrong reschedules**: follow [Explaining a wrong reschedule](#explaining-a-wrong-reschedule) below.
 - For **suspected PII leaks**: rotate `DATA_ENCRYPTION_KEY` only with a re-encryption plan, check `scrub_pii` coverage, and verify `eval/run_eval.py` reports `option_a_pii_leaks == 0`.
 - For **eval regression verification** after prompt or model changes:
   ```bash
@@ -109,6 +109,15 @@ Skipped by default. It creates its own sandbox tenant and makes about 20 request
     --output ../eval/latest_report.json
   ```
 
+### Explaining a wrong reschedule
+
+Walk Ritu through four points, using the shipment's `timeline_events` and `idempotency_ledger`:
+
+1. **Root cause, evidence first:** `GET /api/shipments/{awb}/timeline` and the chat transcript (masked/raw toggle) show what the customer typed, what date and slot the agent proposed and whether the customer confirmed. The ledger row holds the `Idempotency-Key` and the payload sent to the TMS.
+2. **Blast radius:** query `idempotency_ledger` by `tms_key_hash` and time window to tell one ambiguous conversation from a parser or date bug affecting other AWBs.
+3. **Immediate fix:** take over the chat in the Ops Console, confirm the right slot with the customer, book it from the console and tell the customer once, with no promises.
+4. **Prevention:** name the guardrails already in place (two-turn confirmation, IST `today..+3` with no Sundays, pincode check, append-only audit log), then add the anonymized phrasing to the G1 suite before redeploying.
+
 ---
 
 ## 7. Change Log
@@ -116,3 +125,4 @@ Skipped by default. It creates its own sandbox tenant and makes about 20 request
 | Date | Author | Change |
 |---|---|---|
 | 2026-12-25 | Engineering | Initial runbook covering Dokploy deploy, Gemini Live voice (`v1beta` + multi-turn loop), demo isolation, TMS resilience, and rollback. |
+| 2026-12-27 | Engineering | Added the wrong-reschedule walkthrough (moved from the discovery note). |

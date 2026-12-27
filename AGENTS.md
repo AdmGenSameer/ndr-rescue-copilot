@@ -6,7 +6,7 @@ Read [the design spec](docs/superpowers/specs/2026-12-24-dellivery-ndr-rescue-de
 ## Project Summary & Stack
 
 - **Goal:** Recover failed COD deliveries across English, Hinglish, Hindi, and Tamil via WhatsApp-style chat and Gemini Live outbound voice, with resilient idempotent TMS write-backs and an Ops Console.
-- **Stack:** `FastAPI`, `PostgreSQL 16`, `SQLAlchemy 2.0` (async `asyncpg`), `Alembic`, `PydanticAI`, `React/Vite/Tailwind` (TypeScript), `Docker Compose` + Nginx.
+- **Stack:** `FastAPI`, `PostgreSQL 16`, `SQLAlchemy 2.0` (async `asyncpg`), `Alembic`, `PydanticAI`, `React/Vite/Tailwind` (TypeScript), `Docker Compose` (behind Traefik on Dokploy).
 - **Python runtime:** Python 3.12 via `uv` (`uv run --directory backend --python 3.12 ...`).
 
 ## Global Constraints (Non-Negotiable)
@@ -43,4 +43,4 @@ Gated **solely** by `ENABLE_EVAL_HOOKS=true` (must return `404` when `false`; no
 | **Task 9** | Gemini Live outbound voice bridge & PSTN adapter boundary | `gemini-api-dev`, `gemini-live-api-dev`, `ai-security-hardening` |
 | **Task 10** | G1 300-conversation eval harness & accuracy/cost report | `pydantic-ai`, `agent-evals`, `ai-prompt-regression-testing`, `agent-observability` |
 | **Task 11** | React + Vite + Tailwind Ops Console, WhatsApp chat, voice modal, config/eval UI | `dashboard-design` |
-| **Task 12** | Docker Compose stack, Nginx, M1 discovery note, live TMS smoke test | `docker-compose` |
+| **Task 12** | Docker Compose stack, M1 discovery note, live TMS smoke test | `docker-compose` |

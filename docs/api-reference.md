@@ -91,8 +91,10 @@ Returns customer-facing chat metadata and message history (no raw PII or ops-int
 | `GET` | `/api/conversations` | Filterable queue. Query params: `state`, `reason_code`, `language`, `brand`, `channel`, `q` (matches AWB case-insensitively), `include_eval`, `attention` (only chats that need a person), `limit`, `offset`. Each row lists its `attention_reasons`; `attention_total` counts them under the same filters. |
 | `GET` | `/api/conversations/{id}` | Full thread detail including masked/raw messages, shipment summary, `pending_action`, cost totals, and timeline events. |
 | `POST` | `/api/conversations/{id}/takeover` | Transitions active thread to `HUMAN_TAKEOVER` and disarms silence timers. Optional body: `{"actor": "ops"}`. |
-| `POST` | `/api/conversations/{id}/release` | Returns `HUMAN_TAKEOVER` thread back to AI (`AWAITING_REPLY`). |
+| `POST` | `/api/conversations/{id}/release` | Returns a `HUMAN_TAKEOVER` thread to the AI; a booked chat goes back to its booked state. `409` if opted out. |
 | `POST` | `/api/conversations/{id}/reply` | Sends a manual Ops reply (`{"text": "..."}`) and appends to thread/timeline. |
+| `POST` | `/api/conversations/{id}/writeback` | Manual TMS write during `HUMAN_TAKEOVER`: `action` (`reattempt`, `address_update`, `prepaid`, `rto`) with its fields (`date`, `slot`, `note`; `line1`, `landmark`, `city`, `pincode`; `reason`). Same brand, date and pincode rules as the agent. After a return, only a re-attempt with `override_return: true`. |
+| `POST` | `/api/conversations/{id}/retry-write` | Checks the TMS, then retries an unknown write with the same `Idempotency-Key` (optional `idempotency_key`). Needs `HUMAN_TAKEOVER`, except for a `STOP` opt-out. |
 | `POST` | `/api/conversations/{id}/voice-escalate` | Marks an eligible active thread as `VOICE_ESCALATED` for launching Gemini Live voice. |
 | `GET` | `/api/shipments/{awb}/timeline` | Tenant-scoped append-only event timeline for the shipment. |
 | `GET` | `/api/brands` | Lists all `brand_configs`. |
@@ -118,9 +120,8 @@ The URL the worker registers with the TMS when `TMS_WEBHOOK_PUBLIC_URL` is set. 
 ### `WS /ws/ops` *(Ops auth required via cookie or `Authorization` header)*
 Broadcasts real-time JSON events to connected Ops Console tabs:
 - `conversation_created`
-- `message_appended` / conversation state changes
+- `conversation_updated` (new messages and state changes; some carry an `action`, such as `takeover` or `release`)
 - `voice_call_started` / `voice_call_ended`
-- `human_takeover` / `human_release`
 
 ### `WS /ws/voice/{conversation_id}` *(Ops auth, or the customer's call pass)*
 `GET /api/chat/{id}` returns `call_waiting: true` while a call is ringing. `POST /api/chat/{id}/call-pass` (no login; `409` if no call is waiting) then sets a 60-second cookie that opens only this socket. One call per conversation at a time, at most `VOICE_MAX_CALL_SECONDS` long. Customers don't receive `tool` frames.

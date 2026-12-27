@@ -57,7 +57,7 @@ flowchart LR
 | **Agent & orchestrator** | [backend/app/agent/llm_agent.py](../backend/app/agent/llm_agent.py), [backend/app/services/orchestrator.py](../backend/app/services/orchestrator.py) | Model-agnostic PydanticAI agent, conversation state machine, two-turn confirmation, `STOP` opt-out, cost accounting. |
 | **API & WebSockets** | [backend/app/api/](../backend/app/api/) | Auth cookies/Bearer, Ops REST API, webhook ingest, UUID-scoped customer chat, `/api/eval/*`, `/ws/ops` hub. |
 | **Background worker** | [backend/app/worker.py](../backend/app/worker.py) | Open NDR polling, max 1 silence reminder, voice escalation; strictly skips `is_eval`, `opted_out`, `HUMAN_TAKEOVER`. |
-| **Voice bridge** | [backend/app/voice/gemini_live.py](../backend/app/voice/gemini_live.py), [telephony.py](../backend/app/voice/telephony.py) | Gemini Live 16 kHz / 24 kHz WebSocket bridge (`v1beta`/`v1alpha`), multi-turn `receive()` loop, server-side tool guards, PSTN adapter boundary. |
+| **Voice bridge** | [backend/app/voice/gemini_live.py](../backend/app/voice/gemini_live.py), [dialer.py](../backend/app/voice/dialer.py) | Gemini Live 16 kHz / 24 kHz WebSocket bridge (`v1beta`/`v1alpha`), multi-turn `receive()` loop, server-side tool guards, PSTN adapter boundary. |
 | **Eval harness** | [eval/run_eval.py](../eval/run_eval.py) | 300-row accuracy, safety, Option A zero-PII prompt leak, double-write, and INR cost report generator. |
 | **Frontend SPA** | [frontend/src/](../frontend/src/) | Ops Console (`/`), Brand Rules (`/brands`), Eval Report (`/eval`), Customer Chat & Sandbox Launcher (`/chat`, `/chat/:id`), Waybill Wing D brand mark & favicon suite. |
 
@@ -136,7 +136,7 @@ All tables are defined in [backend/app/models/schema.py](../backend/app/models/s
 ### ADR-002: Option A (Strict Zero-Address-to-LLM)
 - **Context:** COD buyers share street addresses, landmarks, and phone numbers in free-form chat across 4 languages.
 - **Decision:** Parse/mask addresses and PII locally in Python and interpolate final confirmations from local templates; never forward raw PII to any text LLM. Voice audio can't be masked before Gemini Live hears it; see section 6.
-- **Consequences:** Strongest privacy posture (`0` PII leaks verified on 187 inspected prompts in offline G1 dry-run); slightly stricter local parser coverage required for unusual Indian address phrasing.
+- **Consequences:** Strongest privacy posture (the published live G1 run found `0` PII leaks in 218 prompt checks; the earlier first run on 52 held-out cases found 3, shown separately on `/eval`); slightly stricter local parser coverage required for unusual Indian address phrasing.
 
 ### ADR-003: Idempotency Ledger with Post-Timeout Reconciliation
 - **Context:** The TMS sandbox enforces `30 req/min`, injects random `5xx` errors, and drops write responses that actually succeeded.
@@ -150,5 +150,5 @@ All tables are defined in [backend/app/models/schema.py](../backend/app/models/s
 
 ### ADR-005: Gemini Live Browser Bridge + PSTN Adapter Boundary
 - **Context:** Pilot requires outbound voice escalation for silent buyers without provisioning a live telecom carrier trunk.
-- **Decision:** Ship a browser WebSocket Gemini Live bridge (`v1beta` default via `VOICE_LIVE_API_VERSION`) backed by server-side tool execution and a clean `TelephonyAdapter` boundary in `backend/app/voice/telephony.py`.
+- **Decision:** Ship a browser WebSocket Gemini Live bridge (`v1beta` default via `VOICE_LIVE_API_VERSION`) backed by server-side tool execution and a clean `VoiceDialer` boundary (`PstnSipDialer` is the unimplemented PSTN side) in `backend/app/voice/dialer.py`.
 - **Consequences:** The customer answers in the browser on their chat page (`/chat/:id`), and ops can place a test call. No phone network is involved; real SIP/PSTN (e.g., Exotel/Twilio) swaps in later without changing agent prompts or safety logic.

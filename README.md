@@ -205,8 +205,8 @@ For a live smoke test against `https://d2fx6o52qv8n2b.cloudfront.net`:
 
 | Doc | Contents |
 |---|---|
-| [docs/discovery.md](docs/discovery.md) | M1 Discovery Note: users, baseline process, pilot & Week-1 metrics, scope/non-scope, risks, and ops-head walkthrough notes. |
+| [docs/discovery.md](docs/discovery.md) | M1 Discovery Note: users, baseline process, pilot & Week-1 metrics, scope/non-scope, and risks. |
 | [docs/architecture.md](docs/architecture.md) | System diagram, module map, conversation state machine, PostgreSQL schema, Option A security model, and ADRs. |
 | [docs/api-reference.md](docs/api-reference.md) | Complete REST API & WebSocket protocol reference, auth boundaries, and curl examples. |
-| [docs/runbook.md](docs/runbook.md) | Production health checks, log/migration verification, troubleshooting table, and rollback SOP. |
+| [docs/runbook.md](docs/runbook.md) | Production health checks, log/migration verification, troubleshooting table, rollback SOP, and how to explain a wrong reschedule. |
 | [docs/llms.txt](docs/llms.txt) | Compact AI/agent-readable index of documentation and core repository paths. |
