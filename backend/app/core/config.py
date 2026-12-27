@@ -33,6 +33,8 @@ class Settings(BaseSettings):
     LLM_THINKING: Literal["default", "minimal", "low", "medium", "high"] = "low"
     VOICE_LIVE_MODEL: str = ""
     VOICE_LIVE_API_VERSION: str = "v1beta"
+    # Longest call, which also caps its cost.
+    VOICE_MAX_CALL_SECONDS: int = 180
 
     LLM_INPUT_INR_PER_1M: float = 0.0
     LLM_OUTPUT_INR_PER_1M: float = 0.0

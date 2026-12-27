@@ -6,6 +6,7 @@ import hashlib
 import hmac
 import os
 import secrets
+import time
 from typing import Any
 from uuid import UUID
 
@@ -18,6 +19,9 @@ from app.tms.client import TmsClient
 
 OPS_COOKIE_NAME = "ops_session"
 _SESSION_COOKIE_DOMAIN_TAG = b"dellivery-ops-session-v1"
+CALL_PASS_COOKIE_NAME = "call_pass"
+CALL_PASS_SECONDS = 60
+_CALL_PASS_DOMAIN_TAG = "dellivery-call-pass-v1"
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -158,6 +162,47 @@ def verify_ws_ops_auth(websocket: WebSocket, settings: Settings) -> bool:
         cookie_value=websocket.cookies.get(OPS_COOKIE_NAME),
         settings=settings,
     )
+
+
+def _sign_call_pass(conversation_id: str, expires_at: int, settings: Settings) -> str:
+    message = f"{_CALL_PASS_DOMAIN_TAG}:{conversation_id}:{expires_at}"
+    return hmac.new(
+        settings.DATA_ENCRYPTION_KEY.encode("utf-8"), message.encode("utf-8"), hashlib.sha256
+    ).hexdigest()
+
+
+def set_call_pass(
+    request: Request, response: Response, conversation_id: UUID, settings: Settings
+) -> None:
+    """Let this browser join one conversation's call for a minute. It opens nothing else."""
+    if not settings.DATA_ENCRYPTION_KEY:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Server encryption key is not configured",
+        )
+    expires_at = int(time.time()) + CALL_PASS_SECONDS
+    # A cookie, not a query parameter: URLs end up in proxy logs.
+    response.set_cookie(
+        key=CALL_PASS_COOKIE_NAME,
+        value=f"{expires_at}.{_sign_call_pass(str(conversation_id), expires_at, settings)}",
+        max_age=CALL_PASS_SECONDS,
+        httponly=True,
+        samesite="strict",
+        secure=_is_cookie_secure(request),
+        path=f"/ws/voice/{conversation_id}",
+    )
+
+
+def verify_ws_call_pass(websocket: WebSocket, conversation_id: str, settings: Settings) -> bool:
+    """True if the browser holds an unexpired pass for exactly this conversation."""
+    expires_raw, _, signature = websocket.cookies.get(CALL_PASS_COOKIE_NAME, "").partition(".")
+    if not settings.DATA_ENCRYPTION_KEY or not expires_raw.isascii() or not expires_raw.isdigit():
+        return False
+    expires_at = int(expires_raw)
+    if expires_at < time.time():
+        return False
+    expected = _sign_call_pass(conversation_id, expires_at, settings)
+    return secrets.compare_digest(signature.encode("utf-8"), expected.encode("utf-8"))
 
 
 @router.post("/login")

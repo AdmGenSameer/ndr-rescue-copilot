@@ -118,6 +118,8 @@ async def test_voice_confirm_checks_rto_before_writing(
             f"ext-rto-{uuid4().hex[:8]}",
         )
 
+        executor.note_agent_speech()
+        executor.note_customer_turn("yes")
         res = await executor.confirm_and_write_tms()
         assert res["ok"] is False
         assert res["error"] == "shipment_already_rto_escalated_to_ops"
@@ -201,6 +203,8 @@ async def test_voice_confirm_preserves_second_pending_request_under_also(
             settings=_make_settings(),
             clock=lambda: fixed_now,
         )
+        executor.note_agent_speech()
+        executor.note_customer_turn("yes")
         res = await executor.confirm_and_write_tms()
         assert res["ok"] is True
         assert res["action"] == "reattempt"
@@ -218,7 +222,8 @@ async def test_voice_confirm_preserves_second_pending_request_under_also(
         # The yes was for the first request only: the second needs the customer to answer.
         early = await executor.confirm_and_write_tms()
         assert early == {"ok": False, "error": "ask_customer_and_wait_for_reply"}
-        executor.note_customer_turn()
+        executor.note_agent_speech()
+        executor.note_customer_turn("yes")
         second = await executor.confirm_and_write_tms()
         assert second["ok"] is True
         assert second["action"] == "address_update"

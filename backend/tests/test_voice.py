@@ -411,6 +411,8 @@ async def test_voice_tool_confirm_writes_tms_idempotently_and_logs_cost(
         assert conv.state == ConversationState.AWAITING_CONFIRMATION.value
 
         # Step 3: confirm and write TMS synchronously.
+        executor.note_agent_speech()
+        executor.note_customer_turn("yes")
         confirm_res = await executor.confirm_and_write_tms()
         assert confirm_res["ok"] is True
         assert confirm_res["action"] == "reattempt"
@@ -437,8 +439,8 @@ async def test_voice_tool_confirm_writes_tms_idempotently_and_logs_cost(
             settings=settings,
             elapsed_seconds=90.0,
             transcripts=[
-                ("customer", "Call me at +919876543210, deliver tomorrow morning."),
-                ("agent", "Confirmed for Friday morning."),
+                ("customer", "Call me at +919876543210, deliver tomorrow morning.", fixed_now),
+                ("agent", "Confirmed for Friday morning.", fixed_now + timedelta(seconds=5)),
             ],
             reason="hangup",
         )
@@ -682,11 +684,12 @@ async def test_voice_ws_live_bridge_streams_audio_tools_and_cost() -> None:
                 assert status_ready["status"] == "connected"
 
                 ws.send_bytes(b"\x00\x01" * 160)
+                in_tx = ws.receive_json()
+                assert in_tx == {"type": "transcript", "role": "customer", "text": "Check pin 411045"}
+                # What the customer said is checked for a STOP before the agent's audio plays.
                 audio_out = ws.receive_bytes()
                 assert audio_out == b"\x01\x02\x03\x04"
 
-                in_tx = ws.receive_json()
-                assert in_tx == {"type": "transcript", "role": "customer", "text": "Check pin 411045"}
                 out_tx = ws.receive_json()
                 assert out_tx == {"type": "transcript", "role": "agent", "text": "Checking pincode now."}
                 tool_ev = ws.receive_json()
@@ -796,8 +799,8 @@ async def test_voice_ws_text_frame_redacts_pii_before_sending_to_gemini_live() -
                 with pytest.raises(WebSocketDisconnect):
                     ws.receive_text()
 
-        assert len(sent_texts) == 1
-        sent = sent_texts[0]
+        assert len(sent_texts) == 2  # the greeting cue, then the customer's text
+        sent = sent_texts[1]
         assert "560038" in sent
         for secret in ("flat 302", "shanti apartments", "sbi atm", "9876543210"):
             assert secret not in sent.lower(), f"Unredacted PII leaked to Gemini Live: {secret!r}"
@@ -914,7 +917,7 @@ async def test_voice_execute_tool_call_rolls_back_on_db_error_and_persist_succee
             conversation=conv,
             settings=settings,
             elapsed_seconds=30.0,
-            transcripts=[("agent", "Call ended cleanly.")],
+            transcripts=[("agent", "Call ended cleanly.", datetime.now(UTC))],
             reason="error_recovered",
         )
     finally:

@@ -363,19 +363,21 @@ def _as_waiting(request: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in request.items() if key != "also"}
 
 
-def _carry_waiting_request(snap: _TurnSnapshot, outcome: _TurnOutcome) -> None:
-    """Keep the other thing the customer asked for when this turn opens a different request."""
-    new, old = outcome.pending_action, snap.pending_action
+def carry_waiting_request(new: dict[str, Any], old: Any) -> dict[str, Any]:
+    """Keep the other thing the customer asked for when a different request opens."""
     family = _family(new)
-    # After a write, the old request is done and the new one is what was waiting.
-    if family is None or not isinstance(old, dict) or outcome.set_resolved:
-        return
-    if new.get("also"):
-        return
+    if family is None or not isinstance(old, dict) or new.get("also"):
+        return new
     for request in (old, old.get("also")):
         if _family(request) not in (None, family):
-            outcome.pending_action = {**new, "also": _as_waiting(request)}
-            return
+            return {**new, "also": _as_waiting(request)}
+    return new
+
+
+def _carry_waiting_request(snap: _TurnSnapshot, outcome: _TurnOutcome) -> None:
+    # After a write, the old request is done and the new one is what was waiting.
+    if isinstance(outcome.pending_action, dict) and not outcome.set_resolved:
+        outcome.pending_action = carry_waiting_request(outcome.pending_action, snap.pending_action)
 
 
 def _add_said_time(

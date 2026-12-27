@@ -117,6 +117,7 @@ def create_app(
     application.state.llm_model_override = llm_model_override
     application.state.orchestrator = Orchestrator(effective_settings)
     application.state.ws_manager = ConnectionManager()
+    application.state.active_voice_calls = set()
     application.state.rate_limiter = PostgresRateLimiter(
         get_session_factory(),
         rpm=effective_settings.TMS_RATE_LIMIT_RPM,

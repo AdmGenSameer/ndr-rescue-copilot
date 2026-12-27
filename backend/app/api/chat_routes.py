@@ -4,7 +4,7 @@ import logging
 import secrets
 from typing import Any
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -16,11 +16,13 @@ from app.api.auth import (
     open_tms_client,
     parse_uuid_or_404,
     require_ops_auth,
+    set_call_pass,
 )
 from app.api.webhook_routes import ingest_shipment_from_ndr
+from app.core.config import Settings
 from app.core.crypto import decrypt_secret, hash_phone, hash_tms_key
 from app.core.db import get_db
-from app.models.schema import Conversation, Message, Shipment
+from app.models.schema import Conversation, ConversationState, Message, OptOut, Shipment
 from app.tms.client import TmsError
 from app.tms.schemas import TmsNdrEvent
 
@@ -165,9 +167,53 @@ async def spawn_demo_conversation(
     }
 
 
+async def _call_is_waiting(
+    session: AsyncSession, conv: Conversation, shipment: Shipment, settings: Settings
+) -> bool:
+    """True if the customer page should ring: we escalated to voice and may still call them."""
+    if (
+        conv.state != ConversationState.VOICE_ESCALATED.value
+        or conv.opted_out
+        or not settings.GEMINI_API_KEY.strip()
+        or not settings.VOICE_LIVE_MODEL.strip()
+    ):
+        return False
+    if not shipment.customer_phone_hash:
+        return True
+    blocked = await session.get(OptOut, (shipment.tms_key_hash, shipment.customer_phone_hash))
+    return blocked is None
+
+
+@router.post("/{conversation_id}/call-pass")
+async def issue_call_pass(
+    conversation_id: str,
+    request: Request,
+    response: Response,
+    session: AsyncSession = Depends(get_db),
+) -> dict[str, bool]:
+    """Let the customer answer a waiting call, without any ops credential."""
+    conv_uuid = parse_uuid_or_404(conversation_id, "Conversation")
+    conv = await session.get(Conversation, conv_uuid)
+    shipment = await session.get(Shipment, conv.shipment_id) if conv is not None else None
+    if conv is None or shipment is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Conversation not found",
+        )
+    settings = get_app_settings(request)
+    if not await _call_is_waiting(session, conv, shipment, settings):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="No call is waiting",
+        )
+    set_call_pass(request, response, conv.id, settings)
+    return {"ok": True}
+
+
 @router.get("/{conversation_id}")
 async def get_chat_conversation(
     conversation_id: str,
+    request: Request,
     session: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
     """Return safe customer-facing chat history and state for one UUID."""
@@ -202,6 +248,9 @@ async def get_chat_conversation(
         "state": conv.state,
         "language": conv.language,
         "opted_out": conv.opted_out,
+        "call_waiting": await _call_is_waiting(
+            session, conv, shipment, get_app_settings(request)
+        ),
         "messages": [
             {
                 "direction": m.direction,

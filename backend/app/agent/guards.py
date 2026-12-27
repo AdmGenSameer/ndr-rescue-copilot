@@ -133,7 +133,16 @@ _OPT_OUT_AMBIGUOUS_RE = re.compile(
     rf"stop\s+(?:calling|harassing|bothering|disturbing){_NOT_OTHER_PERSON}|stop\s+sending(?:\s+me)?(?=\W*$)|"
     rf"take\s+me\s+off|opt[\s\-]?out|(?:bhejna|भेजना)\s+(?:band|बंद)\s+{_KAR_CMD}|"
     rf"कॉल\s+(?:मत\s+(?:कर|की)|रोक){_HI}|"
-    rf"(?:அழைப்பு|கால்){_TA}\s+நிறுத்து{_TA}"
+    rf"(?:அழைப்பு|கால்){_TA}\s+நிறுத்து{_TA}|"
+    # Calls: only "again", or "me" with nothing after it. "Don't call now" is about the time.
+    r"(?:do\s+not|don'?t|never)\s+(?:ever\s+)?(?:call|phone|ring)\s+(?:me\s+|us\s+)?(?:again|any\s*more|ever)|"
+    r"(?:do\s+not|don'?t|never)\s+(?:ever\s+)?(?:call|phone|ring)\s+(?:me|us)(?=\W*$)|"
+    rf"(?:dobara|dubara|phir\s+se|aage\s+se|kabhi|दोबारा|फिर\s+से|आगे\s+से|कभी)\s+(?:mujhe\s+|मुझे\s+)?(?:call|phone|फोन|फ़ोन)\s+"
+    rf"(?:(?:mat|na)\s+kar\w*|(?:मत|ना|न)\s+कर{_HI})|"
+    rf"(?:mujhe|मुझे)\s+(?:call|phone|फोन|फ़ोन)\s+(?:(?:mat|na)\s+kar\w*|(?:मत|ना|न)\s+कर{_HI})(?=\W*$)|"
+    rf"(?:இனி{_TA}|மறுபடி{_TA}|திரும்ப{_TA})\s+(?:எனக்கு\s+)?(?:கால்|போன்|ஃபோன்)\s+(?:பண்ணாத|செய்யாத){_TA}|"
+    rf"எனக்கு\s+(?:இனி{_TA}\s+)?(?:கால்|போன்|ஃபோன்)\s+(?:பண்ணாத|செய்யாத){_TA}(?=\W*$)|"
+    r"ini(?:mel?|mey)?\s+(?:enakku\s+)?(?:call|phone)\s+pann?a+dh?(?:ee|i|e)nga"
     rf"){_WORD_END})"
 )
 

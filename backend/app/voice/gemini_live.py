@@ -3,7 +3,7 @@
 import asyncio
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 import json
 import logging
 import math
@@ -20,13 +20,19 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.address_parser import parse_address_locally, redact_for_llm
+from app.agent.claim_filter import output_claims_completed_action
+from app.agent.guards import GuardKind, check_pre_llm_guards
+from app.agent.language import detect_language
+from app.models.schema import Language
+from app.agent.templates import render_template
 from app.agent.validators import (
     IST,
+    MAX_REATTEMPT_DAYS,
     is_valid_pincode_format,
     resolve_reattempt_date,
     validate_slot,
 )
-from app.api.auth import get_app_settings, get_ws_manager, verify_ws_ops_auth
+from app.api.auth import get_app_settings, get_ws_manager, verify_ws_call_pass, verify_ws_ops_auth
 from app.core.config import Settings
 from app.core.crypto import decrypt_secret
 from app.core.db import get_db, get_session_factory
@@ -44,6 +50,7 @@ from app.models.schema import (
 )
 from app.services.brands import get_brand_config
 from app.services.cost import compute_cost_inr
+from app.services.orchestrator import carry_waiting_request
 from app.tms.client import TmsClient, TmsError
 from app.tms.writeback import (
     TmsWritePermanentError,
@@ -67,6 +74,7 @@ _INELIGIBLE_VOICE_STATES = frozenset(
     {
         ConversationState.OPTED_OUT.value,
         ConversationState.CLOSED_POLITE.value,
+        ConversationState.HUMAN_TAKEOVER.value,
         ConversationState.RESOLVED.value,
         ConversationState.RTO_CONFIRMED.value,
     }
@@ -79,6 +87,51 @@ _LANGUAGE_LABELS = {
     "hinglish": "Hinglish (Hindi in Roman script mixed with English)",
     "ta": "Tamil",
 }
+
+
+# Seconds without another word before a customer turn is checked, if the agent stays silent.
+_CUSTOMER_TURN_GAP_SECONDS = 1.5
+_MAX_CORRECTIONS = 2
+_CALL_NOTICE = {
+    "en": "I am an AI assistant. Google's AI processes the audio of this call, so please do not say your address or phone number.",
+    "hinglish": "Main ek AI assistant hoon. Is call ki awaaz Google ka AI process karta hai, isliye apna address ya phone number mat boliye.",
+    "hi": "मैं एक एआई असिस्टेंट हूँ। इस कॉल की आवाज़ गूगल का एआई प्रोसेस करता है, इसलिए अपना पता या फ़ोन नंबर मत बोलिए।",
+    "ta": "நான் ஒரு AI உதவியாளர். இந்த அழைப்பின் குரலை Google AI செயலாக்குகிறது, அதனால் உங்கள் முகவரி அல்லது ஃபோன் எண்ணைச் சொல்ல வேண்டாம்.",
+}
+_CORRECTION_CUE = (
+    "[System note, not the customer] You just said something was done, but nothing is booked yet. "
+    "Correct that in one short sentence, then ask your question again and wait for a clear yes."
+)
+_NOT_BOOKED_SAY = (
+    "Nothing is booked yet. Tell the customer it could not be confirmed on this call and that a "
+    "person from the delivery team will check and get back to them. Do not say it is booked."
+)
+_ANSWER_MISSING = {"ok": False, "error": "ask_customer_and_wait_for_reply"}
+
+
+class CallTurns:
+    """The call transcript, one entry per speaker turn.
+
+    The model sends speech in fragments; masking needs whole turns, or an address split across
+    two fragments gets through.
+    """
+
+    def __init__(self) -> None:
+        self.items: list[tuple[str, str, datetime]] = []
+
+    def add(self, role: str, fragment: str) -> None:
+        if self.items and self.items[-1][0] == role:
+            _, text, started = self.items[-1]
+            self.items[-1] = (role, (text + fragment)[:_MAX_TEXT_INPUT_CHARS], started)
+        elif len(self.items) < _MAX_TRANSCRIPT_ENTRIES:
+            self.items.append((role, fragment, datetime.now(UTC)))
+
+
+def _open_dates(now: datetime) -> list[str]:
+    """The days a re-attempt may be booked for, as "2026-12-28 (Monday)"."""
+    today = now.astimezone(IST).date()
+    days = (today + timedelta(days=offset) for offset in range(MAX_REATTEMPT_DAYS + 1))
+    return [f"{day.isoformat()} ({day.strftime('%A')})" for day in days if day.weekday() != 6]
 
 
 def _safe_metadata_text(value: str | None) -> str:
@@ -197,13 +250,24 @@ def build_masked_voice_system_instruction(
         "1. Privacy (Option A): Never ask the customer to read phone numbers, email addresses, or full street addresses aloud. "
         "For address updates, check only the 6-digit pincode using check_pincode and confirm the non-PII pincode before directing them to share full street details safely in chat if needed.\n"
         "2. No promises: Never promise discounts, refunds, waivers, or free delivery.\n"
-        "3. Re-attempt window: Only accept dates from today through +3 days in IST, and NEVER Sunday. If the customer asks for Sunday, politely offer the next valid non-Sunday date.\n"
+        f"3. Re-attempt window: only these dates are open: {', '.join(_open_dates(now))}. NEVER Sunday. If the customer asks for any other day, politely offer the nearest open one. Never pick a day or time the customer did not say; ask.\n"
         "4. Two-turn confirmation: First call propose_outcome with the chosen action, read back the non-PII summary clearly, and ask for explicit confirmation. "
         "Wait for the customer's clear yes before calling confirm_and_write_tms.\n"
+        "Until confirm_and_write_tms returns ok:true, the delivery is NOT booked: never say it is scheduled, booked, updated or done. "
+        "Ask 'Shall I book ...?' instead. If a tool returns ok:false, never claim success; follow its 'say' text if it has one.\n"
         "5. Opt-out: If the customer says STOP, do not call again, or withdraws consent, immediately call opt_out_customer, apologize briefly, and end the call.\n"
         "6. Only use actions listed in Allowed actions for this brand.\n"
     )
     return scrub_pii(instruction)
+
+
+def build_greeting_cue(language: str | None) -> str:
+    """Make the agent speak first, starting with who it is and where the audio goes."""
+    notice = _CALL_NOTICE.get((language or "en").strip().lower(), _CALL_NOTICE["en"])
+    return (
+        "[System note, not the customer] The customer just answered. Greet them for the brand, then "
+        f"say this in full: \"{notice}\" Then ask when they would like the delivery."
+    )
 
 
 def build_voice_tools() -> list[types.Tool]:
@@ -277,6 +341,10 @@ def build_voice_tools() -> list[types.Tool]:
             },
         ),
     ]
+    # Some Live models run tools in the background by default, and would then speak about a booking
+    # before the TMS has answered.
+    for declaration in declarations:
+        declaration.behavior = types.Behavior.BLOCKING
     return [types.Tool(function_declarations=declarations)]
 
 
@@ -346,11 +414,44 @@ class VoiceToolExecutor:
         self.settings = settings
         self.ws_manager = ws_manager
         self._clock = clock or (lambda: datetime.now(UTC))
-        self._needs_customer_reply = False
+        # What still has to happen before a write: the agent reads the request back, then the
+        # customer answers. None means the customer has answered.
+        self._waiting_for: str | None = "read_back"
+        self._wrote = False
+        self.claimed_early = False
 
-    def note_customer_turn(self) -> None:
-        """The customer spoke or typed, so a queued request may now be confirmed."""
-        self._needs_customer_reply = False
+    def note_agent_speech(self) -> None:
+        """The agent spoke, so what the customer says next answers it."""
+        if self._waiting_for == "read_back":
+            self._waiting_for = "customer"
+
+    def note_customer_turn(self, text: str) -> None:
+        """The customer answered. A no, or a yes that depends on a perk, isn't consent."""
+        if self._waiting_for == "read_back" or not text.strip():
+            return
+        guard = check_pre_llm_guards(text, self._language())
+        consent = guard is None or guard.kind == GuardKind.CONFIRM_YES
+        self._waiting_for = None if consent else "customer"
+
+    async def finish_customer_turn(self, text: str) -> bool:
+        """Opt out at once if the customer said STOP, whatever the model makes of it."""
+        guard = check_pre_llm_guards(text, self._language())
+        if guard is None or guard.kind != GuardKind.OPT_OUT:
+            return False
+        await self.session.refresh(self.conversation)
+        if not self.conversation.opted_out:
+            await self.opt_out_customer("customer_opt_out:voice_guard")
+        return True
+
+    def is_false_claim(self, agent_turn: str) -> bool:
+        """True if the agent said something is booked before any write went through."""
+        return not self._wrote and output_claims_completed_action(agent_turn)
+
+    def _language(self) -> Language:
+        try:
+            return Language(self.conversation.language)
+        except ValueError:
+            return Language.EN
 
     def _utcnow(self) -> datetime:
         now = self._clock()
@@ -461,6 +562,8 @@ class VoiceToolExecutor:
         note: str | None = None,
     ) -> dict[str, Any]:
         """Validate and stage a resolution in pending_action for two-turn confirmation."""
+        # The chat or the desk may have changed the conversation since the call started.
+        await self.session.refresh(self.conversation)
         if await self._is_opted_out():
             return {"ok": False, "error": "conversation_opted_out"}
         if self.conversation.state in _INELIGIBLE_VOICE_STATES:
@@ -481,7 +584,11 @@ class VoiceToolExecutor:
         if normalized_action == "reattempt":
             resolved_date, err = resolve_reattempt_date(day_offset, date, now_utc=self._utcnow())
             if err is not None or resolved_date is None:
-                return {"ok": False, "error": err or "invalid_date"}
+                return {
+                    "ok": False,
+                    "error": err or "invalid_date",
+                    "valid_dates": _open_dates(self._utcnow()),
+                }
             valid_slot = validate_slot(slot)
             if valid_slot is None:
                 return {"ok": False, "error": "invalid_slot:expected morning, afternoon, or evening"}
@@ -536,7 +643,9 @@ class VoiceToolExecutor:
                 "reason": scrub_pii(reason or "customer_requested"),
             }
 
+        pending = carry_waiting_request(pending, self.conversation.pending_action)
         masked_pending = _mask_pending_payload(pending)
+        self._waiting_for = "read_back"
         self.conversation.pending_action = pending
         self.conversation.state = ConversationState.AWAITING_CONFIRMATION.value
         self._append_event(
@@ -565,8 +674,25 @@ class VoiceToolExecutor:
         return {
             "ok": True,
             "awaiting_confirmation": True,
+            "booked": False,
             "pending": masked_pending,
+            "say": self._read_back(pending),
         }
+
+    def _read_back(self, pending: dict[str, Any]) -> str:
+        """The question to ask, without any address (nothing with one is read out on a call)."""
+        action = str(pending["action"])
+        if action == "address_update":
+            question = f"Shall I update the address to the one you sent in chat, pincode {pending['pincode']}?"
+        elif action == "reattempt":
+            question = render_template(
+                "confirm_reattempt", self._language(), date=pending["date"], slot=pending["slot"]
+            )
+        else:
+            question = render_template(
+                f"confirm_{action}", self._language(), awb=self.shipment.awb
+            )
+        return f"Not booked yet. Ask this in the customer's language, then wait: {question}"
 
     async def _is_being_returned(self) -> bool:
         """Ask the TMS whether this shipment is already in RTO_CONFIRMED."""
@@ -585,6 +711,7 @@ class VoiceToolExecutor:
 
     async def confirm_and_write_tms(self) -> dict[str, Any]:
         """Synchronously commit the staged pending_action to TMS using Idempotency-Key."""
+        await self.session.refresh(self.conversation)
         if await self._is_opted_out():
             return {"ok": False, "error": "conversation_opted_out"}
 
@@ -595,8 +722,8 @@ class VoiceToolExecutor:
             or pending.get("action") not in _CONFIRMABLE_ACTIONS
         ):
             return {"ok": False, "error": "no_pending_confirmation"}
-        if self._needs_customer_reply:
-            return {"ok": False, "error": "ask_customer_and_wait_for_reply"}
+        if self._waiting_for is not None:
+            return dict(_ANSWER_MISSING)
 
         action = str(pending["action"]).strip().lower()
         allowed = [str(a).strip().lower() for a in (self.brand.allowed_actions or [])]
@@ -609,7 +736,11 @@ class VoiceToolExecutor:
             )
             valid_slot = validate_slot(str(pending.get("slot") or ""))
             if err is not None or resolved_date is None or valid_slot is None:
-                return {"ok": False, "error": err or "invalid_slot"}
+                return {
+                    "ok": False,
+                    "error": err or "invalid_slot",
+                    "valid_dates": _open_dates(self._utcnow()),
+                }
         elif action == "address_update":
             if not is_valid_pincode_format(str(pending.get("pincode") or "")):
                 return {"ok": False, "error": "invalid_pincode:must_be_6_digits"}
@@ -643,6 +774,7 @@ class VoiceToolExecutor:
             return {
                 "ok": False,
                 "error": "shipment_already_rto_escalated_to_ops",
+                "say": _NOT_BOOKED_SAY,
                 "action": action,
                 "status": ConversationState.HUMAN_TAKEOVER.value,
             }
@@ -668,17 +800,23 @@ class VoiceToolExecutor:
                 type(exc).__name__,
                 exc.status_code,
             )
+            unknown = isinstance(exc, TmsWriteUnknownOutcomeError)
+            await self._hand_failed_write_to_desk(action_name, exc.idempotency_key, unknown=unknown)
             return {
                 "ok": False,
-                "error": (
-                    "tms_write_unknown_outcome"
-                    if isinstance(exc, TmsWriteUnknownOutcomeError)
-                    else "tms_write_permanent_error"
-                ),
+                "error": "tms_write_unknown_outcome" if unknown else "tms_write_permanent_error",
+                "say": _NOT_BOOKED_SAY,
                 "action": action_name,
             }
 
+        self._wrote = True
         now = self._utcnow()
+        # A STOP or a takeover that arrived during the write stands; the booking is still recorded.
+        await self.session.refresh(self.conversation, with_for_update=True)
+        overtaken = self.conversation.opted_out or self.conversation.state in (
+            ConversationState.HUMAN_TAKEOVER.value,
+            ConversationState.OPTED_OUT.value,
+        )
         target_state = (
             ConversationState.RTO_CONFIRMED.value
             if action_name == "rto"
@@ -690,7 +828,9 @@ class VoiceToolExecutor:
         self.conversation.next_voice_at = None
 
         masked_next: dict[str, Any] | None = None
-        if waiting is not None:
+        if overtaken:
+            pass
+        elif waiting is not None:
             waiting_action = str(waiting.get("action") or "").strip().lower()
             next_confirmable = False
             if waiting_action in _CONFIRMABLE_ACTIONS:
@@ -708,7 +848,7 @@ class VoiceToolExecutor:
                 else:
                     next_confirmable = True
             self.conversation.pending_action = waiting
-            self._needs_customer_reply = True
+            self._waiting_for = "read_back"
             self.conversation.state = (
                 ConversationState.AWAITING_CONFIRMATION.value
                 if next_confirmable
@@ -768,8 +908,43 @@ class VoiceToolExecutor:
             )
         return response
 
+    async def _hand_failed_write_to_desk(self, action: str, key: str, *, unknown: bool) -> None:
+        """Leave the same trail as the chat, so the desk can check or retry the write."""
+        await self.session.refresh(self.conversation, with_for_update=True)
+        if not self.conversation.opted_out:
+            self.conversation.state = ConversationState.HUMAN_TAKEOVER.value
+        self.conversation.pending_action = {
+            "action": "ops_reconcile",
+            "original_action": action,
+            "idempotency_key": key,
+            "status": "unknown_timeout" if unknown else "failed_permanent",
+        }
+        self.conversation.next_reminder_at = None
+        self.conversation.next_voice_at = None
+        self._append_event(
+            "guard_triggered",
+            {
+                "kind": "tms_write_reconcile_pending" if unknown else "tms_write_permanent_failure",
+                "action": action,
+                "idempotency_key": key,
+                "channel": "voice",
+            },
+        )
+        await self.session.commit()
+        await self._broadcast(
+            {
+                "event": "conversation_updated",
+                "conversation_id": str(self.conversation.id),
+                "awb": self.shipment.awb,
+                "state": self.conversation.state,
+                "final_action": self.conversation.final_action,
+                "opted_out": self.conversation.opted_out,
+            }
+        )
+
     async def opt_out_customer(self, reason: str = "customer_opt_out:voice") -> dict[str, Any]:
         """Execute tenant-scoped STOP opt-out immediately and cancel pending actions."""
+        await self.session.refresh(self.conversation)
         already_opted_out = bool(self.conversation.opted_out)
         safe_reason = scrub_pii(reason or "customer_opt_out:voice")[:255]
         encoded_awb = quote(self.shipment.awb, safe="")
@@ -792,10 +967,20 @@ class VoiceToolExecutor:
                     type(exc).__name__,
                     exc.status_code,
                 )
+                self._append_event(
+                    "tms_write_failed",
+                    {
+                        "action": "opt_out",
+                        "error_type": type(exc).__name__,
+                        "status_code": exc.status_code,
+                    },
+                )
 
         now = self._utcnow()
         self.conversation.opted_out = True
-        self.conversation.pending_action = None
+        # The desk still has to settle a write whose outcome is unknown.
+        if (self.conversation.pending_action or {}).get("action") != "ops_reconcile":
+            self.conversation.pending_action = None
         if self.conversation.final_action not in _CONFIRMABLE_ACTIONS:
             self.conversation.final_action = ActionType.OPT_OUT.value
         self.conversation.state = ConversationState.OPTED_OUT.value
@@ -885,7 +1070,33 @@ class VoiceToolExecutor:
                 name,
                 type(exc).__name__,
             )
-            return {"ok": False, "error": "tool_execution_error"}
+            failed: dict[str, Any] = {"ok": False, "error": "tool_execution_error"}
+            if name == "confirm_and_write_tms":
+                failed["say"] = _NOT_BOOKED_SAY
+                await self._flag_for_desk("voice_write_error")
+            return failed
+
+    async def _flag_for_desk(self, reason: str) -> None:
+        try:
+            self._append_event("needs_attention", {"reason": reason, "channel": "voice"})
+            await self.session.commit()
+        except Exception as exc:
+            logger.error(
+                "voice_flag_failed conv_id=%s error_type=%s",
+                self.conversation.id,
+                type(exc).__name__,
+            )
+
+    async def note_false_claim(self) -> None:
+        """Record that the agent called something booked when it wasn't."""
+        self.claimed_early = True
+        self._append_event("guard_triggered", {"kind": "false_booking_claim", "channel": "voice"})
+        await self.session.commit()
+
+    async def close(self) -> None:
+        """Leave the chat to the desk if the customer may wrongly think something is booked."""
+        if self.claimed_early and not self._wrote and not self.conversation.opted_out:
+            await self._flag_for_desk("voice_false_booking_claim")
 
 
 async def persist_voice_session_end(
@@ -895,7 +1106,7 @@ async def persist_voice_session_end(
     conversation: Conversation,
     settings: Settings,
     elapsed_seconds: float,
-    transcripts: list[tuple[str, str]],
+    transcripts: list[tuple[str, str, datetime]],
     reason: str = "ended",
     ws_manager: Any = None,
 ) -> None:
@@ -919,7 +1130,7 @@ async def persist_voice_session_end(
     )
 
     saved_count = 0
-    for role, raw_text in transcripts[:_MAX_TRANSCRIPT_ENTRIES]:
+    for role, raw_text, said_at in transcripts[:_MAX_TRANSCRIPT_ENTRIES]:
         masked_text = _mask_transcript_text(raw_text)
         if not masked_text:
             continue
@@ -932,6 +1143,7 @@ async def persist_voice_session_end(
                 body_raw=masked_text,
                 body_masked=masked_text,
                 metadata_json={"source": "gemini_live", "role": role},
+                created_at=said_at,
             )
         )
         saved_count += 1
@@ -1031,8 +1243,9 @@ async def _send_ws_json_safe(websocket: WebSocket, payload: dict[str, Any]) -> N
 async def ws_voice_endpoint(websocket: WebSocket, conversation_id: str) -> None:
     """Bidirectional WebSocket bridge (16 kHz PCM16 in / 24 kHz PCM16 out) to Gemini Live."""
     settings = get_app_settings(websocket)
-    # 1. Authenticate strictly BEFORE accepting the upgrade.
-    if not verify_ws_ops_auth(websocket, settings):
+    # 1. Authenticate strictly BEFORE accepting the upgrade: the customer's own call pass, or ops.
+    is_customer = verify_ws_call_pass(websocket, conversation_id, settings)
+    if not is_customer and not verify_ws_ops_auth(websocket, settings):
         await websocket.close(code=1008, reason="Unauthorized")
         return
 
@@ -1043,6 +1256,21 @@ async def ws_voice_endpoint(websocket: WebSocket, conversation_id: str) -> None:
         await websocket.close(code=1008, reason="Invalid conversation_id")
         return
 
+    # The API runs as one process, so a set in memory is enough to allow one call per chat.
+    active: set[UUID] = websocket.app.state.active_voice_calls
+    if conv_uuid in active:
+        await websocket.close(code=1008, reason="A call is already in progress")
+        return
+    active.add(conv_uuid)
+    try:
+        await _run_voice_call(websocket, conv_uuid, settings, is_customer=is_customer)
+    finally:
+        active.discard(conv_uuid)
+
+
+async def _run_voice_call(
+    websocket: WebSocket, conv_uuid: UUID, settings: Settings, *, is_customer: bool
+) -> None:
     ws_manager = get_ws_manager(websocket)
 
     async with _open_ws_db(websocket) as session:
@@ -1058,6 +1286,9 @@ async def ws_voice_endpoint(websocket: WebSocket, conversation_id: str) -> None:
         # 3. Block opted-out (flag or tenant opt_outs row) and closed conversations BEFORE accepting.
         if conv.opted_out or conv.state in _INELIGIBLE_VOICE_STATES:
             await websocket.close(code=1008, reason="Conversation ineligible for voice")
+            return
+        if is_customer and conv.state != ConversationState.VOICE_ESCALATED.value:
+            await websocket.close(code=1008, reason="No call is waiting")
             return
         if shipment.customer_phone_hash:
             opt_out_exists = (
@@ -1106,7 +1337,7 @@ async def ws_voice_endpoint(websocket: WebSocket, conversation_id: str) -> None:
         system_instruction = build_masked_voice_system_instruction(shipment, conv, brand)
         live_config = build_live_connect_config(system_instruction)
 
-        transcripts: list[tuple[str, str]] = []
+        turns = CallTurns()
         end_reason = "completed"
         started_monotonic = time.monotonic()
 
@@ -1133,6 +1364,7 @@ async def ws_voice_endpoint(websocket: WebSocket, conversation_id: str) -> None:
                         "model": model,
                         "sample_rate_in": INPUT_SAMPLE_RATE,
                         "sample_rate_out": OUTPUT_SAMPLE_RATE,
+                        "joined_by": "customer" if is_customer else "ops",
                     },
                 )
             )
@@ -1184,7 +1416,61 @@ async def ws_voice_endpoint(websocket: WebSocket, conversation_id: str) -> None:
                         },
                     )
 
+                    # Both directions and the timer below use one database session.
+                    db_lock = asyncio.Lock()
+                    stopped = asyncio.Event()
+                    heard = ""  # what the customer said since the last check
+                    spoken = ""  # what the agent said this turn
+                    last_heard = 0.0
+                    corrections = 0
+                    gap_timer: asyncio.Task[None] | None = None
+
+                    async def _check_customer_turn() -> bool:
+                        """Act on what the customer just said. True means they said STOP."""
+                        nonlocal heard
+                        async with db_lock:
+                            if stopped.is_set():
+                                return True
+                            text, heard = heard, ""
+                            if not text.strip():
+                                return False
+                            if await executor.finish_customer_turn(text):
+                                stopped.set()
+                                return True
+                            executor.note_customer_turn(text)
+                            return False
+
+                    async def _check_after_gap() -> None:
+                        while (quiet := time.monotonic() - last_heard) < _CUSTOMER_TURN_GAP_SECONDS:
+                            await asyncio.sleep(_CUSTOMER_TURN_GAP_SECONDS - quiet)
+                        try:
+                            await _check_customer_turn()
+                        except Exception as exc:
+                            logger.error(
+                                "voice_turn_check_failed conv_id=%s error_type=%s",
+                                conv.id,
+                                type(exc).__name__,
+                            )
+
+                    def _restart_gap_timer() -> None:
+                        nonlocal gap_timer, last_heard
+                        last_heard = time.monotonic()
+                        if gap_timer is None or gap_timer.done():
+                            gap_timer = asyncio.create_task(_check_after_gap())
+
+                    async def _finish_agent_turn() -> None:
+                        nonlocal spoken, corrections
+                        text, spoken = spoken, ""
+                        if not executor.is_false_claim(text):
+                            return
+                        async with db_lock:
+                            await executor.note_false_claim()
+                        if corrections < _MAX_CORRECTIONS:
+                            corrections += 1
+                            await live_session.send_realtime_input(text=_CORRECTION_CUE)
+
                     async def _upstream() -> str:
+                        nonlocal heard
                         while True:
                             message = await websocket.receive()
                             msg_type = message.get("type")
@@ -1192,9 +1478,7 @@ async def ws_voice_endpoint(websocket: WebSocket, conversation_id: str) -> None:
                                 return "client_disconnect"
                             raw_bytes = message.get("bytes")
                             if raw_bytes is not None:
-                                if len(raw_bytes) > _MAX_AUDIO_CHUNK_BYTES:
-                                    continue
-                                if raw_bytes:
+                                if raw_bytes and len(raw_bytes) <= _MAX_AUDIO_CHUNK_BYTES:
                                     await live_session.send_realtime_input(
                                         audio=types.Blob(data=raw_bytes, mime_type=INPUT_AUDIO_MIME)
                                     )
@@ -1217,83 +1501,97 @@ async def ws_voice_endpoint(websocket: WebSocket, conversation_id: str) -> None:
                                 return "hangup"
                             if frame_type == "text":
                                 text_val = str(frame.get("text") or "").strip()[:_MAX_TEXT_INPUT_CHARS]
-                                if text_val:
-                                    safe_text = _mask_transcript_text(text_val)
-                                    if safe_text:
-                                        if len(transcripts) < _MAX_TRANSCRIPT_ENTRIES:
-                                            transcripts.append(("customer", safe_text))
-                                        executor.note_customer_turn()
-                                        await live_session.send_realtime_input(text=safe_text)
+                                safe_text = _mask_transcript_text(text_val) if text_val else ""
+                                if safe_text:
+                                    turns.add("customer", f"{safe_text} ")
+                                    heard += f" {text_val}"
+                                    if await _check_customer_turn():
+                                        return "opt_out"
+                                    await live_session.send_realtime_input(text=safe_text)
 
                     async def _downstream() -> str:
                         # google-genai AsyncSession.receive() yields one turn and breaks at
                         # turn_complete=True; loop until the upstream stream yields nothing.
+                        nonlocal heard, spoken
                         while True:
                             saw_any = False
                             async for response in live_session.receive():
                                 saw_any = True
                                 content = getattr(response, "server_content", None)
                                 if content is not None:
+                                    in_tx = getattr(content, "input_transcription", None)
+                                    if in_tx is not None and getattr(in_tx, "text", None):
+                                        turns.add("customer", in_tx.text)
+                                        heard += in_tx.text
+                                        _restart_gap_timer()
+                                        safe_in = _mask_transcript_text(in_tx.text)
+                                        if safe_in:
+                                            await _send_ws_json_safe(
+                                                websocket,
+                                                {"type": "transcript", "role": "customer", "text": safe_in},
+                                            )
                                     model_turn = getattr(content, "model_turn", None)
+                                    out_tx = getattr(content, "output_transcription", None)
+                                    agent_text = getattr(out_tx, "text", None) if out_tx else None
+                                    if agent_text or model_turn is not None:
+                                        # The agent is answering, so the customer's turn is over.
+                                        if await _check_customer_turn():
+                                            return "opt_out"
                                     if model_turn is not None and getattr(model_turn, "parts", None):
                                         for part in model_turn.parts:
                                             inline_data = getattr(part, "inline_data", None)
                                             if inline_data is not None and getattr(inline_data, "data", None):
                                                 await websocket.send_bytes(inline_data.data)
-                                    in_tx = getattr(content, "input_transcription", None)
-                                    if in_tx is not None and getattr(in_tx, "text", None):
-                                        safe_in = _mask_transcript_text(in_tx.text)
-                                        if safe_in:
-                                            executor.note_customer_turn()
-                                            if len(transcripts) < _MAX_TRANSCRIPT_ENTRIES:
-                                                transcripts.append(("customer", in_tx.text))
-                                            await _send_ws_json_safe(
-                                                websocket,
-                                                {"type": "transcript", "role": "customer", "text": safe_in},
-                                            )
-                                    out_tx = getattr(content, "output_transcription", None)
-                                    if out_tx is not None and getattr(out_tx, "text", None):
-                                        safe_out = _mask_transcript_text(out_tx.text)
+                                    if agent_text:
+                                        turns.add("agent", agent_text)
+                                        spoken += agent_text
+                                        executor.note_agent_speech()
+                                        safe_out = _mask_transcript_text(agent_text)
                                         if safe_out:
-                                            if len(transcripts) < _MAX_TRANSCRIPT_ENTRIES:
-                                                transcripts.append(("agent", out_tx.text))
                                             await _send_ws_json_safe(
                                                 websocket,
                                                 {"type": "transcript", "role": "agent", "text": safe_out},
                                             )
-                                    if getattr(content, "interrupted", None) is True:
+                                    interrupted = getattr(content, "interrupted", None) is True
+                                    if interrupted:
                                         await _send_ws_json_safe(
                                             websocket,
                                             {"type": "status", "status": "interrupted"},
                                         )
+                                    if interrupted or getattr(content, "turn_complete", None) is True:
+                                        await _finish_agent_turn()
 
                                 tool_call = getattr(response, "tool_call", None)
                                 if tool_call is not None and getattr(tool_call, "function_calls", None):
+                                    if await _check_customer_turn():
+                                        return "opt_out"
                                     fn_responses: list[types.FunctionResponse] = []
                                     should_close_opt_out = False
                                     for fc in tool_call.function_calls:
                                         fc_name = str(getattr(fc, "name", "") or "")
-                                        fc_id = getattr(fc, "id", None)
-                                        fc_args = getattr(fc, "args", None)
-                                        res = await executor.execute_tool_call(fc_name, fc_args)
-                                        await _send_ws_json_safe(
-                                            websocket,
-                                            {"type": "tool", "name": fc_name, "result": res},
-                                        )
+                                        async with db_lock:
+                                            res = await executor.execute_tool_call(
+                                                fc_name, getattr(fc, "args", None)
+                                            )
+                                        if not is_customer:
+                                            await _send_ws_json_safe(
+                                                websocket,
+                                                {"type": "tool", "name": fc_name, "result": res},
+                                            )
                                         fn_responses.append(
                                             types.FunctionResponse(
-                                                id=fc_id,
+                                                id=getattr(fc, "id", None),
                                                 name=fc_name,
                                                 response=res,
                                             )
                                         )
                                         if fc_name == "opt_out_customer" and res.get("ok"):
                                             should_close_opt_out = True
+                                    if should_close_opt_out:
+                                        return "opt_out"
                                     await live_session.send_tool_response(
                                         function_responses=fn_responses
                                     )
-                                    if should_close_opt_out:
-                                        return "opt_out"
 
                                 if getattr(response, "go_away", None) is not None:
                                     await _send_ws_json_safe(
@@ -1304,17 +1602,29 @@ async def ws_voice_endpoint(websocket: WebSocket, conversation_id: str) -> None:
                             if not saw_any:
                                 return "upstream_closed"
 
-                    up_task = asyncio.create_task(_upstream())
-                    down_task = asyncio.create_task(_downstream())
+                    async def _until_stop() -> str:
+                        await stopped.wait()
+                        return "opt_out"
+
+                    await live_session.send_realtime_input(text=build_greeting_cue(conv.language))
+                    tasks = {
+                        asyncio.create_task(_upstream()),
+                        asyncio.create_task(_downstream()),
+                        asyncio.create_task(_until_stop()),
+                    }
                     try:
-                        done, pending = await asyncio.wait(
-                            {up_task, down_task},
+                        done, _ = await asyncio.wait(
+                            tasks,
+                            timeout=settings.VOICE_MAX_CALL_SECONDS,
                             return_when=asyncio.FIRST_COMPLETED,
                         )
-                        for task in pending:
-                            task.cancel()
-                        if pending:
-                            await asyncio.gather(*pending, return_exceptions=True)
+                        # A write that has begun must finish, or its outcome is lost.
+                        async with db_lock:
+                            for task in tasks:
+                                task.cancel()
+                        await asyncio.gather(*tasks, return_exceptions=True)
+                        if not done:
+                            end_reason = "time_limit"
                         for task in done:
                             exc = task.exception()
                             if exc is None:
@@ -1324,9 +1634,22 @@ async def ws_voice_endpoint(websocket: WebSocket, conversation_id: str) -> None:
                             else:
                                 raise exc
                     finally:
-                        for task in (up_task, down_task):
-                            if not task.done():
-                                task.cancel()
+                        for task in tasks:
+                            task.cancel()
+                        # The last words may still be unchecked, for example a STOP and a hang-up.
+                        if gap_timer is not None:
+                            async with db_lock:  # it may be writing an opt-out
+                                gap_timer.cancel()
+                            await asyncio.gather(gap_timer, return_exceptions=True)
+                        if await _check_customer_turn():
+                            end_reason = "opt_out"
+                        if executor.is_false_claim(spoken):
+                            await executor.note_false_claim()
+                        await executor.close()
+                    if end_reason in ("opt_out", "time_limit"):
+                        await _send_ws_json_safe(
+                            websocket, {"type": "status", "status": end_reason}
+                        )
             except WebSocketDisconnect:
                 end_reason = "client_disconnect"
             except Exception as exc:
@@ -1348,7 +1671,9 @@ async def ws_voice_endpoint(websocket: WebSocket, conversation_id: str) -> None:
                     {
                         "type": "error",
                         "code": "voice_session_error",
-                        "message": user_message,
+                        "message": "The call dropped. Please continue in the chat."
+                        if is_customer
+                        else user_message,
                     },
                 )
             finally:
@@ -1369,7 +1694,7 @@ async def ws_voice_endpoint(websocket: WebSocket, conversation_id: str) -> None:
                         conversation=conv,
                         settings=settings,
                         elapsed_seconds=elapsed,
-                        transcripts=transcripts,
+                        transcripts=turns.items,
                         reason=end_reason,
                         ws_manager=ws_manager,
                     )
