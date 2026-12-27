@@ -56,3 +56,23 @@ jobs:
       - run: npm ci
       - run: npx tsc --noEmit
       - run: npm run build
+
+  deploy:
+    # Only a push to main that passed both jobs above is rolled out.
+    needs: [backend, frontend]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: dokploy-deploy
+      cancel-in-progress: false
+    steps:
+      - name: Trigger Dokploy deployment
+        env:
+          DOKPLOY_COMPOSE_WEBHOOK: ${{ secrets.DOKPLOY_COMPOSE_WEBHOOK }}
+        run: |
+          if [ -z "$DOKPLOY_COMPOSE_WEBHOOK" ]; then
+            echo "DOKPLOY_COMPOSE_WEBHOOK repository secret is not configured." >&2
+            exit 1
+          fi
+          curl --fail --silent --show-error --output /dev/null --request POST "$DOKPLOY_COMPOSE_WEBHOOK"

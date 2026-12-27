@@ -86,6 +86,8 @@ Internet (HTTPS / WSS)
 
 ## Deploying on Dokploy (Recommended Production Path)
 
+A push to `main` is deployed by the `deploy` job in `.github/workflows/ci.yml`, and only after the backend and frontend jobs pass.
+
 Dokploy already manages **Traefik**, automatic **Let's Encrypt HTTPS**, and **WebSocket** upgrades — no Nginx container or custom TLS config is needed.
 
 1. **Create a Compose Service** in Dokploy and point it to this Git repository and branch, with Compose Path set to `docker-compose.yml`.
