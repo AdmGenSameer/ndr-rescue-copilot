@@ -197,6 +197,15 @@ async def test_a_flagged_event_clears_once_the_desk_has_dealt_with_it(
     assert await desk.reasons() == {str(failed.id): ["flagged"]}
 
 
+async def test_a_flag_clears_when_the_customer_books_without_help(desk: _Desk) -> None:
+    conv = await desk.chat(state="RESOLVED", final_action="reattempt", resolved_at=_LONG_AGO)
+    await desk.event(conv, "needs_attention", kind="llm_failure")
+    await desk.event(conv, "tms_write_succeeded", action="opt_out")
+    assert await desk.reasons() == {str(conv.id): ["flagged"]}
+    await desk.event(conv, "tms_write_succeeded", action="reattempt")
+    assert await desk.reasons() == {}
+
+
 async def test_pages_never_repeat_or_drop_rows_with_the_same_timestamp(desk: _Desk) -> None:
     for _ in range(7):
         await desk.chat(state="HUMAN_TAKEOVER", created_at=_LONG_AGO, updated_at=_LONG_AGO)

@@ -72,7 +72,14 @@ def _is_flagged() -> ColumnElement[bool]:
         select(handled.id)
         .where(
             handled.conversation_id == TimelineEvent.conversation_id,
-            handled.event_type.in_(_HANDLED_EVENTS),
+            or_(
+                handled.event_type.in_(_HANDLED_EVENTS),
+                # The customer sorted it out in the chat. A STOP settles nothing.
+                and_(
+                    handled.event_type == "tms_write_succeeded",
+                    handled.payload_masked["action"].astext.in_(_WRITTEN_ACTIONS),
+                ),
+            ),
             handled.created_at >= TimelineEvent.created_at,
         )
         .exists()
