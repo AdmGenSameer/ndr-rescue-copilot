@@ -66,6 +66,14 @@ export const STATE_LABELS: Record<string, string> = {
   CLOSED_POLITE: "Closed politely",
 };
 
+export const ATTENTION_LABELS: Record<string, string> = {
+  takeover: "With the desk",
+  write_unknown: "TMS write not confirmed",
+  write_rejected: "TMS rejected a change",
+  flagged: "Flagged by the agent",
+  silent: "Customer silent",
+};
+
 export const CHANNEL_LABELS: Record<string, string> = {
   whatsapp_web: "WhatsApp chat",
   voice: "Voice call",

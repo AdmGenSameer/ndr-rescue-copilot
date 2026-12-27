@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowLeft, RefreshCw } from "lucide-react";
 import { ChatThread } from "../components/ChatThread";
 import { ConversationList } from "../components/ConversationList";
@@ -25,10 +25,12 @@ import type {
   ActionResult,
   BrandConfig,
   ConversationDetail,
-  ConversationSummary,
+  ConversationListItem,
   MetricsResponse,
 } from "../lib/types";
 import { useOpsSocket } from "../lib/useOpsSocket";
+
+const REFRESH_MS = 10_000;
 
 interface OpsConsoleProps {
   onAuthChanged?: (authenticated: boolean) => void;
@@ -44,14 +46,24 @@ export function OpsConsole({ onAuthChanged }: OpsConsoleProps) {
 
   const [metrics, setMetrics] = useState<MetricsResponse | null>(null);
   const [brands, setBrands] = useState<BrandConfig[]>([]);
-  const [conversations, setConversations] = useState<ConversationSummary[]>([]);
+  const [conversations, setConversations] = useState<ConversationListItem[]>([]);
   const [total, setTotal] = useState(0);
+  const [attentionTotal, setAttentionTotal] = useState(0);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   // A slow answer about one shipment must not show up under another one.
   const selectedIdRef = useRef<string | null>(null);
   selectedIdRef.current = selectedId;
   const [detail, setDetail] = useState<ConversationDetail | null>(null);
   const [compactAuditOpen, setCompactAuditOpen] = useState(false);
+  // Narrow screens show the queue or the chat, not both. Only a tap opens the chat there,
+  // because the first row is selected by itself on load.
+  const [mobileChatOpen, setMobileChatOpen] = useState(false);
+  const chatPaneRef = useRef<HTMLDivElement>(null);
+  const queueScrollRef = useRef(0);
+  // Only the newest request may update the screen; an older, slower one would undo it.
+  const listSeqRef = useRef(0);
+  const detailSeqRef = useRef(0);
+  const refreshingRef = useRef(false);
 
   const [loadingList, setLoadingList] = useState(true);
   const [loadingDetail, setLoadingDetail] = useState(false);
@@ -59,57 +71,83 @@ export function OpsConsole({ onAuthChanged }: OpsConsoleProps) {
   const [actionError, setActionError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [voiceModalOpen, setVoiceModalOpen] = useState(false);
+  const actionPendingRef = useRef(false);
+  actionPendingRef.current = actionPending;
 
   const handleUnauthorized = useCallback(() => {
     setAuthRequired(true);
     onAuthChanged?.(false);
   }, [onAuthChanged]);
 
-  const loadDashboard = useCallback(async () => {
-    setLoadingList(true);
-    setLoadError(null);
+  const loadQueue = useCallback(async () => {
+    const seq = ++listSeqRef.current;
     try {
-      const [metricsData, convData, brandData] = await Promise.all([
+      const [metricsData, convData] = await Promise.all([
         getMetrics(includeEval),
         listConversations({ ...filters, include_eval: includeEval }),
-        listBrands(),
       ]);
+      if (seq !== listSeqRef.current) return;
+      setLoadError(null);
       setAuthRequired(false);
       onAuthChanged?.(true);
       setMetrics(metricsData);
-      setConversations(convData.items);
       setTotal(convData.total);
-      setBrands(brandData);
+      setAttentionTotal(convData.attention_total);
+
+      const limit = filters.limit ?? convData.limit;
+      if (convData.items.length === 0 && convData.offset > 0) {
+        // The page emptied while it was open, so go to the last one that has rows.
+        const lastPage = Math.max(0, Math.ceil(convData.total / limit) - 1);
+        setFilters((prev) => ({ ...prev, offset: lastPage * limit }));
+        return;
+      }
+      setConversations(convData.items);
 
       // Stay on the open chat even if it left the list, or a refresh would drop a half-filled form.
       setSelectedId((prev) => prev ?? convData.items[0]?.id ?? null);
     } catch (err) {
       if (err instanceof UnauthorizedError) {
         handleUnauthorized();
-      } else {
+      } else if (seq === listSeqRef.current) {
         setLoadError(err instanceof Error ? err.message : "Failed to load operations data.");
       }
     } finally {
-      setLoadingList(false);
+      if (seq === listSeqRef.current) setLoadingList(false);
     }
   }, [filters, handleUnauthorized, includeEval, onAuthChanged]);
 
+  const loadBrands = useCallback(async () => {
+    try {
+      setBrands(await listBrands());
+    } catch (err) {
+      if (err instanceof UnauthorizedError) handleUnauthorized();
+      else setLoadError(err instanceof Error ? err.message : "Failed to load brands.");
+    }
+  }, [handleUnauthorized]);
+
+  const loadDashboard = useCallback(async () => {
+    setLoadingList(true);
+    await Promise.all([loadQueue(), loadBrands()]);
+  }, [loadBrands, loadQueue]);
+
   const loadDetail = useCallback(
     async (convId: string) => {
+      if (selectedIdRef.current !== convId) return;
+      const seq = ++detailSeqRef.current;
       setLoadingDetail(true);
       try {
         const data = await getConversationDetail(convId);
-        if (selectedIdRef.current === convId) setDetail(data);
+        if (seq === detailSeqRef.current && selectedIdRef.current === convId) setDetail(data);
       } catch (err) {
         if (err instanceof UnauthorizedError) {
           handleUnauthorized();
-        } else {
+        } else if (seq === detailSeqRef.current) {
           setLoadError(
             err instanceof Error ? err.message : "Failed to load conversation detail.",
           );
         }
       } finally {
-        setLoadingDetail(false);
+        if (seq === detailSeqRef.current) setLoadingDetail(false);
       }
     },
     [handleUnauthorized],
@@ -131,23 +169,58 @@ export function OpsConsole({ onAuthChanged }: OpsConsoleProps) {
     }
   }, [authRequired, selectedId, loadDetail]);
 
+  // The worker runs in another process and can't push its changes, so look for them.
+  useEffect(() => {
+    if (authRequired) return;
+    const refresh = async () => {
+      if (
+        document.visibilityState !== "visible" ||
+        actionPendingRef.current ||
+        refreshingRef.current
+      ) {
+        return;
+      }
+      refreshingRef.current = true;
+      try {
+        const openId = selectedIdRef.current;
+        await Promise.all([loadQueue(), openId ? loadDetail(openId) : null]);
+      } finally {
+        refreshingRef.current = false;
+      }
+    };
+    const onVisible = () => void refresh();
+    const timer = window.setInterval(() => void refresh(), REFRESH_MS);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [authRequired, loadDetail, loadQueue]);
+
+  // Below the lg breakpoint the page itself scrolls, so a swapped pane keeps the old position.
+  useLayoutEffect(() => {
+    if (window.matchMedia("(min-width: 1024px)").matches) return;
+    if (mobileChatOpen) chatPaneRef.current?.scrollIntoView();
+    else window.scrollTo({ top: queueScrollRef.current });
+  }, [mobileChatOpen]);
+
   const wsStatus = useOpsSocket({
     enabled: !authRequired,
     onUnauthorized: handleUnauthorized,
     onEvent: useCallback(
       (evt) => {
-        void loadDashboard();
+        void loadQueue();
         if (selectedId && (!evt.conversation_id || evt.conversation_id === selectedId)) {
           void loadDetail(selectedId);
         }
       },
-      [loadDashboard, loadDetail, selectedId],
+      [loadQueue, loadDetail, selectedId],
     ),
   });
 
   const handleToggleIncludeEval = (next: boolean) => {
     setIncludeEval(next);
-    setFilters((prev) => ({ ...prev, include_eval: next }));
+    setFilters((prev) => ({ ...prev, include_eval: next, offset: 0 }));
   };
 
   const runAction = async (fn: () => Promise<unknown>): Promise<ActionResult> => {
@@ -279,14 +352,17 @@ export function OpsConsole({ onAuthChanged }: OpsConsoleProps) {
 
       {/* Edge-to-Edge Split Operational Workspace */}
       <div className="grid flex-1 grid-cols-1 divide-y divide-[#E5E7EB] lg:min-h-0 lg:grid-cols-[316px_minmax(0,1fr)] lg:divide-x lg:divide-y-0 xl:grid-cols-[316px_minmax(0,1fr)_328px]">
-        <div className="min-h-[280px] lg:min-h-0">
+        <div className={`min-h-[280px] lg:block lg:min-h-0 ${mobileChatOpen ? "hidden" : ""}`}>
           <ConversationList
             items={conversations}
             total={total}
+            attentionTotal={attentionTotal}
             selectedId={selectedId}
             onSelect={(id) => {
+              queueScrollRef.current = window.scrollY;
               setSelectedId(id);
               setCompactAuditOpen(false);
+              setMobileChatOpen(true);
             }}
             filters={filters}
             onFiltersChange={setFilters}
@@ -296,7 +372,20 @@ export function OpsConsole({ onAuthChanged }: OpsConsoleProps) {
         </div>
 
         {/* Center Pane (Conversation; switches to Audit Trail on <xl screens) */}
-        <div className="min-h-[460px] lg:min-h-0">
+        <div
+          ref={chatPaneRef}
+          className={`min-h-dvh lg:block lg:min-h-0 ${mobileChatOpen ? "" : "hidden"}`}
+        >
+          <div className="border-b border-[#E5E7EB] bg-white px-4 py-2.5 lg:hidden">
+            <button
+              type="button"
+              onClick={() => setMobileChatOpen(false)}
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-[#0F6E6E] hover:underline"
+            >
+              <ArrowLeft className="size-3.5" />
+              <span>Back to queue</span>
+            </button>
+          </div>
           {detail ? (
             compactAuditOpen ? (
               <div className="flex h-full min-h-0 flex-col bg-white xl:hidden">

@@ -111,6 +111,7 @@ export interface ConversationFilters {
   include_eval?: boolean;
   limit?: number;
   offset?: number;
+  attention?: boolean;
 }
 
 export async function listConversations(
@@ -126,6 +127,7 @@ export async function listConversations(
   if (filters.include_eval !== undefined) {
     params.set("include_eval", String(filters.include_eval));
   }
+  if (filters.attention) params.set("attention", "true");
   if (filters.limit !== undefined) params.set("limit", String(filters.limit));
   if (filters.offset !== undefined) params.set("offset", String(filters.offset));
 

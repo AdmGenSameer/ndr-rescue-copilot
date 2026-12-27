@@ -43,9 +43,15 @@ export interface ConversationSummary {
   updated_at: string | null;
 }
 
+export interface ConversationListItem extends ConversationSummary {
+  /** Why the chat needs a person, most urgent first; empty when it doesn't. */
+  attention_reasons: string[];
+}
+
 export interface ConversationListResponse {
-  items: ConversationSummary[];
+  items: ConversationListItem[];
   total: number;
+  attention_total: number;
   limit: number;
   offset: number;
 }
