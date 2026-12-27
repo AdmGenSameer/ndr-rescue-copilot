@@ -122,7 +122,9 @@ Broadcasts real-time JSON events to connected Ops Console tabs:
 - `voice_call_started` / `voice_call_ended`
 - `human_takeover` / `human_release`
 
-### `WS /ws/voice/{conversation_id}` *(Ops auth required via cookie or `Authorization` header)*
+### `WS /ws/voice/{conversation_id}` *(Ops auth, or the customer's call pass)*
+`GET /api/chat/{id}` returns `call_waiting: true` while a call is ringing. `POST /api/chat/{id}/call-pass` (no login; `409` if no call is waiting) then sets a 60-second cookie that opens only this socket. One call per conversation at a time, at most `VOICE_MAX_CALL_SECONDS` long. Customers don't receive `tool` frames.
+
 Bidirectional Gemini Live bridge (`16 kHz` PCM mono in, `24 kHz` PCM mono out) using `VOICE_LIVE_API_VERSION` (default `v1beta`):
 - **Client → Server:**
   - Binary frames: raw 16-bit LE PCM (`audio/pcm;rate=16000`).
@@ -130,7 +132,7 @@ Bidirectional Gemini Live bridge (`16 kHz` PCM mono in, `24 kHz` PCM mono out) u
 - **Server → Client:**
   - Binary frames: raw 16-bit LE PCM (`24 kHz`).
   - JSON frames:
-    - `{"type": "status", "status": "connecting" | "connected" | "interrupted" | "go_away", "sample_rate_in": 16000, "sample_rate_out": 24000}`
+    - `{"type": "status", "status": "connecting" | "connected" | "interrupted" | "go_away" | "opt_out" | "time_limit", "sample_rate_in": 16000, "sample_rate_out": 24000}`
     - `{"type": "transcript", "role": "customer" | "agent", "text": "..."}` (masked)
     - `{"type": "tool", "name": "check_pincode" | "propose_outcome" | "confirm_and_write_tms" | "opt_out_customer", "result": {...}}`
     - `{"type": "error", "code": "voice_session_error", "message": "..."}` (includes scrubbed HTTP status if handshake fails)

@@ -114,9 +114,11 @@ All tables are defined in [backend/app/models/schema.py](../backend/app/models/s
 ## 6. Security & Privacy Model (Option A)
 
 1. **Strict zero-address-to-LLM:** Customer names, phone numbers, emails, and raw street addresses or landmarks (both stored and user-typed) are extracted and masked locally in Python before any LLM prompt, Gemini Live instruction, WebSocket text frame, or application log is emitted.
+   - **Exception, voice calls:** Gemini Live receives the customer's raw audio, so an address spoken aloud does reach Google. We tell the customer on the incoming-call card and in the greeting, never ask for an address or phone number on a call, send new addresses to the chat, and mask saved transcripts.
 2. **At-rest encryption:** Per-tenant `tms_api_key` and raw PII fields are encrypted with Fernet (`DATA_ENCRYPTION_KEY`).
 3. **Authentication boundaries:**
    - Ops Console, Brand Config, Metrics, Timeline, Demo Spawn, and WebSockets (`/ws/ops`, `/ws/voice/{id}`) require `OPS_API_TOKEN` via `HttpOnly` `SameSite=Lax` cookie (`ops_session`) or `Authorization: Bearer <token>` (disabled only when `OPS_API_TOKEN` is empty for local dev).
+   - A customer can join only their own waiting call: `POST /api/chat/{uuid}/call-pass` sets a 60-second `HttpOnly` `SameSite=Strict` cookie, signed for that conversation and sent only to its `/ws/voice/{uuid}`.
    - Customer chat endpoints (`GET/POST /api/chat/{uuid}*`) are intentionally unauthenticated and scoped strictly to unguessable UUIDs — AWB lookup on `/chat` routes through the authenticated `/api/conversations?q=` endpoint.
    - `/api/eval/*` is gated **solely** by `ENABLE_EVAL_HOOKS=true` (returns `404` when `false`).
 4. **Hard policy guards:** Two-turn confirmation before writes, IST `today..+3` and no-Sunday validation, 6-digit + live TMS pincode check, immediate `STOP` opt-out, and no refund/discount/free-delivery promises.
@@ -133,7 +135,7 @@ All tables are defined in [backend/app/models/schema.py](../backend/app/models/s
 
 ### ADR-002: Option A (Strict Zero-Address-to-LLM)
 - **Context:** COD buyers share street addresses, landmarks, and phone numbers in free-form chat across 4 languages.
-- **Decision:** Parse/mask addresses and PII locally in Python and interpolate final confirmations from local templates; never forward raw PII to any LLM or Gemini Live session.
+- **Decision:** Parse/mask addresses and PII locally in Python and interpolate final confirmations from local templates; never forward raw PII to any text LLM. Voice audio can't be masked before Gemini Live hears it; see section 6.
 - **Consequences:** Strongest privacy posture (`0` PII leaks verified on 187 inspected prompts in offline G1 dry-run); slightly stricter local parser coverage required for unusual Indian address phrasing.
 
 ### ADR-003: Idempotency Ledger with Post-Timeout Reconciliation
@@ -149,4 +151,4 @@ All tables are defined in [backend/app/models/schema.py](../backend/app/models/s
 ### ADR-005: Gemini Live Browser Bridge + PSTN Adapter Boundary
 - **Context:** Pilot requires outbound voice escalation for silent buyers without provisioning a live telecom carrier trunk.
 - **Decision:** Ship a browser WebSocket Gemini Live bridge (`v1beta` default via `VOICE_LIVE_API_VERSION`) backed by server-side tool execution and a clean `TelephonyAdapter` boundary in `backend/app/voice/telephony.py`.
-- **Consequences:** Live end-to-end voice works in the Ops Console immediately; real SIP/PSTN (e.g., Exotel/Twilio) swaps in later without changing agent prompts or safety logic.
+- **Consequences:** The customer answers in the browser on their chat page (`/chat/:id`), and ops can place a test call. No phone network is involved; real SIP/PSTN (e.g., Exotel/Twilio) swaps in later without changing agent prompts or safety logic.

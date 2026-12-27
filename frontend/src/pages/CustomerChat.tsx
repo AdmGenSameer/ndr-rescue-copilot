@@ -10,6 +10,7 @@ import {
   ShieldOff,
 } from "lucide-react";
 import { BrandMark } from "../components/BrandMark";
+import { CustomerCall } from "../components/CustomerCall";
 import { LoginGate } from "../components/LoginGate";
 import {
   ApiError,
@@ -105,7 +106,7 @@ const CUSTOMER_STATE_LABELS: Record<string, string> = {
   AWAITING_REPLY: "Active chat",
   AWAITING_CONFIRMATION: "Confirming details",
   REMINDER_SENT: "Follow-up sent",
-  VOICE_ESCALATED: "Call scheduled",
+  VOICE_ESCALATED: "Calling you",
   HUMAN_TAKEOVER: "Support agent joined",
   RESOLVED: "Confirmed",
   RTO_CONFIRMED: "Return scheduled",
@@ -115,6 +116,8 @@ const CUSTOMER_STATE_LABELS: Record<string, string> = {
 
 const INPUT_CLASS =
   "h-10 w-full rounded-lg border border-[#E2E8F0] bg-white px-3 text-sm text-[#14181F] placeholder:text-[#7C8798] transition-colors focus:border-[#0F6E6E] focus:outline-none";
+
+const CHAT_REFRESH_MS = 5000;
 
 const LABEL_CLASS = "mb-1.5 block text-xs font-medium text-[#475569]";
 
@@ -170,6 +173,30 @@ export function CustomerChat() {
     }
   }, [conversationId, fetchChat]);
 
+  // Keep an open page current, so a call rings and support replies appear without a reload.
+  const sendCountRef = useRef(0);
+  const sendingRef = useRef(false);
+  const refreshQuietly = useCallback(async (id: string) => {
+    if (sendingRef.current) return;
+    const sendsBefore = sendCountRef.current;
+    try {
+      const data = await getCustomerChat(id);
+      // An answer older than a message sent meanwhile would make that message vanish.
+      if (sendsBefore !== sendCountRef.current) return;
+      setChat((prev) => (prev?.conversation_id === id ? data : prev));
+    } catch {
+      // The next round tries again.
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!conversationId) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void refreshQuietly(conversationId);
+    }, CHAT_REFRESH_MS);
+    return () => window.clearInterval(timer);
+  }, [conversationId, refreshQuietly]);
+
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [chat?.messages.length]);
@@ -191,6 +218,8 @@ export function CustomerChat() {
     );
     setDraft("");
     setSending(true);
+    sendingRef.current = true;
+    sendCountRef.current += 1;
     setChatError(null);
 
     try {
@@ -220,6 +249,7 @@ export function CustomerChat() {
       void fetchChat(conversationId);
     } finally {
       setSending(false);
+      sendingRef.current = false;
     }
   };
 
@@ -624,6 +654,20 @@ export function CustomerChat() {
             </Link>
           </div>
         </header>
+
+        {chat && (
+          <CustomerCall
+            key={chat.conversation_id}
+            conversationId={chat.conversation_id}
+            brandName={chat.brand_name}
+            language={chat.language}
+            waiting={chat.call_waiting}
+            onEnded={() => {
+              // The call is saved just after it closes.
+              window.setTimeout(() => void refreshQuietly(chat.conversation_id), 800);
+            }}
+          />
+        )}
 
         {/* Chat Stream */}
         <main className="wa-wallpaper flex-1 space-y-3 overflow-y-auto px-4 py-4">

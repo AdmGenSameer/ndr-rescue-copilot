@@ -44,6 +44,7 @@ interface ChatThreadProps {
   onSendReply: (text: string) => Promise<ActionResult>;
   onWriteback: (payload: OpsWritebackRequest) => Promise<ActionResult>;
   onRetryWrite: (payload: OpsRetryWriteRequest) => Promise<ActionResult>;
+  onRingCustomer: () => void;
   onOpenVoiceModal: () => void;
   onShowAuditTab?: () => void;
   actionPending: boolean;
@@ -95,6 +96,7 @@ export function ChatThread({
   onSendReply,
   onWriteback,
   onRetryWrite,
+  onRingCustomer,
   onOpenVoiceModal,
   onShowAuditTab,
   actionPending,
@@ -372,15 +374,25 @@ export function ChatThread({
               type="button"
               disabled={voiceDisabled || actionPending}
               onClick={onOpenVoiceModal}
+              title="Speak to the voice agent yourself. The customer can't answer meanwhile."
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[#E5E7EB] bg-white px-2.5 text-xs font-medium text-[#14181F] hover:bg-[#F6F7F8] disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              <span>Test call</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={voiceDisabled || actionPending || detail.state === "VOICE_ESCALATED"}
+              onClick={onRingCustomer}
               title={
                 voiceDisabled
                   ? "Voice calls are disabled for opted-out, taken-over, or closed conversations"
-                  : "Start Gemini Live outbound voice call"
+                  : "Ring the customer's chat page"
               }
               className="inline-flex h-8 items-center gap-1.5 rounded-md border border-transparent bg-[#0F6E6E] px-2.5 text-xs font-medium text-white transition-colors hover:bg-[#0B5656] disabled:cursor-not-allowed disabled:border-[#E5E7EB] disabled:bg-[#F6F7F8] disabled:text-[#94A3B8]"
             >
               <PhoneCall className="size-3.5" />
-              <span>Voice call</span>
+              <span>{detail.state === "VOICE_ESCALATED" ? "Ringing customer" : "Ring customer"}</span>
             </button>
           </div>
         </div>

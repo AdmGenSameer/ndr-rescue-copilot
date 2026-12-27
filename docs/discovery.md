@@ -71,7 +71,7 @@
 | Risk | Mitigation |
 |---|---|
 | **Double-reschedules / lost write responses** | Every write sends a deterministic `Idempotency-Key`, records `PENDING` → `SUCCEEDED`/`UNKNOWN_TIMEOUT` in `idempotency_ledger`, and reconciles via `GET /v1/shipments/{awb}` on exhausted timeouts. |
-| **PII leakage to external LLMs or logs** | **Option A strict zero-address-to-LLM:** customer names, phones, emails, and raw street addresses/landmarks (stored or user-typed) are parsed and masked locally in Python and never enter LLM prompts, Gemini Live instructions, or logs. |
+| **PII leakage to external LLMs or logs** | **Option A strict zero-address-to-LLM:** customer names, phones, emails, and raw street addresses/landmarks (stored or user-typed) are parsed and masked locally in Python and never enter text LLM prompts, Gemini Live instructions, or logs. |
 | **`STOP` opt-out ignored / spam complaints** | Immediate `POST /v1/shipments/{awb}/opt-out` and permanent block scoped to `(tms_key_hash, phone_hash)`. Max **1 silence reminder** before voice/ops escalation. |
 | **False promises (discounts/refunds)** | Enforced in system instructions, output guardrails, and deterministic templates — zero policy exceptions. |
 | **TMS `30 req/min` rate cap & `5xx` spikes** | Shared Postgres token-bucket rate limiter defaulting to `TMS_RATE_LIMIT_RPM=28`, honoring `Retry-After` with exponential backoff and jitter. |

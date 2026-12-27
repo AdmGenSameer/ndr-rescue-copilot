@@ -310,6 +310,7 @@ export interface CustomerChatState {
   state: ConversationState;
   language: string;
   opted_out: boolean;
+  call_waiting: boolean;
   messages: CustomerChatMessage[];
 }
 

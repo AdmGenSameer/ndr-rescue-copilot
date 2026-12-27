@@ -101,7 +101,7 @@ function OpsShell({
 
         <div className="mt-4 hidden border-t border-[#E5E7EB] pt-3 lg:block">
           <div className="px-2.5 text-[11px] leading-relaxed text-[#5A6577]">
-            Zero-PII masking active on all AI calls.
+            Chat text is masked before AI sees it. Call audio goes to Google.
           </div>
 
           {authenticated && (

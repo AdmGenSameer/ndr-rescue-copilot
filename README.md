@@ -38,7 +38,8 @@ Internet (HTTPS / WSS)
 ```
 
 ### Non-Negotiable Safety Guarantees
-- **Option A (Strict zero-address-to-LLM):** Customer names, phones, emails, and raw street addresses/landmarks (stored or user-typed) are parsed and masked locally in Python and never sent to any LLM prompt, Gemini Live instruction, or log.
+- **Option A (Strict zero-address-to-LLM):** Customer names, phones, emails, and raw street addresses/landmarks (stored or user-typed) are parsed and masked locally in Python and never sent to any text LLM prompt, Gemini Live instruction, or log.
+- **Voice is the exception:** on a call, Google's Gemini Live receives the customer's raw audio, so anything said aloud reaches it. The incoming-call card and the agent's greeting say so, the agent never asks for an address or phone number, and saved transcripts are masked.
 - **`tms_key_hash` tenant isolation:** `shipments`, `opt_outs`, `idempotency_ledger`, and `rate_limit_buckets` are all scoped by `sha256(api_key)[:16]`.
 - **Idempotent TMS write-backs:** Shared Postgres rate limiter (`TMS_RATE_LIMIT_RPM=28` under the `30 req/min` cap), `Idempotency-Key` on every write, persisted ledger (`PENDING` → `SUCCEEDED` / `UNKNOWN_TIMEOUT`), and reconciliation via `GET /v1/shipments/{awb}`.
 - **Re-attempt & address validation:** Dates restricted to `today`..`+3 days` in IST (`Asia/Kolkata`), never Sunday; pincodes must match `^\d{6}$` and pass `GET /v1/pincodes/{pincode}`.
@@ -126,6 +127,7 @@ Dokploy already manages **Traefik**, automatic **Let's Encrypt HTTPS**, and **We
 | `VOICE_LIVE_API_VERSION` | `v1beta` | Gemini Live WebSocket API version (`v1beta` or `v1alpha`). |
 | `LLM_INPUT_INR_PER_1M` | `0.0` | INR cost rate per 1M input tokens. |
 | `LLM_OUTPUT_INR_PER_1M` | `0.0` | INR cost rate per 1M output tokens. |
+| `VOICE_MAX_CALL_SECONDS` | `180` | Longest voice call; also caps its cost. |
 | `VOICE_INR_PER_MIN` | `0.0` | INR cost rate per minute of voice call. |
 | `ENABLE_EVAL_HOOKS` | `false` | Must be `true` to expose `/api/eval/*` (returns `404` when `false`). |
 | `REMINDER_AFTER_SECONDS` | `1800` | Silence window before sending the single reminder. |

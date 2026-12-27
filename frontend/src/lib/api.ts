@@ -297,6 +297,14 @@ export async function getCustomerChat(
   );
 }
 
+/** Lets this browser join the waiting call. The pass comes back as a short-lived cookie. */
+export async function requestCallPass(conversationId: string): Promise<{ ok: boolean }> {
+  return requestJson<{ ok: boolean }>(
+    `/api/chat/${encodeURIComponent(conversationId)}/call-pass`,
+    { method: "POST" },
+  );
+}
+
 export async function postCustomerMessage(
   conversationId: string,
   text: string,

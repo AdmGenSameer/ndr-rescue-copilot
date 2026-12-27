@@ -94,7 +94,7 @@ export function VoiceCallModal({
               <p className="text-xs text-slate-300">
                 {brandName ? `${brandName} · ` : ""}
                 <span className="font-mono">{awb || conversationId}</span> · 16 kHz in /
-                24 kHz out (Option A zero-PII prompt)
+                24 kHz out · audio is processed by Google
               </p>
             </div>
           </div>

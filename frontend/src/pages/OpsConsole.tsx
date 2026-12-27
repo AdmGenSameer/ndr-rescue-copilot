@@ -253,14 +253,14 @@ export function OpsConsole({ onAuthChanged }: OpsConsoleProps) {
     }
   };
 
-  const handleStartVoiceCall = async () => {
+  const handleRing = async (joinMyself: boolean) => {
     if (!selectedId) return;
     setActionPending(true);
     setActionError(null);
     try {
       await escalateConversationToVoice(selectedId);
       await Promise.all([loadDashboard(), loadDetail(selectedId)]);
-      setVoiceModalOpen(true);
+      if (joinMyself) setVoiceModalOpen(true);
     } catch (err) {
       if (err instanceof UnauthorizedError) {
         handleUnauthorized();
@@ -425,7 +425,8 @@ export function OpsConsole({ onAuthChanged }: OpsConsoleProps) {
                 onRetryWrite={(payload) =>
                   runAction(() => retryOpsUnknownWrite(detail.id, payload))
                 }
-                onOpenVoiceModal={() => void handleStartVoiceCall()}
+                onRingCustomer={() => void handleRing(false)}
+                onOpenVoiceModal={() => void handleRing(true)}
                 onShowAuditTab={() => setCompactAuditOpen(true)}
                 actionPending={actionPending || detail.id !== selectedId}
                 actionError={actionError}

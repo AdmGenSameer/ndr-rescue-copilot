@@ -296,7 +296,7 @@ export function useVoiceCall(
               setStatus("connected");
             }
           }, 300);
-        } else if (frame.status === "go_away") {
+        } else if (["go_away", "opt_out", "time_limit"].includes(frame.status)) {
           setStatus("ended");
         }
       } else if (frame.type === "transcript") {
