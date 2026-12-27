@@ -142,7 +142,8 @@ Dokploy already manages **Traefik**, automatic **Let's Encrypt HTTPS**, and **We
 | `POLL_FULL_SWEEP_SECONDS` | `1800` | How often to start a full sweep of the open-NDR feed. |
 | `MAX_NEW_CONVERSATIONS_PER_CYCLE` | `10` | New customer conversations the worker may open per cycle, newest failed attempt first. `0` pauses the worker's ingestion. |
 | `MAX_OPEN_CONVERSATIONS` | `200` | New conversations stop (polling and webhook) while this many are active. Finished, taken-over, voice-escalated and abandoned ones don't count. |
-| `OPS_API_TOKEN` | `""` | Protects Ops/Brand/Metrics/WS routes (`HttpOnly` cookie or `Bearer`). Leave empty only for local dev. |
+| `OPS_API_TOKEN` | `""` | Protects Ops/Brand/Metrics/WS routes (`HttpOnly` cookie or `Bearer`). Checked only when `OPS_LOGIN_REQUIRED` is true. |
+| `OPS_LOGIN_REQUIRED` | `false` in Compose, `true` in code | `false` opens the Ops Console and its APIs to anyone with the address, including takeover, write-backs and brand rules. Set `true` before using real customer data. |
 | `COOKIE_SECURE` | _(auto)_ | Force `Secure` attribute on `ops_session` cookie; otherwise inferred from `X-Forwarded-Proto: https`. |
 | `LOG_LEVEL` | `INFO` | Application log level. |
 

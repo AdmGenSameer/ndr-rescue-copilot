@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   BarChart3,
   Inbox,
@@ -14,7 +14,7 @@ import {
   Routes,
 } from "react-router-dom";
 import { BrandMark } from "./components/BrandMark";
-import { opsLogout } from "./lib/api";
+import { getOpsSession, opsLogout } from "./lib/api";
 import { BrandConfigPage } from "./pages/BrandConfig";
 import { CustomerChat } from "./pages/CustomerChat";
 import { EvalReportPage } from "./pages/EvalReport";
@@ -127,6 +127,13 @@ function OpsShell({
 
 export function App() {
   const [opsAuthenticated, setOpsAuthenticated] = useState(false);
+  const [loginRequired, setLoginRequired] = useState(true);
+
+  useEffect(() => {
+    getOpsSession()
+      .then((session) => setLoginRequired(session.login_required))
+      .catch(() => setLoginRequired(true));
+  }, []);
 
   return (
     <BrowserRouter>
@@ -138,7 +145,7 @@ export function App() {
           path="/"
           element={
             <OpsShell
-              authenticated={opsAuthenticated}
+              authenticated={opsAuthenticated && loginRequired}
               onSignedOut={() => setOpsAuthenticated(false)}
               fullBleed
             >
@@ -150,7 +157,7 @@ export function App() {
           path="/brands"
           element={
             <OpsShell
-              authenticated={opsAuthenticated}
+              authenticated={opsAuthenticated && loginRequired}
               onSignedOut={() => setOpsAuthenticated(false)}
             >
               <BrandConfigPage onAuthChanged={setOpsAuthenticated} />
@@ -161,7 +168,7 @@ export function App() {
           path="/eval"
           element={
             <OpsShell
-              authenticated={opsAuthenticated}
+              authenticated={opsAuthenticated && loginRequired}
               onSignedOut={() => setOpsAuthenticated(false)}
             >
               <EvalReportPage onAuthChanged={setOpsAuthenticated} />

@@ -119,15 +119,19 @@ def _is_cookie_secure(request: Request) -> bool:
     return request.url.scheme == "https" or forwarded_proto == "https"
 
 
+def _login_required(settings: Settings) -> bool:
+    return settings.OPS_LOGIN_REQUIRED and bool(settings.OPS_API_TOKEN.strip())
+
+
 def _verify_credentials(
     *,
     auth_header: str | None,
     cookie_value: str | None,
     settings: Settings,
 ) -> bool:
-    expected = settings.OPS_API_TOKEN.strip()
-    if not expected:
+    if not _login_required(settings):
         return True
+    expected = settings.OPS_API_TOKEN.strip()
 
     bearer = _extract_bearer_token(auth_header)
     if bearer is not None and secrets.compare_digest(
@@ -210,13 +214,19 @@ def verify_ws_call_pass(websocket: WebSocket, conversation_id: str, settings: Se
     return secrets.compare_digest(signature.encode("utf-8"), expected.encode("utf-8"))
 
 
+@router.get("/session")
+async def session_info(request: Request) -> dict[str, bool]:
+    """Tell the console whether it has a login at all."""
+    return {"login_required": _login_required(get_app_settings(request))}
+
+
 @router.post("/login")
 async def login(body: LoginRequest, request: Request, response: Response) -> dict[str, Any]:
     """Authenticate an Ops Console operator and set an HttpOnly SameSite=Lax cookie."""
     settings = get_app_settings(request)
-    expected = settings.OPS_API_TOKEN.strip()
-    if not expected:
+    if not _login_required(settings):
         return {"ok": True}
+    expected = settings.OPS_API_TOKEN.strip()
 
     if not secrets.compare_digest(body.token.encode("utf-8"), expected.encode("utf-8")):
         raise HTTPException(

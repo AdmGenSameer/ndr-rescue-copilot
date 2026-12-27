@@ -72,6 +72,8 @@ services:
       MAX_NEW_CONVERSATIONS_PER_CYCLE: ${MAX_NEW_CONVERSATIONS_PER_CYCLE:-10}
       MAX_OPEN_CONVERSATIONS: ${MAX_OPEN_CONVERSATIONS:-200}
       OPS_API_TOKEN: ${OPS_API_TOKEN:-}
+      # The public demo opens the console without a login. Set true to ask for OPS_API_TOKEN.
+      OPS_LOGIN_REQUIRED: ${OPS_LOGIN_REQUIRED:-false}
       COOKIE_SECURE: ${COOKIE_SECURE:-}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       STATIC_DIR: /app/static

@@ -63,6 +63,8 @@ class Settings(BaseSettings):
     MAX_OPEN_CONVERSATIONS: int = 200
 
     OPS_API_TOKEN: str = ""
+    # False opens the Ops Console and its APIs to anyone who has the address.
+    OPS_LOGIN_REQUIRED: bool = True
     LOG_LEVEL: str = "INFO"
 
 

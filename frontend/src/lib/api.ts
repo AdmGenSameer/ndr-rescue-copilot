@@ -95,6 +95,10 @@ export async function opsLogin(token: string): Promise<{ ok: boolean }> {
   });
 }
 
+export async function getOpsSession(): Promise<{ login_required: boolean }> {
+  return requestJson<{ login_required: boolean }>("/api/auth/session");
+}
+
 export async function opsLogout(): Promise<{ ok: boolean }> {
   return requestJson<{ ok: boolean }>("/api/auth/logout", {
     method: "POST",

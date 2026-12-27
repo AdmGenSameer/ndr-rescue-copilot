@@ -1159,3 +1159,25 @@ async def test_chat_spawn_isolates_demo_phone_after_prior_stop(
         d2 = s2.json()
         assert d2["state"] == "AWAITING_REPLY"
         assert len(d2["messages"]) == 1
+
+
+@pytest.mark.asyncio
+async def test_ops_login_can_be_switched_off(
+    db_engine: AsyncEngine, db_session: AsyncSession
+) -> None:
+    """OPS_LOGIN_REQUIRED=false opens the console even with a token set; true still guards it."""
+    from app.main import create_app
+
+    for required, expected_status in ((True, 401), (False, 200)):
+        app = create_app(
+            tms_client_factory=_build_tms_factory(FakeTmsServer(), db_engine),
+            settings_override=_make_settings(
+                OPS_API_TOKEN="ops-switch", OPS_LOGIN_REQUIRED=required
+            ),
+        )
+        _override_db(app, db_session)
+        async with _make_async_client(app) as client:
+            session = await client.get("/api/auth/session")
+            assert session.json() == {"login_required": required}
+            for path in ("/api/conversations", "/api/metrics", "/api/brands"):
+                assert (await client.get(path)).status_code == expected_status, path

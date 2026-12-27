@@ -8,7 +8,7 @@
 
 | Boundary | Mechanism | Applies To |
 |---|---|---|
-| **Ops Auth** | `Authorization: Bearer <OPS_API_TOKEN>` **or** `HttpOnly` `ops_session` cookie (from `POST /api/auth/login`). Open only when `OPS_API_TOKEN` is unset. | Ops Console, Brands, Metrics, Timeline, Eval Report, Demo Spawn, `/ws/ops`, `/ws/voice/{id}` |
+| **Ops Auth** | `Authorization: Bearer <OPS_API_TOKEN>` **or** `HttpOnly` `ops_session` cookie (from `POST /api/auth/login`). Open to everyone when `OPS_LOGIN_REQUIRED=false` (the Compose default, used by the public demo) or `OPS_API_TOKEN` is unset. | Ops Console, Brands, Metrics, Timeline, Eval Report, Demo Spawn, `/ws/ops`, `/ws/voice/{id}` |
 | **Customer Chat** | Unauthenticated, scoped solely to unguessable conversation UUID. | `GET /api/chat/{id}`, `POST /api/chat/{id}/messages` |
 | **Eval Hooks** | Gated **solely** by `ENABLE_EVAL_HOOKS=true` (returns `404` when `false`; no Ops token required). | `/api/eval/*` |
 | **TMS Webhook** | Optional `X-Webhook-Secret` header matched with constant-time compare when `TMS_WEBHOOK_SECRET` is set. | `POST /api/webhooks/tms` |
@@ -20,6 +20,10 @@
 ### `GET /api/health`
 Public liveness probe used by Docker health checks and Traefik.
 - **Response `200`:** `{"status": "ok"}`
+
+### `GET /api/auth/session`
+Tells the console whether it has a login. Public.
+- **Response `200`:** `{"login_required": false}`
 
 ### `POST /api/auth/login`
 Validates `OPS_API_TOKEN` and sets an `HttpOnly`, `SameSite=Lax` cookie (`Secure` inferred from `X-Forwarded-Proto: https` or `COOKIE_SECURE`).
