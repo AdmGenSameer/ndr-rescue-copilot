@@ -18,7 +18,7 @@ import {
   readableDates,
   suggestedReplies,
 } from "../lib/customerText";
-import { formatTimeOnly } from "../lib/format";
+import { CHANNEL_LABELS, formatTimeOnly } from "../lib/format";
 import type { CustomerChatMessage, CustomerChatState } from "../lib/types";
 import { useStickToBottom } from "../lib/useStickToBottom";
 
@@ -183,6 +183,7 @@ export function CustomerThread({ conversationId }: { conversationId: string }) {
   };
 
   const text = customerText(chat?.language);
+  const links = chat?.continue_links ?? {};
   const optedOut = chat ? chat.opted_out || chat.state === "OPTED_OUT" : false;
   const closed = chat?.state === "CLOSED_POLITE";
   const withSupport = chat?.state === "HUMAN_TAKEOVER";
@@ -299,6 +300,25 @@ export function CustomerThread({ conversationId }: { conversationId: string }) {
           {chat && (
             <p className="mx-auto mb-4 max-w-sm text-center text-[13px] leading-relaxed text-ink-muted text-pretty">
               {text.about(chat.brand_name)}
+            </p>
+          )}
+
+          {chat && !optedOut && (links.whatsapp || links.telegram) && (
+            <p className="mb-4 flex flex-wrap justify-center gap-2">
+              {(["whatsapp", "telegram"] as const).map(
+                (app) =>
+                  links[app] && (
+                    <a
+                      key={app}
+                      href={links[app]}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex min-h-10 items-center rounded-full border border-accent/35 bg-white px-3.5 text-sm font-medium text-accent hover:bg-accent-soft"
+                    >
+                      {text.continueOn(CHANNEL_LABELS[app])}
+                    </a>
+                  ),
+              )}
             </p>
           )}
 

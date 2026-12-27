@@ -86,7 +86,15 @@ export interface OpsMessage {
   body_raw: string;
   body_masked: string;
   metadata: Record<string, unknown>;
+  /** Only for messages that go out through WhatsApp or Telegram. */
+  delivery?: MessageDelivery | null;
   created_at: string | null;
+}
+
+export interface MessageDelivery {
+  provider: string;
+  status: string;
+  error_code: string | null;
 }
 
 export interface TimelineEvent {
@@ -311,6 +319,8 @@ export interface CustomerChatState {
   language: string;
   opted_out: boolean;
   call_waiting: boolean;
+  /** Links that move this chat to the customer's own app; empty when none is set up. */
+  continue_links?: { whatsapp?: string; telegram?: string };
   messages: CustomerChatMessage[];
 }
 

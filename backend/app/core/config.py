@@ -24,6 +24,20 @@ class Settings(BaseSettings):
     TMS_WEBHOOK_SECRET: str = ""
     TMS_WEBHOOK_PUBLIC_URL: str = ""
 
+    # Real messaging channels. Each stays off until all of its settings are filled in.
+    PUBLIC_BASE_URL: str = ""
+    TELEGRAM_BOT_TOKEN: str = ""
+    TELEGRAM_BOT_USERNAME: str = ""
+    WHATSAPP_PHONE_NUMBER_ID: str = ""
+    WHATSAPP_DISPLAY_NUMBER: str = ""
+    WHATSAPP_ACCESS_TOKEN: str = ""
+    WHATSAPP_APP_SECRET: str = ""
+    WHATSAPP_VERIFY_TOKEN: str = ""
+    WHATSAPP_API_VERSION: str = "v26.0"
+    WHATSAPP_TEMPLATE_PREFIX: str = "ndr"
+    # Who we may message first: empty is nobody, a comma-separated list is only those, "*" is all.
+    WHATSAPP_RECIPIENTS: str = ""
+
     TEXT_LLM_MODEL: str = ""
     TEXT_LLM_API_KEY: str = ""
     GEMINI_API_KEY: str = ""

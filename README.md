@@ -120,6 +120,10 @@ Dokploy already manages **Traefik**, automatic **Let's Encrypt HTTPS**, and **We
 | `TMS_RATE_LIMIT_RPM` | `28` | Shared token-bucket cap (kept below TMS's `30 req/min` limit). |
 | `TMS_WEBHOOK_SECRET` | `""` | Expected `X-Webhook-Secret` header for `POST /api/webhooks/tms`. Also the source of the secret callback path (16+ characters needed to register). |
 | `TMS_WEBHOOK_PUBLIC_URL` | `""` | Public `https://` origin of this app. When set, the worker subscribes to TMS `ndr.created` events on startup. Empty means polling only. |
+| `PUBLIC_BASE_URL` | `""` | Public `https://` origin of this app, used to register the Telegram webhook. |
+| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME` | `""` | Telegram bot. Off while empty. Setup: [docs/messaging-setup.md](docs/messaging-setup.md). |
+| `WHATSAPP_*` | `""` | WhatsApp Cloud API. Off while empty. Setup: [docs/messaging-setup.md](docs/messaging-setup.md). |
+| `WHATSAPP_RECIPIENTS` | `""` | Numbers we may message first: empty is nobody, a comma-separated list, or `*` for every customer. |
 | `TEXT_LLM_MODEL` | `""` | Model-agnostic PydanticAI ID (e.g., `google-gla:gemini-2.5-flash`). |
 | `TEXT_LLM_API_KEY` | `""` | Text LLM API key (falls back to `GEMINI_API_KEY`). |
 | `LLM_TIMEOUT_SECONDS` | `12` | Time limit for one text LLM call. A failed call is retried once, then the customer gets a safe reply. |

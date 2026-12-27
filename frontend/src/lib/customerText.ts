@@ -9,6 +9,7 @@ interface CustomerText {
   today: string;
   yesterday: string;
   about: (brand: string) => string;
+  continueOn: (app: string) => string;
   reasons: Record<string, string>;
   status: {
     reply: string;
@@ -57,6 +58,7 @@ const CUSTOMER_TEXT: Record<string, CustomerText> = {
     today: "Today",
     yesterday: "Yesterday",
     about: (brand) => `You're chatting with an AI assistant about your ${brand} delivery.`,
+    continueOn: (app) => `Continue on ${app}`,
     reasons: {
       CUSTOMER_NOT_REACHABLE: "We couldn't reach you",
       ADDRESS_ISSUE: "We couldn't find the address",
@@ -108,6 +110,7 @@ const CUSTOMER_TEXT: Record<string, CustomerText> = {
     today: "Aaj",
     yesterday: "Kal",
     about: (brand) => `Aap apni ${brand} delivery ke baare mein ek AI assistant se chat kar rahe hain.`,
+    continueOn: (app) => `${app} par baat karein`,
     reasons: {
       CUSTOMER_NOT_REACHABLE: "Aapse baat nahi ho paayi",
       ADDRESS_ISSUE: "Address nahi mila",
@@ -159,6 +162,7 @@ const CUSTOMER_TEXT: Record<string, CustomerText> = {
     today: "आज",
     yesterday: "कल",
     about: (brand) => `आप अपनी ${brand} डिलीवरी के बारे में एक एआई असिस्टेंट से चैट कर रहे हैं।`,
+    continueOn: (app) => `${app} पर बात करें`,
     reasons: {
       CUSTOMER_NOT_REACHABLE: "आपसे संपर्क नहीं हो सका",
       ADDRESS_ISSUE: "पता नहीं मिला",
@@ -210,6 +214,7 @@ const CUSTOMER_TEXT: Record<string, CustomerText> = {
     today: "இன்று",
     yesterday: "நேற்று",
     about: (brand) => `உங்கள் ${brand} டெலிவரி பற்றி ஒரு AI உதவியாளருடன் சாட் செய்கிறீர்கள்.`,
+    continueOn: (app) => `${app}-இல் தொடரவும்`,
     reasons: {
       CUSTOMER_NOT_REACHABLE: "உங்களைத் தொடர்பு கொள்ள முடியவில்லை",
       ADDRESS_ISSUE: "முகவரி கிடைக்கவில்லை",

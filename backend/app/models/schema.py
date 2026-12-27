@@ -7,11 +7,13 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     CheckConstraint,
     DateTime,
     Float,
     ForeignKey,
+    Identity,
     Integer,
     Numeric,
     String,
@@ -87,6 +89,29 @@ class TimelineActor(StrEnum):
     SYSTEM = "system"
     VOICE_AGENT = "voice_agent"
     TMS = "tms"
+
+
+class DeliveryStatus(StrEnum):
+    """What became of one message sent through a real messaging channel."""
+
+    PENDING = "pending"
+    SENDING = "sending"
+    SENT = "sent"
+    DELIVERED = "delivered"
+    READ = "read"
+    FAILED = "failed"
+    # We can't tell whether it arrived, so it is never sent again by itself.
+    UNKNOWN = "unknown"
+    SKIPPED = "skipped"
+
+
+class InboundStatus(StrEnum):
+    """Progress of one customer message received from a messaging channel."""
+
+    RECEIVED = "received"
+    PROCESSING = "processing"
+    DONE = "done"
+    FAILED = "failed"
 
 
 def _sql_in(values: type[StrEnum]) -> str:
@@ -202,7 +227,8 @@ class Conversation(Base):
     __table_args__ = (
         CheckConstraint(f"state IN ({_sql_in(ConversationState)})", name="valid_state"),
         CheckConstraint(
-            "channel IN ('whatsapp_web', 'voice_live', 'eval')", name="valid_channel"
+            "channel IN ('whatsapp_web', 'voice_live', 'eval', 'whatsapp', 'telegram')",
+            name="valid_channel",
         ),
         CheckConstraint(f"language IN ({_sql_in(Language)})", name="valid_language"),
         CheckConstraint(
@@ -464,4 +490,117 @@ class RateLimitBucket(Base):
     )
     backoff_until: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
+    )
+
+
+class ChannelLink(Base):
+    """The WhatsApp number or Telegram chat that one conversation is held with."""
+
+    __tablename__ = "channel_links"
+    __table_args__ = (
+        CheckConstraint("provider IN ('whatsapp', 'telegram')", name="valid_provider"),
+    )
+
+    conversation_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("conversations.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    provider: Mapped[str] = mapped_column(String(16), nullable=False)
+    address_enc: Mapped[str] = mapped_column(Text, nullable=False)
+    address_hash: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    # WhatsApp's own user id: a customer with a username may stop sending their number.
+    user_id_hash: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    # True when the customer opened the chat from their link, rather than us writing first.
+    customer_started: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    # Older messages were already read on the web page and are not repeated.
+    deliver_from: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    last_inbound_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    linked_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=_utcnow, server_default=func.now()
+    )
+
+
+class MessageDelivery(Base):
+    """Delivery of one outbound message; the unique message_id prevents a second send."""
+
+    __tablename__ = "message_deliveries"
+    __table_args__ = (
+        CheckConstraint(f"status IN ({_sql_in(DeliveryStatus)})", name="valid_status"),
+    )
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
+    message_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("messages.id", ondelete="CASCADE"),
+        nullable=False,
+        unique=True,
+    )
+    conversation_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("conversations.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    provider: Mapped[str] = mapped_column(String(16), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    external_id: Mapped[str | None] = mapped_column(String(255), nullable=True, index=True)
+    error_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    attempts: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    next_attempt_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utcnow,
+        onupdate=_utcnow,
+        server_default=func.now(),
+    )
+
+
+class InboundEvent(Base):
+    """A customer message stored before it is answered, so a repeated webhook is one turn."""
+
+    __tablename__ = "inbound_events"
+    __table_args__ = (
+        UniqueConstraint("provider", "external_id", name="uq_inbound_events_provider_external_id"),
+        CheckConstraint(f"status IN ({_sql_in(InboundStatus)})", name="valid_status"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    provider: Mapped[str] = mapped_column(String(16), nullable=False)
+    external_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    conversation_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("conversations.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    # Encrypted, and cleared once answered. NULL from the start means it wasn't text.
+    text_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
+    is_text: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(16),
+        nullable=False,
+        default=InboundStatus.RECEIVED.value,
+        server_default=InboundStatus.RECEIVED.value,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=_utcnow, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utcnow,
+        onupdate=_utcnow,
+        server_default=func.now(),
     )

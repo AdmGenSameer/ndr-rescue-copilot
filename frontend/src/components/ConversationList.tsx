@@ -228,6 +228,8 @@ export function ConversationList({
             >
               <option value="">All channels</option>
               <option value="whatsapp_web">{CHANNEL_LABELS.whatsapp_web}</option>
+              <option value="whatsapp">{CHANNEL_LABELS.whatsapp}</option>
+              <option value="telegram">{CHANNEL_LABELS.telegram}</option>
               <option value="voice_live">{CHANNEL_LABELS.voice_live}</option>
               <option value="eval">{CHANNEL_LABELS.eval}</option>
             </select>

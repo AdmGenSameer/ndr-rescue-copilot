@@ -30,6 +30,9 @@ from app.api.auth import (
 from app.core.crypto import decrypt_secret
 from app.core.db import get_db
 from app.core.logging import scrub_pii
+from app.messaging.inbound import session_factory_for
+from app.messaging.outbound import deliver_conversation
+from app.messaging.providers import enabled_providers
 from app.models.schema import (
     BrandConfig,
     Conversation,
@@ -37,6 +40,7 @@ from app.models.schema import (
     IdempotencyLedger,
     IdempotencyStatus,
     Message,
+    MessageDelivery,
     OptOut,
     Shipment,
     TimelineActor,
@@ -249,6 +253,12 @@ def _serialize_conversation_summary(
         "created_at": conv.created_at.isoformat() if conv.created_at else None,
         "updated_at": conv.updated_at.isoformat() if conv.updated_at else None,
     }
+
+
+def _serialize_delivery(row: MessageDelivery | None) -> dict[str, Any] | None:
+    if row is None:
+        return None
+    return {"provider": row.provider, "status": row.status, "error_code": row.error_code}
 
 
 async def _is_phone_opted_out(
@@ -469,6 +479,15 @@ async def get_conversation_detail(
         )
     ).scalars().all()
 
+    deliveries = {
+        row.message_id: row
+        for row in (
+            await session.execute(
+                select(MessageDelivery).where(MessageDelivery.conversation_id == conv.id)
+            )
+        ).scalars()
+    }
+
     detail = _serialize_conversation_summary(conv, shipment)
     detail["llm_model"] = conv.llm_model
     detail["shipment"] = _serialize_safe_shipment(shipment)
@@ -480,6 +499,7 @@ async def get_conversation_detail(
             "body_raw": m.body_raw,
             "body_masked": m.body_masked,
             "metadata": m.metadata_json or {},
+            "delivery": _serialize_delivery(deliveries.get(m.id)),
             "created_at": m.created_at.isoformat() if m.created_at else None,
         }
         for m in messages
@@ -716,6 +736,16 @@ async def ops_reply_conversation(
     )
     await session.commit()
 
+    settings = get_app_settings(request)
+    if conv.channel in enabled_providers(settings):
+        # Sent while the operator waits, so a refusal shows right away.
+        await deliver_conversation(session_factory_for(request.app), settings, conv.id)
+    delivery = (
+        await session.execute(
+            select(MessageDelivery).where(MessageDelivery.message_id == msg.id)
+        )
+    ).scalar_one_or_none()
+
     await _broadcast(
         request,
         {
@@ -734,6 +764,7 @@ async def ops_reply_conversation(
             "channel": msg.channel,
             "body_raw": msg.body_raw,
             "body_masked": msg.body_masked,
+            "delivery": _serialize_delivery(delivery),
             "created_at": msg.created_at.isoformat() if msg.created_at else now.isoformat(),
         },
     }

@@ -1,7 +1,7 @@
 """Ops authentication boundary, cookie/bearer checks, and shared request helpers."""
 
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 import hashlib
 import hmac
 import os
@@ -10,7 +10,7 @@ import time
 from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Request, Response, WebSocket, status
+from fastapi import APIRouter, FastAPI, HTTPException, Request, Response, WebSocket, status
 from pydantic import BaseModel, Field
 
 from app.core.config import Settings, get_settings
@@ -64,15 +64,20 @@ def parse_uuid_or_404(raw_id: str, label: str = "Resource") -> UUID:
         ) from exc
 
 
-@asynccontextmanager
-async def open_tms_client(request: Request, api_key: str) -> AsyncIterator[TmsClient]:
+def open_tms_client(request: Request, api_key: str) -> AbstractAsyncContextManager[TmsClient]:
     """Build and cleanly close a tenant-scoped TmsClient for one request."""
-    settings = get_app_settings(request)
-    factory = getattr(request.app.state, "tms_client_factory", None)
+    return open_tms_client_for_app(request.app, api_key)
+
+
+@asynccontextmanager
+async def open_tms_client_for_app(app: FastAPI, api_key: str) -> AsyncIterator[TmsClient]:
+    """The same client for work that runs outside a request."""
+    settings = getattr(app.state, "settings", None) or get_settings()
+    factory = getattr(app.state, "tms_client_factory", None)
     if factory is not None:
         client = factory(api_key)
     else:
-        rate_limiter = request.app.state.rate_limiter
+        rate_limiter = app.state.rate_limiter
         client = TmsClient(
             base_url=settings.TMS_BASE_URL,
             api_key=api_key,

@@ -57,6 +57,7 @@ flowchart LR
 | **Agent & orchestrator** | [backend/app/agent/llm_agent.py](../backend/app/agent/llm_agent.py), [backend/app/services/orchestrator.py](../backend/app/services/orchestrator.py) | Model-agnostic PydanticAI agent, conversation state machine, two-turn confirmation, `STOP` opt-out, cost accounting. |
 | **API & WebSockets** | [backend/app/api/](../backend/app/api/) | Auth cookies/Bearer, Ops REST API, webhook ingest, UUID-scoped customer chat, `/api/eval/*`, `/ws/ops` hub. |
 | **Background worker** | [backend/app/worker.py](../backend/app/worker.py) | Open NDR polling, max 1 silence reminder, voice escalation; strictly skips `is_eval`, `opted_out`, `HUMAN_TAKEOVER`. |
+| **Messaging channels** | [backend/app/messaging/](../backend/app/messaging/), [messaging_routes.py](../backend/app/api/messaging_routes.py) | WhatsApp Cloud API and Telegram: signed webhooks, one turn per stored message, at-most-once sending, opt-out check before each send. Off until configured; see [messaging-setup.md](messaging-setup.md). |
 | **Voice bridge** | [backend/app/voice/gemini_live.py](../backend/app/voice/gemini_live.py), [dialer.py](../backend/app/voice/dialer.py) | Gemini Live 16 kHz / 24 kHz WebSocket bridge (`v1beta`/`v1alpha`), multi-turn `receive()` loop, server-side tool guards, PSTN adapter boundary. |
 | **Eval harness** | [eval/run_eval.py](../eval/run_eval.py) | 300-row accuracy, safety, Option A zero-PII prompt leak, double-write, and INR cost report generator. |
 | **Frontend SPA** | [frontend/src/](../frontend/src/) | Ops Console (`/`), Brand Rules (`/brands`), Eval Report (`/eval`), Customer Chat & Sandbox Launcher (`/chat`, `/chat/:id`), Waybill Wing D brand mark & favicon suite. |
@@ -107,6 +108,9 @@ All tables are defined in [backend/app/models/schema.py](../backend/app/models/s
 | `timeline_events` | Append-only per-shipment audit trail (ingestion, guards, writes, takeovers, voice) | `tms_key_hash`, `awb` |
 | `idempotency_ledger` | Write-back state machine (`PENDING` → `SUCCEEDED` / `UNKNOWN_TIMEOUT`) | `tms_key_hash`, `idempotency_key` |
 | `opt_outs` | Permanent `STOP` opt-out blocks | `(tms_key_hash, phone_hash)` |
+| `channel_links` | The WhatsApp number or Telegram chat of a conversation, encrypted plus a lookup hash | `conversation_id` |
+| `message_deliveries` | Send state of each WhatsApp or Telegram message | `message_id` (unique) |
+| `inbound_events` | Received messages, stored before they are answered | `(provider, external_id)` |
 | `rate_limit_buckets` | Shared Postgres token bucket for `api` + `worker` | `tms_key_hash` |
 
 ---

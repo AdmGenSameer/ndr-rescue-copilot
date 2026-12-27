@@ -1,3 +1,5 @@
+import type { MessageDelivery } from "./types";
+
 export function formatDurationSeconds(totalSeconds: number): string {
   if (!Number.isFinite(totalSeconds) || totalSeconds <= 0) {
     return "0m";
@@ -84,13 +86,42 @@ export const ATTENTION_LABELS: Record<string, string> = {
 };
 
 export const CHANNEL_LABELS: Record<string, string> = {
-  whatsapp_web: "WhatsApp chat",
+  whatsapp_web: "Web chat",
+  whatsapp: "WhatsApp",
+  telegram: "Telegram",
   voice: "Voice call",
   voice_live: "Voice call",
   eval: "Eval runner",
   ops: "Ops operator",
   chat: "Chat",
 };
+
+const DELIVERY_LABELS: Record<string, string> = {
+  pending: "Waiting to retry",
+  sending: "Sending",
+  sent: "Sent",
+  delivered: "Delivered",
+  read: "Read",
+  failed: "Not delivered",
+  unknown: "Delivery not confirmed",
+  skipped: "Not sent",
+};
+
+const DELIVERY_ERRORS: Record<string, string> = {
+  window_closed: "24 hours have passed since the customer last wrote",
+  recipient_not_allowed: "this number isn't on the allowed list",
+  opted_out: "the customer opted out",
+  no_answer: "no answer from the service",
+  interrupted: "the server restarted while sending",
+  connection: "couldn't reach the service",
+};
+
+/** One line for the desk, for example "Not delivered: 24 hours have passed ...". */
+export function deliveryText(delivery: MessageDelivery): string {
+  const label = DELIVERY_LABELS[delivery.status] ?? delivery.status;
+  if (!delivery.error_code) return label;
+  return `${label}: ${DELIVERY_ERRORS[delivery.error_code] ?? `error ${delivery.error_code}`}`;
+}
 
 export const ACTION_LABELS: Record<string, string> = {
   reattempt: "Re-attempt",
@@ -106,6 +137,7 @@ export const EVENT_LABELS: Record<string, string> = {
   message_received: "Message received",
   guard_triggered: "Safety guard triggered",
   needs_attention: "Needs attention",
+  channel_connected: "Customer moved the chat to their app",
   pincode_checked: "Pincode checked",
   confirmation_requested: "Confirmation requested",
   tms_write_attempted: "TMS write attempted",

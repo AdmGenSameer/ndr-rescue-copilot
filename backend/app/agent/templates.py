@@ -195,6 +195,13 @@ TEMPLATES: dict[str, dict[Language, str]] = {
         Language.HI: "आपके {brand_label} ऑर्डर ({awb}) के लिए बस एक छोटा-सा रिमाइंडर जी।",
         Language.TA: "உங்கள் {brand_label} ஆர்டர் ({awb}) குறித்த ஒரு சிறிய நினைவூட்டல்.",
     },
+    # The customer sent a photo, a voice note or a location.
+    "text_only": {
+        Language.EN: "Sorry, I can only read text messages here. Could you please type your reply?",
+        Language.HINGLISH: "Maaf kijiye, main yahan sirf text message padh sakta hoon. Kripya apna jawab type karke bhej dein.",
+        Language.HI: "माफ़ कीजिए, मैं यहाँ केवल टेक्स्ट संदेश पढ़ सकता हूँ। कृपया अपना जवाब लिखकर भेजें।",
+        Language.TA: "மன்னிக்கவும், இங்கே என்னால் எழுத்துச் செய்திகளை மட்டுமே படிக்க முடியும். தயவுசெய்து உங்கள் பதிலைத் தட்டச்சு செய்து அனுப்பவும்.",
+    },
     "opt_out_confirm": {
         Language.EN: "Got it — you're opted out, and we won't message you further about this shipment. Wishing you a good day!",
         Language.HINGLISH: "Bilkul ji, maine aapko opt-out kar diya hai. Ab is shipment ke liye aapko aur messages nahi aayenge. Apna khayal rakhein!",

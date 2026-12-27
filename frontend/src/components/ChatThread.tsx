@@ -21,6 +21,7 @@ import {
   LANGUAGE_LABELS,
   REASON_LABELS,
   STATE_LABELS,
+  deliveryText,
   formatInr,
   formatLabel,
   formatTimestamp,
@@ -333,6 +334,7 @@ export function ChatThread({
           <span className="font-medium text-ink">{detail.brand_name}</span>
           <span>{formatLabel(REASON_LABELS, detail.reason_code)}</span>
           <span>{formatLabel(LANGUAGE_LABELS, detail.language)}</span>
+          <span>{formatLabel(CHANNEL_LABELS, detail.channel)}</span>
           <span>
             {detail.shipment.cod_amount !== null
               ? `${formatInr(detail.shipment.cod_amount, 0)} COD`
@@ -576,6 +578,17 @@ export function ChatThread({
                 >
                   {displayedBody}
                 </div>
+                {msg.delivery && (
+                  <p
+                    className={`mt-1 text-xs ${
+                      ["failed", "unknown"].includes(msg.delivery.status)
+                        ? "font-medium text-bad-strong"
+                        : "text-ink-muted"
+                    }`}
+                  >
+                    {deliveryText(msg.delivery)}
+                  </p>
+                )}
               </div>
             );
           })

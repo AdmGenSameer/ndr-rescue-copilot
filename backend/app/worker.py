@@ -14,6 +14,12 @@ from app.api.webhook_routes import ingest_shipment_from_ndr, webhook_path_token
 from app.core.config import Settings, get_settings
 from app.core.db import get_session_factory
 from app.core.logging import configure_logging
+from app.messaging.outbound import deliver_pending
+from app.messaging.providers import (
+    ingest_channel,
+    register_telegram_webhook,
+    telegram_enabled,
+)
 from app.models.schema import Conversation, ConversationState, Shipment
 from app.services.ingest_limits import INACTIVE_STATES, count_open_conversations
 from app.services.orchestrator import Orchestrator
@@ -86,6 +92,20 @@ async def register_webhook_once(client: TmsClient, settings: Settings) -> bool:
     return True
 
 
+async def register_telegram_once(settings: Settings) -> bool:
+    """Point the Telegram bot at this server. Returns False when it should be tried again."""
+    if not telegram_enabled(settings):
+        return True
+    result = await register_telegram_webhook(settings)
+    if result.status == "sent":
+        logger.info("worker_telegram_webhook_registered")
+        return True
+    logger.warning(
+        "worker_telegram_webhook_failed status=%s error_code=%s", result.status, result.error_code
+    )
+    return False
+
+
 async def poll_once(
     session_factory: async_sessionmaker[AsyncSession],
     client: TmsClient,
@@ -154,7 +174,7 @@ async def poll_once(
                 await orchestrator.start_conversation(
                     session,
                     shipment,
-                    channel="whatsapp_web",
+                    channel=ingest_channel(settings, shipment),
                     is_eval=False,
                 )
                 poller.release(event.ndr_id)
@@ -397,6 +417,7 @@ async def main() -> None:
     )
 
     webhook_settled = False
+    telegram_settled = False
     try:
         while not stop_event.is_set():
             cycle_started = time.monotonic()
@@ -418,6 +439,15 @@ async def main() -> None:
                 logger.error(
                     "worker_timers_unexpected_error error_type=%s",
                     type(exc).__name__,
+                )
+
+            try:
+                if not telegram_settled:
+                    telegram_settled = await register_telegram_once(settings)
+                await deliver_pending(session_factory, settings)
+            except Exception as exc:
+                logger.error(
+                    "worker_messaging_unexpected_error error_type=%s", type(exc).__name__
                 )
 
             # Paced page reads take part of the interval, so wait only for the rest.

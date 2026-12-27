@@ -18,6 +18,7 @@ from app.api.auth import get_app_settings, get_orchestrator, get_ws_manager
 from app.core.crypto import encrypt_secret, hash_phone, hash_tms_key
 from app.core.db import get_db
 from app.core.logging import scrub_pii
+from app.messaging.providers import ingest_channel
 from app.models.schema import Shipment
 from app.services.ingest_limits import count_open_conversations
 from app.tms.schemas import TmsNdrEvent, TmsShipment
@@ -401,7 +402,7 @@ async def _ingest_webhook(request: Request, session: AsyncSession) -> dict[str, 
     conv, _ = await orchestrator.start_conversation(
         session,
         shipment,
-        channel="whatsapp_web",
+        channel=ingest_channel(settings, shipment),
         is_eval=False,
     )
 

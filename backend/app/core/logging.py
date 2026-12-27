@@ -28,11 +28,18 @@ _ENV_SECRET_VARS = (
     "GEMINI_API_KEY",
     "OPS_API_TOKEN",
     "TMS_WEBHOOK_SECRET",
+    "TELEGRAM_BOT_TOKEN",
+    "WHATSAPP_ACCESS_TOKEN",
+    "WHATSAPP_APP_SECRET",
+    "WHATSAPP_VERIFY_TOKEN",
 )
 
 
 # The last path segment is what authenticates TMS webhook deliveries.
 _WEBHOOK_PATH_RE = re.compile(r"(/api/webhooks/tms/)[^\s?\"']+")
+
+# Telegram puts the bot token in the URL, which the HTTP client logs.
+_TELEGRAM_TOKEN_RE = re.compile(r"\b(bot)?\d{6,}:[A-Za-z0-9_\-]{30,}")
 
 
 def scrub_pii(text: str) -> str:
@@ -44,6 +51,8 @@ def scrub_pii(text: str) -> str:
     scrubbed = _KV_SECRET_RE.sub(r"\1[REDACTED]", scrubbed)
     scrubbed = _KNOWN_KEY_PREFIX_RE.sub("[REDACTED_KEY]", scrubbed)
     scrubbed = _WEBHOOK_PATH_RE.sub(r"\1[REDACTED]", scrubbed)
+
+    scrubbed = _TELEGRAM_TOKEN_RE.sub("[REDACTED_BOT_TOKEN]", scrubbed)
 
     for var_name in _ENV_SECRET_VARS:
         secret_val = os.environ.get(var_name, "").strip()

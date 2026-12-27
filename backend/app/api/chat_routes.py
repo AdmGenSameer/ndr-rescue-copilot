@@ -18,9 +18,13 @@ from app.api.auth import (
     require_ops_auth,
     set_call_pass,
 )
+from app.api.customer_turn import run_customer_turn
 from app.api.webhook_routes import ingest_shipment_from_ndr
-from app.core.crypto import decrypt_secret, hash_phone, hash_tms_key
+from app.core.crypto import hash_phone, hash_tms_key
 from app.core.db import get_db
+from app.messaging.inbound import session_factory_for, spawn
+from app.messaging.outbound import deliver_conversation
+from app.messaging.providers import continue_links, enabled_providers
 from app.models.schema import Conversation, ConversationState, Message, OptOut, Shipment
 from app.tms.client import TmsError
 from app.tms.schemas import TmsNdrEvent
@@ -249,6 +253,13 @@ async def get_chat_conversation(
         "language": conv.language,
         "opted_out": conv.opted_out,
         "call_waiting": await _call_is_waiting(request, session, conv, shipment),
+        "continue_links": (
+            continue_links(get_app_settings(request), conv.id)
+            if conv.channel == "whatsapp_web"
+            and not conv.opted_out
+            and conv.tms_key_hash == hash_tms_key(get_app_settings(request).TMS_API_KEY.strip())
+            else {}
+        ),
         "messages": [
             {
                 "direction": m.direction,
@@ -291,56 +302,11 @@ async def post_chat_message(
             detail="Conversation not found",
         )
 
+    replies = await run_customer_turn(request.app, session, conv, shipment, text)
     settings = get_app_settings(request)
-    tenant_api_key = ""
-    if shipment.tms_key_ref:
-        if not settings.DATA_ENCRYPTION_KEY:
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="Server encryption key is not configured",
-            )
-        try:
-            tenant_api_key = decrypt_secret(shipment.tms_key_ref, settings.DATA_ENCRYPTION_KEY)
-        except Exception as exc:
-            logger.error("chat_tms_key_decrypt_failed conv_id=%s", conv.id)
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail="Unable to decrypt tenant TMS credentials",
-            ) from exc
-    else:
-        tenant_api_key = settings.TMS_API_KEY.strip()
-
-    if not tenant_api_key:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="TMS API key is not configured for this conversation",
-        )
-
-    orchestrator = get_orchestrator(request)
-    model_override = getattr(request.app.state, "llm_model_override", None)
-    async with open_tms_client(request, tenant_api_key) as tms_client:
-        replies = await orchestrator.handle_customer_message(
-            session,
-            conv_uuid,
-            text,
-            tms_client,
-            model_override=model_override,
-        )
-
-    await session.refresh(conv)
-    ws_manager = get_ws_manager(request)
-    if ws_manager is not None:
-        await ws_manager.broadcast(
-            {
-                "event": "conversation_updated",
-                "conversation_id": str(conv.id),
-                "awb": conv.awb,
-                "state": conv.state,
-                "language": conv.language,
-                "final_action": conv.final_action,
-                "opted_out": conv.opted_out,
-            }
-        )
+    if conv.channel in enabled_providers(settings):
+        # The customer moved to a messaging app but wrote on the web page.
+        spawn(request.app, deliver_conversation(session_factory_for(request.app), settings, conv.id))
 
     return {
         "messages": [{"text": msg} for msg in replies],

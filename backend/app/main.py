@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.auth import router as auth_router
 from app.api.chat_routes import router as chat_router
 from app.api.eval_routes import router as eval_router
+from app.api.messaging_routes import router as messaging_router
 from app.api.ops_routes import router as ops_router
 from app.api.webhook_routes import router as webhook_router
 from app.api.ws_hub import ConnectionManager, router as ws_router
@@ -26,6 +27,8 @@ from app.voice.gemini_live import router as voice_router
 from app.core.config import Settings, get_settings
 from app.core.db import get_db, get_session_factory
 from app.core.logging import configure_logging, scrub_pii
+from app.messaging.inbound import drain, resume_unanswered, spawn
+from app.messaging.providers import enabled_providers
 from app.models.seed import seed_default_brands
 from app.services.orchestrator import Orchestrator
 from app.tms.client import TmsClient
@@ -104,7 +107,10 @@ def create_app(
                     "startup_brand_seed_skipped error_type=%s",
                     type(exc).__name__,
                 )
+            if enabled_providers(effective_settings):
+                spawn(_app, resume_unanswered(_app, effective_settings))
         yield
+        await drain(_app, timeout_seconds=8)
 
     application = FastAPI(
         title="Dellivery NDR Rescue API",
@@ -118,6 +124,7 @@ def create_app(
     application.state.orchestrator = Orchestrator(effective_settings)
     application.state.ws_manager = ConnectionManager()
     application.state.active_voice_calls = set()
+    application.state.messaging_tasks = set()
     application.state.rate_limiter = PostgresRateLimiter(
         get_session_factory(),
         rpm=effective_settings.TMS_RATE_LIMIT_RPM,
@@ -166,6 +173,7 @@ def create_app(
     application.include_router(eval_router)
     application.include_router(chat_router)
     application.include_router(webhook_router)
+    application.include_router(messaging_router)
     application.include_router(ops_router)
     application.include_router(ws_router)
     application.include_router(voice_router)
