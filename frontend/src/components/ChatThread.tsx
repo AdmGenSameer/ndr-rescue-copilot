@@ -192,12 +192,16 @@ export function ChatThread({
     };
   };
 
+  // The TMS keeps the old city unless one is sent, so a new pincode needs its city typed in.
+  const newPincode = wbPincode.trim() !== (detail.shipment.pincode || "");
+
   const writebackValid =
     wbAction === "prepaid" ||
     wbAction === "rto" ||
     (wbAction === "reattempt" && reattemptDates.some((d) => d.value === wbDate)) ||
     (wbAction === "address_update" &&
       wbLine1.trim().length > 0 &&
+      (!newPincode || wbCity.trim().length > 0) &&
       /^\d{6}$/.test(wbPincode.trim()));
 
   const writebackSummary =
@@ -698,7 +702,14 @@ export function ChatThread({
                         maxLength={6}
                         value={wbPincode}
                         onChange={(e) => {
-                          setWbPincode(e.target.value.replace(/\D/g, "").slice(0, 6));
+                          const pincode = e.target.value.replace(/\D/g, "").slice(0, 6);
+                          const stored = detail.shipment.city || "";
+                          setWbPincode(pincode);
+                          if (pincode === (detail.shipment.pincode || "")) {
+                            setWbCity((city) => city || stored);
+                          } else if (wbPincode === (detail.shipment.pincode || "")) {
+                            setWbCity((city) => (city === stored ? "" : city));
+                          }
                           setWbConfirming(false);
                         }}
                         placeholder="411021"
@@ -717,7 +728,7 @@ export function ChatThread({
                       />
                     </label>
                     <label className="flex flex-col gap-1 text-xs font-medium text-ink-muted">
-                      <span>City (optional)</span>
+                      <span>{newPincode ? "City (needed for a new pincode)" : "City (optional)"}</span>
                       <input
                         type="text"
                         value={wbCity}

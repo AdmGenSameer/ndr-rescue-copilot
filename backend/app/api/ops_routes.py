@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func, or_, select, union
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agent.address_parser import parse_address_locally, redact_for_llm
 from app.agent.validators import (
     is_valid_pincode_format,
     resolve_reattempt_date,
@@ -43,6 +44,7 @@ from app.models.schema import (
 )
 from app.services.attention import attention_conditions
 from app.services.brands import get_brand_config
+from app.services.orchestrator import decrypt_shipment_pii
 from app.tms.client import TmsError
 from app.tms.writeback import (
     TmsRetryRefused,
@@ -684,7 +686,13 @@ async def ops_reply_conversation(
         )
 
     now = datetime.now(UTC)
-    masked = scrub_pii(text)
+    # The masked text is replayed to the model as history once the chat is released.
+    name, address = (
+        decrypt_shipment_pii(shipment, get_app_settings(request).DATA_ENCRYPTION_KEY)
+        if shipment is not None
+        else ("", "")
+    )
+    masked = redact_for_llm(text, name, address, parse_address_locally(text))
     msg = Message(
         conversation_id=conv.id,
         direction="outbound",
@@ -826,10 +834,19 @@ async def ops_writeback_conversation(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail=f"Pincode {clean_pin} is not serviceable",
             )
+        city = (body.city or "").strip() or pin_result.city or ""
+        if not city:
+            # The TMS keeps the old city when none is sent, which is wrong for a new area.
+            if clean_pin != (shipment.pincode or ""):
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail="Enter the city for the new pincode",
+                )
+            city = shipment.city or ""
         payload = {
             "line1": clean_line1,
             "landmark": (body.landmark or "").strip(),
-            "city": (body.city or "").strip() or pin_result.city or shipment.city or "",
+            "city": city,
             "pincode": clean_pin,
         }
     elif action == "prepaid":

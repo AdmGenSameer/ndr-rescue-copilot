@@ -21,9 +21,11 @@ from app.models.schema import (
     TimelineEvent,
 )
 from app.models.seed import seed_default_brands
+from app.services.orchestrator import Orchestrator
 from app.tms.writeback import compute_idempotency_key
 from tests.fake_tms import FakeTmsServer
 from tests.test_api_eval import _build_tms_factory, _make_async_client, _make_settings, _override_db
+from tests.test_orchestrator import _function_model_returning
 
 pytestmark = pytest.mark.asyncio
 
@@ -458,3 +460,70 @@ async def test_ops_retry_address_update_requires_line1_and_never_sends_redacted(
         assert retried.json()["idempotency_key"] == idem_key
 
     assert fake_tms.get_shipment_state(api_key, shipment.awb)["address_line1"] == "House 19, Park Lane"
+
+
+async def test_a_new_pincode_needs_its_city(db_session: AsyncSession, db_engine: AsyncEngine) -> None:
+    """The TMS keeps the old city when none is sent, so the desk has to name it."""
+    api_key = f"dlv_opscity_{uuid4().hex[:8]}"
+    fake_tms = FakeTmsServer(rpm_limit=60)
+    settings = _make_settings(OPS_API_TOKEN="ops-city")
+    shipment, conv = await _seed_takeover_conv(
+        db_session, fake_tms, api_key=api_key, enc_key=settings.DATA_ENCRYPTION_KEY
+    )
+    app = create_app(
+        tms_client_factory=_build_tms_factory(fake_tms, db_engine), settings_override=settings
+    )
+    _override_db(app, db_session)
+    body = {"action": "address_update", "line1": "Flat 42, MG Road", "pincode": "600001"}
+    async with _make_async_client(app) as client:
+        for city, expected in ((None, 422), ("Chennai", 200)):
+            resp = await client.post(
+                f"/api/conversations/{conv.id}/writeback",
+                json={**body, **({"city": city} if city else {})},
+                headers={"Authorization": "Bearer ops-city"},
+            )
+            assert resp.status_code == expected, resp.text
+    assert fake_tms.get_shipment_state(api_key, shipment.awb)["city"] == "Chennai"
+    assert len([r for r in fake_tms.get_request_log() if r["method"] == "POST"]) == 1
+
+
+async def test_what_the_desk_types_never_reaches_the_model(
+    db_session: AsyncSession, db_engine: AsyncEngine
+) -> None:
+    api_key = f"dlv_opsmask_{uuid4().hex[:8]}"
+    settings = _make_settings(OPS_API_TOKEN="ops-mask")
+    shipment, conv = await _seed_takeover_conv(
+        db_session, FakeTmsServer(), api_key=api_key, enc_key=settings.DATA_ENCRYPTION_KEY
+    )
+    shipment.customer_pii_enc = encrypt_secret('{"name": "Aarav Mehta"}', settings.DATA_ENCRYPTION_KEY)
+    shipment.address_line1_enc = encrypt_secret("Lotus Residency", settings.DATA_ENCRYPTION_KEY)
+    await db_session.commit()
+    app = create_app(
+        tms_client_factory=_build_tms_factory(FakeTmsServer(), db_engine), settings_override=settings
+    )
+    _override_db(app, db_session)
+    text = "Hi Aarav, not Lotus Residency, we will deliver to Flat 12, Rose Apartments, MG Road"
+    async with _make_async_client(app) as client:
+        resp = await client.post(
+            f"/api/conversations/{conv.id}/reply",
+            json={"text": text},
+            headers={"Authorization": "Bearer ops-mask"},
+        )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["message"]["body_raw"] == text
+
+    conv.state = ConversationState.AWAITING_REPLY.value
+    await db_session.commit()
+    prompts: list[str] = []
+    await Orchestrator(settings=_make_settings(TEXT_LLM_MODEL="")).handle_customer_message(
+        db_session,
+        conv.id,
+        "what happens next then",
+        None,
+        model_override=_function_model_returning(
+            {"intent": "clarify", "detected_language": "en", "reply_text": "ok"}, captured_prompts=prompts
+        ),
+    )
+    assert prompts and "agent: Hi [" in prompts[0]
+    for secret in ("Aarav", "Lotus", "Rose Apartments", "MG Road"):
+        assert secret not in prompts[0]
