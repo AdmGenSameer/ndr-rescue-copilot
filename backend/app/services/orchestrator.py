@@ -64,6 +64,7 @@ from app.tms.writeback import (
     TmsWriteUnknownOutcomeError,
     execute_idempotent_write,
     successful_writes,
+    was_changed_elsewhere,
 )
 
 logger = logging.getLogger(__name__)
@@ -226,6 +227,8 @@ class _TurnOutcome:
     language: Language | None = None
     # The customer also asked for a perk: state the refusal before this reply.
     refuse_perk_first: bool = False
+    # The reply says this request is booked already, on the word of our own record.
+    already_booked: dict[str, Any] | None = None
     timeline_events: list[tuple[TimelineActor, str, dict[str, Any]]] = field(default_factory=list)
 
 
@@ -233,7 +236,7 @@ def _message_channel_for(conv_channel: str) -> str:
     return "voice" if conv_channel == "voice_live" else "chat"
 
 
-def _decrypt_shipment_pii(shipment: Shipment, encryption_key: str) -> tuple[str, str]:
+def decrypt_shipment_pii(shipment: Shipment, encryption_key: str) -> tuple[str, str]:
     """Decrypt customer name and stored address strictly in memory for masking only."""
     if not encryption_key:
         return "", ""
@@ -945,7 +948,13 @@ def _reattempt_outcome(
             refuse_perk_first=perk_asked,
         )
 
-    if snap.standing is not None and snap.standing.booked == (target_date.isoformat(), valid_slot):
+    pending = {
+        "action": "reattempt",
+        "date": target_date.isoformat(),
+        "slot": valid_slot,
+        "note": "",
+    }
+    if snap.standing is not None and snap.standing.booked == (pending["date"], valid_slot):
         reply = _standing_text(snap, language)
         return _TurnOutcome(
             reply_text=reply,
@@ -954,14 +963,9 @@ def _reattempt_outcome(
             pending_action=None,
             language=language,
             refuse_perk_first=perk_asked,
+            already_booked=pending,
         )
 
-    pending = {
-        "action": "reattempt",
-        "date": target_date.isoformat(),
-        "slot": valid_slot,
-        "note": "",
-    }
     reply, masked = _render_confirmation(snap, language, pending)
     return _TurnOutcome(
         reply_text=reply,
@@ -1771,7 +1775,7 @@ class Orchestrator:
             await session.commit()
             return []
 
-        raw_name, raw_addr = _decrypt_shipment_pii(shipment, self.settings.DATA_ENCRYPTION_KEY)
+        raw_name, raw_addr = decrypt_shipment_pii(shipment, self.settings.DATA_ENCRYPTION_KEY)
         current_lang = Language(conv.language)
         lang = detect_language(text, fallback=current_lang)
 
@@ -1976,6 +1980,15 @@ class Orchestrator:
                 now=now,
                 perk_asked=perk_asked,
             )
+
+        wanted = outcome.already_booked
+        if wanted and await was_changed_elsewhere(tms_client, snap.awb, "reattempt", wanted):
+            outcome.reply_text, outcome.reply_masked = _render_confirmation(
+                snap, outcome.language or snap.language, wanted
+            )
+            outcome.new_state = ConversationState.AWAITING_CONFIRMATION.value
+            outcome.pending_action = wanted
+            outcome.timeline_events.append(_confirmation_requested(wanted))
 
         if perk_asked or outcome.refuse_perk_first:
             _prefix_perk_refusal(outcome, snap.language)
@@ -2495,7 +2508,7 @@ class Orchestrator:
         held_date = (conv.pending_action or {}).get("date")
         if held_date and resolve_reattempt_date(None, held_date, now_utc=now)[1]:
             conv.pending_action = (conv.pending_action or {}).get("also")
-        raw_name, raw_addr = _decrypt_shipment_pii(shipment, self.settings.DATA_ENCRYPTION_KEY)
+        raw_name, raw_addr = decrypt_shipment_pii(shipment, self.settings.DATA_ENCRYPTION_KEY)
         question = _open_question(
             _build_snapshot(
                 conv,

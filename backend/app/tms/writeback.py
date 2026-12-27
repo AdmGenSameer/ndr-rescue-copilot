@@ -95,6 +95,8 @@ class TmsWriteUnknownOutcomeError(TmsError):
 # A later write of either kind replaces the earlier one on the TMS, so "the write that still
 # stands" has to be looked up across both.
 _DELIVERY_PLAN_ACTIONS = ("reattempt", "rto")
+# The other actions are left out: a paid order no longer looks like the switch we sent.
+_REPLACEABLE_ELSEWHERE = ("reattempt", "address_update")
 
 
 def _key_prefix(tms_key_hash: str, awb: str, ndr_id: str, action: str) -> str:
@@ -178,6 +180,31 @@ def _still_stands(
         return True  # The reason is free text, and a second return changes nothing.
     # Digests, because the stored payload is masked and two addresses would look the same.
     return latest.idempotency_key[len(prefix) :].split(":")[0] == first_key[len(prefix) :]
+
+
+def _was_replaced(remote: TmsShipment, action: str, payload: dict[str, Any]) -> bool:
+    """True if the TMS shows this write was undone or overwritten and it can still be sent again.
+
+    Any other status (out for delivery, delivered) proves nothing, and sending again then could
+    book the same parcel twice.
+    """
+    if remote.status.strip().upper() not in ("NDR", "REATTEMPT_SCHEDULED"):
+        return False
+    return not _reconcile_shipment_write(remote, action, payload)[0]
+
+
+async def was_changed_elsewhere(
+    client: TmsClient, awb: str, action: str, payload: dict[str, Any]
+) -> bool:
+    """Ask the TMS whether a write we have on record no longer stands, for example moved by the brand."""
+    if action not in _REPLACEABLE_ELSEWHERE:
+        return False
+    try:
+        return _was_replaced(await client.get_shipment(awb), action, payload)
+    except TmsError as exc:
+        # Unreadable: our own record is the best there is, and nothing is sent blind.
+        logger.warning("tms_standing_check_failed awb=%s action=%s error=%s", awb, action, exc.safe_detail)
+        return False
 
 
 def _mask_value(key: str | None, value: Any) -> Any:
@@ -338,11 +365,12 @@ async def execute_idempotent_write(
     endpoint: str,
     payload: dict[str, Any],
     *,
-    over_return: bool = False,
+    overwritten: bool = False,
 ) -> TmsWriteResult:
     """Execute a tenant-isolated, ledger-backed idempotent TMS write with reconciliation.
 
-    ``over_return`` means the TMS shows a return, so no earlier write of ours still stands.
+    ``overwritten`` means the TMS shows a return or another booking, so no earlier write of ours
+    still stands.
     """
     # Capture plain scalars before any commit so AsyncSession never triggers lazy loads.
     shipment_id = shipment.id
@@ -357,7 +385,7 @@ async def execute_idempotent_write(
     first_key = compute_idempotency_key(tms_key_hash, awb, ndr_id, action, payload)
     replaceable = _DELIVERY_PLAN_ACTIONS if action in _DELIVERY_PLAN_ACTIONS else (action,)
     earlier = await successful_writes(session, shipment, *replaceable)
-    if earlier and not over_return and _still_stands(
+    if earlier and not overwritten and _still_stands(
         earlier[-1], action, _key_prefix(tms_key_hash, awb, ndr_id, action), first_key
     ):
         standing = earlier[-1]
@@ -365,7 +393,9 @@ async def execute_idempotent_write(
             standing, awb=awb, action=action, idempotency_key=standing.idempotency_key
         )
         await session.commit()
-        return result
+        # Read now, not before the call: an older read could miss a booking made a moment ago.
+        if not await was_changed_elsewhere(client, awb, action, payload):
+            return result
     # Counting returns too: a booking whose answer was lost, then a return, then the same booking
     # must not reuse the first key, or the TMS replays "booked" while the return stands.
     revision = len(earlier)
@@ -593,6 +623,32 @@ async def execute_idempotent_write(
             attempts=recorded_attempts,
         ) from exc
 
+    # A reused key only replays the first answer, so the shipment has to show what stands now.
+    replaced = False
+    if prior_attempts and not overwritten and action in _REPLACEABLE_ELSEWHERE:
+        try:
+            remote = await client.get_shipment(awb)
+        except TmsError as exc:
+            remote = None
+            logger.warning("tms_replay_check_failed awb=%s action=%s error=%s", awb, action, exc.safe_detail)
+        returning = remote is not None and remote.status.strip().upper() == "RTO_CONFIRMED"
+        if remote is None or returning:
+            ledger = await _lock_ledger_row(
+                session, idempotency_key=idempotency_key, tms_key_hash=tms_key_hash
+            )
+            if ledger.status != IdempotencyStatus.SUCCEEDED.value:
+                ledger.status = IdempotencyStatus.UNKNOWN_TIMEOUT.value
+            await session.commit()
+            raise TmsWriteUnknownOutcomeError(
+                f"TMS replayed {action} on {awb}, but it could not be confirmed",
+                idempotency_key=idempotency_key,
+                awb=awb,
+                action=action,
+                status_code=status_code,
+                attempts=prior_attempts + max(http_attempts, 1),
+            )
+        replaced = _was_replaced(remote, action, payload)
+
     # Success path: record SUCCEEDED with PII-masked response body.
     total_attempts = prior_attempts + max(http_attempts, 1)
     ledger = await _lock_ledger_row(
@@ -629,6 +685,11 @@ async def execute_idempotent_write(
         },
     )
     await session.commit()
+    if replaced:
+        # The old key is settled now, so this second pass is a new write with a new key.
+        return await execute_idempotent_write(
+            session, client, shipment, conversation_id, action, endpoint, payload, overwritten=True
+        )
     return result
 
 
@@ -656,7 +717,7 @@ async def execute_reattempt_over_return(
     """
     for _ in range(2):
         result = await execute_idempotent_write(
-            session, client, shipment, conversation_id, "reattempt", endpoint, payload, over_return=True
+            session, client, shipment, conversation_id, "reattempt", endpoint, payload, overwritten=True
         )
         try:
             remote = await client.get_shipment(shipment.awb)
