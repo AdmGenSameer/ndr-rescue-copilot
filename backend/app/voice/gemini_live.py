@@ -21,7 +21,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.address_parser import parse_address_locally, redact_for_llm
 from app.agent.claim_filter import output_claims_completed_action
-from app.agent.guards import GuardKind, check_pre_llm_guards
+from app.agent.guards import (
+    GuardKind,
+    check_pre_llm_guards,
+    is_acknowledgement,
+    is_spoken_yes,
+)
 from app.agent.language import detect_language
 from app.models.schema import Language
 from app.agent.templates import render_template
@@ -107,6 +112,10 @@ _NOT_BOOKED_SAY = (
     "person from the delivery team will check and get back to them. Do not say it is booked."
 )
 _ANSWER_MISSING = {"ok": False, "error": "ask_customer_and_wait_for_reply"}
+_ASK_FOR_A_CLEAR_YES = (
+    "That was not a clear yes. Ask again and wait for a clear yes, such as 'yes', 'haan' or "
+    "'ஆம்', or ask them to type Yes in the chat."
+)
 
 
 class CallTurns:
@@ -252,7 +261,7 @@ def build_masked_voice_system_instruction(
         "2. No promises: Never promise discounts, refunds, waivers, or free delivery.\n"
         f"3. Re-attempt window: only these dates are open: {', '.join(_open_dates(now))}. NEVER Sunday. If the customer asks for any other day, politely offer the nearest open one. Never pick a day or time the customer did not say; ask.\n"
         "4. Two-turn confirmation: First call propose_outcome with the chosen action, read back the non-PII summary clearly, and ask for explicit confirmation. "
-        "Wait for the customer's clear yes before calling confirm_and_write_tms.\n"
+        "Wait for the customer's clear yes before calling confirm_and_write_tms. If what you heard is unclear or off topic, ask again.\n"
         "Until confirm_and_write_tms returns ok:true, the delivery is NOT booked: never say it is scheduled, booked, updated or done. "
         "Ask 'Shall I book ...?' instead. If a tool returns ok:false, never claim success; follow its 'say' text if it has one.\n"
         "5. Opt-out: If the customer says STOP, do not call again, or withdraws consent, immediately call opt_out_customer, apologize briefly, and end the call.\n"
@@ -419,6 +428,9 @@ class VoiceToolExecutor:
         self._waiting_for: str | None = "read_back"
         # The exact request read out on this call; the customer can type another in the chat.
         self.read_out: dict[str, Any] | None = None
+        # What the customer has said in reply, and whether it was neither a yes nor a no.
+        self._answer = ""
+        self._unclear = False
         self._wrote = False
         self.claimed_early = False
 
@@ -426,14 +438,27 @@ class VoiceToolExecutor:
         """The agent spoke, so what the customer says next answers it."""
         if self._waiting_for == "read_back":
             self._waiting_for = "customer"
+        self._answer, self._unclear = "", False
 
     def note_customer_turn(self, text: str) -> None:
-        """The customer answered. A no, or a yes that depends on a perk, isn't consent."""
+        """The customer answered. Only a clear yes, with no condition, is consent.
+
+        A pause splits one answer into several calls, so the whole answer is judged each time.
+        """
         if self._waiting_for == "read_back" or not text.strip():
             return
-        guard = check_pre_llm_guards(text, self._language())
-        consent = guard is None or guard.kind == GuardKind.CONFIRM_YES
+        self._answer = f"{self._answer} {text.strip()}".strip()
+        guard = check_pre_llm_guards(self._answer, self._language())
+        declined = guard is not None and guard.kind != GuardKind.CONFIRM_YES
+        slot = (self.read_out or {}).get("slot")
+        consent = not declined and (
+            guard is not None
+            or is_spoken_yes(self._answer, slot)
+            # "Thank you" after a yes doesn't take it back.
+            or (self._waiting_for is None and is_acknowledgement(text))
+        )
         self._waiting_for = None if consent else "customer"
+        self._unclear = not consent and not declined
 
     async def finish_customer_turn(self, text: str) -> bool:
         """Opt out at once if the customer said STOP, whatever the model makes of it."""
@@ -649,6 +674,7 @@ class VoiceToolExecutor:
         masked_pending = _mask_pending_payload(pending)
         self._waiting_for = "read_back"
         self.read_out = pending
+        self._answer, self._unclear = "", False
         self.conversation.pending_action = pending
         self.conversation.state = ConversationState.AWAITING_CONFIRMATION.value
         self._append_event(
@@ -732,6 +758,9 @@ class VoiceToolExecutor:
                 "say": "Nothing is booked. Ask what the customer wants now, then call propose_outcome.",
             }
         if self._waiting_for is not None:
+            if self._unclear:
+                say = f"{_ASK_FOR_A_CLEAR_YES} {self._read_back(pending)}"
+                return {**_ANSWER_MISSING, "say": say}
             return dict(_ANSWER_MISSING)
 
         action = str(pending["action"]).strip().lower()
@@ -859,6 +888,7 @@ class VoiceToolExecutor:
             self.conversation.pending_action = waiting
             self._waiting_for = "read_back"
             self.read_out = waiting
+            self._answer, self._unclear = "", False
             self.conversation.state = (
                 ConversationState.AWAITING_CONFIRMATION.value
                 if next_confirmable

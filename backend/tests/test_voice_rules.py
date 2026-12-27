@@ -303,3 +303,74 @@ async def test_turns_merge_fragments_so_split_addresses_are_masked(call: Any) ->
     assert [row.direction for row in rows] == ["inbound", "outbound"]
     assert "Lotus" not in rows[0].body_raw
     assert rows[1].body_raw == "Please do not say your address."
+
+
+async def _asked(call: Any, slot: str = "morning") -> None:
+    await call.propose_outcome("reattempt", date=_MONDAY, slot=slot)
+    call.note_agent_speech()
+
+
+@pytest.mark.parametrize(
+    "reply",
+    ["How did it?", "hello", "kya?", "haan lekin shaam ko", "shaam theek hai", "subah", "Ich"],
+)
+async def test_an_unclear_reply_is_not_a_yes(call: Any, reply: str) -> None:
+    await _asked(call)
+    call.note_customer_turn(reply)
+    result = await call.confirm_and_write_tms()
+    assert result["error"] == "ask_customer_and_wait_for_reply"
+    assert "clear yes" in result["say"]
+    assert call.writes("/reattempt") == []
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "Yes, book it.",
+        "Haan bhai kar do yaar",
+        "हां, दे दो।",
+        "हाँ सुबह ठीक है",
+        "haan subah theek hai",
+        "जी हाँ, बुक कर दीजिए",
+        "ஆமா, பண்ணுங்க",
+        "yes morning is fine",
+    ],
+)
+async def test_a_natural_spoken_yes_books(call: Any, reply: str) -> None:
+    await _asked(call)
+    call.note_customer_turn(reply)
+    assert (await call.confirm_and_write_tms())["ok"] is True
+    assert len(call.writes("/reattempt")) == 1
+
+
+async def test_a_yes_heard_in_two_pieces_books(call: Any) -> None:
+    await _asked(call)
+    call.note_customer_turn("haan")
+    call.note_customer_turn(" subah theek hai")
+    assert (await call.confirm_and_write_tms())["ok"] is True
+
+
+async def test_a_condition_heard_after_the_yes_blocks(call: Any) -> None:
+    await _asked(call)
+    call.note_customer_turn("yes")
+    call.note_customer_turn(" but only if it is free")
+    assert (await call.confirm_and_write_tms())["ok"] is False
+    assert call.writes("/reattempt") == []
+
+
+async def test_thanks_after_the_yes_keeps_it(call: Any) -> None:
+    await _asked(call)
+    call.note_customer_turn("yes")
+    call.note_agent_speech()
+    call.note_customer_turn("thank you")
+    assert (await call.confirm_and_write_tms())["ok"] is True
+
+
+async def test_a_yes_after_being_asked_again_books_once(call: Any) -> None:
+    await _asked(call)
+    call.note_customer_turn("How did it?")
+    assert (await call.confirm_and_write_tms())["ok"] is False
+    call.note_agent_speech()
+    call.note_customer_turn("haan")
+    assert (await call.confirm_and_write_tms())["ok"] is True
+    assert len(call.writes("/reattempt")) == 1

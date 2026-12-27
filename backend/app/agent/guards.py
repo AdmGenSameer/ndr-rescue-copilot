@@ -499,7 +499,11 @@ def _normalize_for_exact_confirm(text: str) -> str:
     return re.sub(r"\s+", " ", cleaned).strip()
 
 
-def _is_plain_yes(normalized: str) -> bool:
+def _is_plain_yes(
+    normalized: str,
+    fillers: frozenset[str] = _CONFIRM_FILLERS,
+    max_words: int = _MAX_CONFIRM_WORDS,
+) -> bool:
     """True if the whole message is yes-phrases plus politeness, with at least one yes.
 
     Any other word ("but", "evening", "nahi") or a "?" makes it a qualified reply for the LLM.
@@ -507,7 +511,7 @@ def _is_plain_yes(normalized: str) -> bool:
     if normalized in _CONFIRM_YES_SET:
         return True
     words = normalized.split()
-    if not words or len(words) > _MAX_CONFIRM_WORDS or set(words) == {"ha"}:  # "ha ha" is laughter
+    if not words or len(words) > max_words or set(words) == {"ha"}:  # "ha ha" is laughter
         return False
     # states[i]: which of {no yes yet, yes seen} are reachable after consuming the first i words.
     states: list[set[bool]] = [set() for _ in range(len(words) + 1)]
@@ -515,7 +519,7 @@ def _is_plain_yes(normalized: str) -> bool:
     for start in range(len(words)):
         for end in range(start + 1, len(words) + 1):
             phrase = " ".join(words[start:end])
-            if phrase in _CONFIRM_FILLERS:
+            if phrase in fillers:
                 states[end] |= states[start]
             elif phrase in _CONFIRM_YES_SET and states[start]:
                 states[end].add(True)
@@ -562,6 +566,31 @@ def slot_only_reply(text: str) -> str | None:
     if rest and not (_is_plain_yes(" ".join(rest)) or _is_plain_yes(" ".join(others))):
         return None
     return slots.pop()
+
+
+# What people add around a yes on a phone call. None of these is a yes by itself.
+_SPOKEN_FILLERS = frozenset(
+    {
+        "bhai", "yaar", "arey", "भाई", "यार", "अरे",
+        "book", "book it", "book karo", "kar dijiye", "de do", "de dijiye",
+        "बुक", "बुक करो", "कर दीजिए", "कर दीजिये", "दे दो", "दे दीजिए",
+        "பண்ணுங்க", "புக் பண்ணுங்க", "அனுப்புங்க",
+    }
+)
+_MAX_SPOKEN_WORDS = 16
+
+
+def is_spoken_yes(text: str, slot: str | None = None) -> bool:
+    """True only for a clear spoken yes, which may repeat the slot that was read out.
+
+    Used by the voice bridge before a write: speech that was misheard or off topic is not consent.
+    """
+    words = _normalize_for_exact_confirm(text).split()
+    repeated = {word for word, name in _SLOT_WORDS.items() if name == slot}
+    fillers = _CONFIRM_FILLERS | _SPOKEN_FILLERS
+    if repeated & set(words):
+        fillers |= repeated | _SLOT_FILLERS
+    return _is_plain_yes(" ".join(words), fillers, _MAX_SPOKEN_WORDS)
 
 
 def check_pre_llm_guards(text: str, language: Language) -> GuardResult | None:
