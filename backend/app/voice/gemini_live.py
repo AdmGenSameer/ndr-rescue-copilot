@@ -55,7 +55,7 @@ from app.models.schema import (
 )
 from app.services.brands import get_brand_config
 from app.services.cost import compute_cost_inr
-from app.services.orchestrator import carry_waiting_request
+from app.services.orchestrator import carry_waiting_request, decrypt_shipment_pii
 from app.tms.client import TmsClient, TmsError
 from app.tms.writeback import (
     TmsWritePermanentError,
@@ -166,9 +166,9 @@ def _mask_pending_payload(pending: dict[str, Any] | None) -> dict[str, Any]:
     return masked
 
 
-def _mask_transcript_text(text: str) -> str:
+def _mask_transcript_text(text: str, name: str = "", address: str = "") -> str:
     parsed = parse_address_locally(text)
-    cleaned = redact_for_llm(text, parsed_addr=parsed).strip()
+    cleaned = redact_for_llm(text, name, address, parsed).strip()
     return cleaned[:_MAX_TEXT_INPUT_CHARS]
 
 
@@ -785,7 +785,13 @@ class VoiceToolExecutor:
             if not str(pending.get("line1") or "").strip():
                 return {"ok": False, "error": "address_line1_required_collect_via_chat"}
 
-        if action != "rto" and await self._is_being_returned():
+        returned = action != "rto" and await self._is_being_returned()
+        # A STOP in the chat may have arrived while the TMS was answering.
+        await self.session.refresh(self.conversation, with_for_update=returned or None)
+        if await self._is_opted_out():
+            await self.session.commit()
+            return {"ok": False, "error": "conversation_opted_out"}
+        if returned:
             self.conversation.state = ConversationState.HUMAN_TAKEOVER.value
             self.conversation.pending_action = None
             self.conversation.next_reminder_at = None
@@ -1133,10 +1139,26 @@ class VoiceToolExecutor:
         self._append_event("guard_triggered", {"kind": "false_booking_claim", "channel": "voice"})
         await self.session.commit()
 
-    async def close(self) -> None:
-        """Leave the chat to the desk if the customer may wrongly think something is booked."""
+    async def _wait_for_another_call(self) -> None:
+        """Let a customer whose line dropped mid-question answer the page's call again."""
+        await self.session.refresh(self.conversation, with_for_update=True)
+        if (
+            self.read_out is not None
+            and not self._wrote
+            and not self.conversation.opted_out
+            and self.conversation.state == ConversationState.AWAITING_CONFIRMATION.value
+            and self.conversation.pending_action == self.read_out
+        ):
+            self.conversation.state = ConversationState.VOICE_ESCALATED.value
+        await self.session.commit()
+
+    async def close(self, *, dropped: bool = False) -> None:
+        """Settle what the call left open; ``dropped`` means nobody chose to end it."""
+        # The customer may wrongly think something is booked, so leave the chat to the desk.
         if self.claimed_early and not self._wrote and not self.conversation.opted_out:
             await self._flag_for_desk("voice_false_booking_claim")
+        if dropped:
+            await self._wait_for_another_call()
 
 
 async def persist_voice_session_end(
@@ -1169,9 +1191,11 @@ async def persist_voice_session_end(
         settings,
     )
 
+    # Saved calls are replayed to the text model as history.
+    name, address = decrypt_shipment_pii(shipment, settings.DATA_ENCRYPTION_KEY)
     saved_count = 0
     for role, raw_text, said_at in transcripts[:_MAX_TRANSCRIPT_ENTRIES]:
-        masked_text = _mask_transcript_text(raw_text)
+        masked_text = _mask_transcript_text(raw_text, name, address)
         if not masked_text:
             continue
         direction = "inbound" if role == "customer" else "outbound"
@@ -1685,7 +1709,11 @@ async def _run_voice_call(
                             end_reason = "opt_out"
                         if executor.is_false_claim(spoken):
                             await executor.note_false_claim()
-                        await executor.close()
+                        # Nobody who hung up, said STOP or used up the time is rung again.
+                        await executor.close(
+                            dropped=is_customer
+                            and end_reason not in ("hangup", "opt_out", "time_limit")
+                        )
                     if end_reason in ("opt_out", "time_limit"):
                         await _send_ws_json_safe(
                             websocket, {"type": "status", "status": end_reason}

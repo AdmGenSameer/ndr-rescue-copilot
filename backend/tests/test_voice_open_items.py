@@ -4,11 +4,11 @@ from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app.agent.validators import IST
-from app.models.schema import ConversationState, TimelineEvent
+from app.models.schema import Conversation, ConversationState, TimelineEvent
 from app.tms.client import TmsError
 from app.voice.gemini_live import VoiceToolExecutor
 from tests.fake_tms import FakeTmsServer
@@ -276,5 +276,46 @@ async def test_voice_opt_out_after_booking_preserves_final_action(
         assert conv.opted_out is True
         assert conv.state == ConversationState.OPTED_OUT.value
         assert conv.final_action == "reattempt"
+    finally:
+        await tms_client.aclose()
+
+
+async def test_stop_in_the_chat_survives_a_return_check_on_the_call(
+    db_session: AsyncSession, db_engine: AsyncEngine
+) -> None:
+    api_key = f"dlv_vstop_{uuid4().hex[:8]}"
+    fake_tms = FakeTmsServer(rpm_limit=60)
+    fake_tms.register_tenant(api_key)
+    shipment, conv, brand = await _seed_voice_fixture(db_session, api_key=api_key)
+    fake_tms.seed_shipment(api_key, {"awb": shipment.awb, "ndr_id": shipment.ndr_id, "brand_name": "boAt"})
+    tms_client = _build_tms_factory(fake_tms, db_engine)(api_key)
+    try:
+        executor = VoiceToolExecutor(
+            session=db_session,
+            shipment=shipment,
+            conversation=conv,
+            brand=brand,
+            tms_client=tms_client,
+            settings=_make_settings(),
+        )
+        await executor.propose_outcome(action="prepaid")
+        executor.note_agent_speech()
+        executor.note_customer_turn("yes")
+
+        async def returned_after_a_stop() -> bool:
+            await db_session.execute(
+                update(Conversation)
+                .where(Conversation.id == conv.id)
+                .values(state=ConversationState.OPTED_OUT.value, opted_out=True)
+                .execution_options(synchronize_session=False)
+            )
+            await db_session.commit()
+            return True
+
+        executor._is_being_returned = returned_after_a_stop
+        res = await executor.confirm_and_write_tms()
+        assert res["error"] == "conversation_opted_out"
+        await db_session.refresh(conv)
+        assert conv.state == ConversationState.OPTED_OUT.value
     finally:
         await tms_client.aclose()

@@ -305,6 +305,25 @@ async def test_turns_merge_fragments_so_split_addresses_are_masked(call: Any) ->
     assert rows[1].body_raw == "Please do not say your address."
 
 
+async def test_the_stored_name_is_masked_in_a_saved_call(call: Any) -> None:
+    said = datetime.now(UTC)
+    await persist_voice_session_end(
+        call.session,
+        shipment=call.shipment,
+        conversation=call.conversation,
+        settings=_make_settings(),
+        elapsed_seconds=5,
+        transcripts=[("customer", "Yes, Aarav speaking", said)],
+    )
+    saved = (
+        await call.session.execute(
+            select(Message.body_masked).where(Message.conversation_id == call.conversation.id)
+        )
+    ).scalar_one()
+    assert "speaking" in saved
+    assert "Aarav" not in saved
+
+
 async def _asked(call: Any, slot: str = "morning") -> None:
     await call.propose_outcome("reattempt", date=_MONDAY, slot=slot)
     call.note_agent_speech()

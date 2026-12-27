@@ -310,3 +310,24 @@ async def test_call_has_a_time_limit(line: _Line) -> None:
         with client.websocket_connect(line.ws) as ws:
             assert list(_frames(ws))[-1] == {"type": "status", "status": "time_limit"}
     assert (await line.events("voice_call_ended"))[0]["reason"] == "time_limit"
+
+
+@pytest.mark.parametrize(("ending", "rings_again"), [("drop", True), ("hangup", False)])
+async def test_a_dropped_call_can_be_joined_again(line: _Line, ending: str, rings_again: bool) -> None:
+    await line.open()
+    question = "Shall I send the payment link?"
+    line.live.script = [_tool("propose_outcome", action="prepaid"), _said(question)]
+    with TestClient(line.app) as client:
+        client.post(f"{line.chat}/call-pass")
+        with client.websocket_connect(line.ws) as ws:
+            while ws.receive_json().get("text") != question:
+                pass
+            ws.send_json({"type": "hangup"}) if ending == "hangup" else ws.close()
+            for _ in range(300):  # leaving the block would cancel the server's side of the call
+                if await line.events("voice_call_ended"):
+                    break
+                await asyncio.sleep(0.01)
+        assert client.get(line.chat).json()["call_waiting"] is rings_again
+        assert client.post(f"{line.chat}/call-pass").status_code == (200 if rings_again else 409)
+    conv = await line.conversation()
+    assert conv.pending_action["action"] == "prepaid"  # a yes in the chat still works
