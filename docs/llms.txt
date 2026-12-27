@@ -5,14 +5,14 @@
 ## Documentation
 - [README.md](../README.md): Setup, Docker Compose & Dokploy deploy, environment variables, `/api/eval/*` contract, smoke tests
 - [docs/discovery.md](discovery.md): M1 discovery note, users, baseline process, pilot & Week-1 metrics, scope, risks
-- [docs/architecture.md](architecture.md): System diagram, module map, state machine, PostgreSQL schema, Option A security model, ADRs
+- [ARCHITECTURE.md](../ARCHITECTURE.md): System diagram, module map, state machine, PostgreSQL schema, Option A security model, ADRs
 - [docs/api-reference.md](api-reference.md): Complete REST API & WebSocket protocol reference, auth boundaries, curl examples
 - [docs/runbook.md](runbook.md): Health checks, log inspection, troubleshooting table, rollback, eval verification, and explaining a wrong reschedule
 
 ## Core Code Paths
 - `backend/app/main.py`: FastAPI entrypoint and SPA static hosting
 - `backend/app/core/`: Settings (`config.py`), Fernet crypto (`crypto.py`), PII scrubber (`logging.py`)
-- `backend/app/models/schema.py`: SQLAlchemy 2.0 PostgreSQL schema (8 tables)
+- `backend/app/models/schema.py`: SQLAlchemy 2.0 PostgreSQL schema (11 tables)
 - `backend/app/tms/`: Resilient TMS client, shared Postgres token bucket, idempotent write-back executor
 - `backend/app/agent/`: Local Option A address parser, IST/pincode validators, 4-language templates, PydanticAI agent
 - `backend/app/services/orchestrator.py`: Conversation state machine, two-turn confirmation, `STOP` opt-out, cost accounting

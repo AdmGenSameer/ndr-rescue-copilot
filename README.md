@@ -47,6 +47,77 @@ Internet (HTTPS / WSS)
 
 ---
 
+## Live Demo & Test Logins
+
+**Live site:** https://ndr.ginux.tech
+
+**No login is needed.** The demo runs with `OPS_LOGIN_REQUIRED=false`, so there is no username or password.
+
+| Page | What to try |
+|---|---|
+| [`/`](https://ndr.ginux.tech/) | Ops Console: open a conversation, read its audit trail, take over, reply, release. |
+| [`/chat`](https://ndr.ginux.tech/chat) | Create a demo failed delivery and chat as the customer. |
+| [`/brands`](https://ndr.ginux.tech/brands) | Brand tone, languages and allowed actions. |
+| [`/eval`](https://ndr.ginux.tech/eval) | The published evaluation report. |
+
+Because the console is open, anyone with the link can take over chats, write to the TMS sandbox and edit brand rules. Use sandbox data only. To require a login, set `OPS_LOGIN_REQUIRED=true` and `OPS_API_TOKEN`; the token is then the password.
+
+To test through the API, create a TMS key with `POST /v1/sandbox/tenants`, then use the [`/api/eval/*` endpoints](#exact-apieval-contract).
+
+---
+
+## Feature Status
+
+| Feature | Status | Notes |
+|---|---|---|
+| Chat in English, Hinglish, Hindi and Tamil | ✅ Working | Web chat at `/chat/:id`. |
+| Re-attempt, address, prepaid, RTO and `STOP` write-backs | ✅ Working | Customer confirms first, except `STOP`, which applies at once. |
+| Idempotent TMS writes, rate limit, retries, reconciliation | ✅ Working | Shared by `api` and `worker` through Postgres. |
+| NDR polling, one reminder, then escalation | ✅ Working | Conversation caps apply, so a large backlog waits. |
+| Ops Console: queue, takeover, reply, audit trail, metrics | ✅ Working | Includes cost per rescued shipment. |
+| Brand rules and evaluation report | ✅ Working | |
+| `/api/eval/*` endpoints | ✅ Working | On when `ENABLE_EVAL_HOOKS=true`. |
+| Voice call | 🟡 Browser only | Gemini Live rings the customer's open chat page. Tried with few real-microphone calls. |
+| TMS webhook | 🟡 Optional | Off by default; polling is the main source. |
+| WhatsApp and Telegram | 🟡 Built, off by default | Need provider accounts; see [docs/messaging-setup.md](docs/messaging-setup.md). |
+| Calls to a real phone number | ❌ Not built | `PstnSipDialer` is an interface only. |
+| RTO rate and re-attempt success | ❌ Not measured | Need delivery outcomes from Dellivery. A "rescue" here means a booked fix, not a delivered parcel. |
+
+**Evaluation:** the published live-model run passed 352 of 352 cases (300 from the pack, 52 of our own) against a fake, flaky TMS, at about ₹0.19 of text-model cost per rescue. We had tuned on those cases by then. The first run on our 52 unseen cases passed 50 and found 3 address leaks, which were then fixed.
+
+---
+
+## AI Usage Log
+
+AI was used heavily to build this project, and it also runs inside the product.
+
+**While building**
+
+| Tool | Used for |
+|---|---|
+| Claude Code (Claude Opus 5.6 and Sonnet 5.6) | Design spec, plan, code, tests, reviews and docs. Commits it co-wrote carry a `Co-Authored-By: Claude` line. |
+| AAS skill packs ([aas-stack.json](aas-stack.json)) | Guidance given to the coding agent for FastAPI, Postgres, Gemini, security, evals and other areas. |
+
+The [design spec](docs/superpowers/specs/2026-12-24-dellivery-ndr-rescue-design.md), [plan](docs/superpowers/plans/2026-12-24-dellivery-ndr-rescue.md) and [agent rules](AGENTS.md) are in the repo.
+
+**Mistakes in the AI-assisted work that testing and review caught**
+
+| Problem | Fix |
+|---|---|
+| Hindi and Tamil addresses without a pincode reached the model prompt | `aa34aac` |
+| The model could say a booking was made when it wasn't | `6d0cffc` |
+| A repeated booking could replay an old TMS answer as success | `d2403f7`, `92ef7cf` |
+| Voice could book without a clear spoken yes | `cc77c45` |
+
+**Inside the product**
+
+| Model | Used for | Limits |
+|---|---|---|
+| Text model set by `TEXT_LLM_MODEL` (the published report used `gemini-3.8-flash`) | Understanding customer messages | Contact details and addresses are masked first. Python code checks dates, pincodes and confirmations and makes every TMS write. |
+| Gemini Live, set by `VOICE_LIVE_MODEL` | Voice calls | Hears raw call audio; the customer is told. |
+
+---
+
 ## Quickstart (Local Docker Compose)
 
 1. **Create `.env` from the template:**
@@ -213,7 +284,7 @@ For a live smoke test against `https://d2fx6o52qv8n2b.cloudfront.net`:
 | Doc | Contents |
 |---|---|
 | [docs/discovery.md](docs/discovery.md) | M1 Discovery Note: users, baseline process, pilot & Week-1 metrics, scope/non-scope, and risks. |
-| [docs/architecture.md](docs/architecture.md) | System diagram, module map, conversation state machine, PostgreSQL schema, Option A security model, and ADRs. |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | System diagram, module map, conversation state machine, PostgreSQL schema, Option A security model, ADRs, and trade-offs. |
 | [docs/api-reference.md](docs/api-reference.md) | Complete REST API & WebSocket protocol reference, auth boundaries, and curl examples. |
 | [docs/runbook.md](docs/runbook.md) | Production health checks, log/migration verification, troubleshooting table, rollback SOP, and how to explain a wrong reschedule. |
 | [docs/llms.txt](docs/llms.txt) | Compact AI/agent-readable index of documentation and core repository paths. |
