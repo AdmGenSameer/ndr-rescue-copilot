@@ -46,7 +46,7 @@
 | Reach rate (first response within 2h) | ≥55% (vs. ~35% baseline) | Tune initial template wording, brand tone, or reminder window |
 | First-turn intent & language accuracy | ≥90% on `en`/`hi`/`hinglish`/`ta` | Audit G1 eval confusion matrix & local keyword rules |
 | TMS write-back reconciliation rate | 100% (0 stuck `UNKNOWN_TIMEOUT`) | Check `idempotency_ledger` and TMS `Retry-After` pressure |
-| Human takeover / escalation rate | <20% of contacted NDRs | Inspect top escalated `reason_code`s and edge-case phrasing |
+| Human takeover / escalation rate | <20% of NDRs where the customer replied (silent chats go to voice and the desk, counted separately) | Inspect top escalated `reason_code`s and edge-case phrasing |
 | Cost per rescued shipment | <₹10 (total spend / rescues) | Review token usage, prompt size, and voice escalation frequency |
 | Customer `STOP` opt-out rate | <3% | Verify reminder cadence (strict max 1 reminder) and copy tone |
 
