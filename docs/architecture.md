@@ -8,7 +8,7 @@
 
 Dellivery NDR Rescue automates recovery of failed Cash-on-Delivery (COD) orders across **English**, **Hinglish**, **Hindi (Devanagari)**, and **Tamil script**. It combines:
 
-- Dual NDR ingestion (TMS webhook + polling fallback)
+- Dual NDR ingestion (TMS polling, plus an opt-in webhook)
 - A privacy-hardened multilingual conversation orchestrator (Option A zero-address-to-LLM)
 - Resilient, rate-limited, idempotent TMS write-backs with post-timeout reconciliation
 - A browser-based Gemini Live outbound voice fallback with a clean PSTN adapter boundary
@@ -19,7 +19,7 @@ For business context, baseline metrics, and Week-1 rollout targets, see [discove
 ### Reading Paths
 - **Operators / Evaluators:** Start with [README.md](../README.md) → [discovery.md](discovery.md) → [runbook.md](runbook.md).
 - **Backend / AI Engineers:** Start with Sections 2–6 below → [api-reference.md](api-reference.md).
-- **On-Call / Deployment:** Jump to Section 7 below and [runbook.md](runbook.md).
+- **On-Call / Deployment:** Jump to Section 2 below and [runbook.md](runbook.md).
 
 ---
 

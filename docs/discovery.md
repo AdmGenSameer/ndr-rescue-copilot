@@ -50,7 +50,7 @@
 | Cost per rescued shipment | <₹10 (median) | Review token usage, prompt size, and voice escalation frequency |
 | Customer `STOP` opt-out rate | <3% | Verify reminder cadence (strict max 1 reminder) and copy tone |
 
-**Limit on the 30-minute target:** NDRs over the conversation caps (`MAX_NEW_CONVERSATIONS_PER_CYCLE`, `MAX_OPEN_CONVERSATIONS`) are held and not contacted, newest first, so a backlog misses it. The dashboard does not report this measure; it can be computed from each shipment's `attempted_at` and first outbound message.
+**Limit on the 30-minute target:** The worker contacts the newest failed attempts first; NDRs over the conversation caps (`MAX_NEW_CONVERSATIONS_PER_CYCLE`, `MAX_OPEN_CONVERSATIONS`) are held and not contacted, so a backlog misses it. The dashboard does not report this measure; it can be computed from each shipment's `attempted_at` and first outbound message.
 
 ---
 

@@ -27,7 +27,7 @@ Internet (HTTPS / WSS)
           ▼                         ▼
 ┌─────────────────────┐   ┌───────────────────────────────┐
 │  postgres (PG 16)   │◄──┤  worker (python -m app.worker)│
-│  • shipments        │   │  • Polls open NDRs (fallback) │
+│  • shipments        │   │  • Polls open NDRs            │
 │  • conversations    │   │  • Max 1 silence reminder     │
 │  • opt_outs         │   │  • Escalates to voice / ops   │
 │  • idempotency_     │   │  • Strictly skips is_eval,    │
