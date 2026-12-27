@@ -17,15 +17,13 @@ interface StatProps {
 
 function Stat({ label, value, hint, warn = false }: StatProps) {
   return (
-    <div className="shrink-0 px-4 py-2.5 lg:min-w-0 lg:shrink lg:py-3">
-      <dt className="text-xs whitespace-nowrap text-ink-muted">{label}</dt>
+    <div className="shrink-0">
+      <dt className="text-[13px] whitespace-nowrap text-ink-muted">{label}</dt>
       <dd className="mt-0.5 flex items-baseline gap-1.5 whitespace-nowrap tabular-nums">
-        <span
-          className={`text-lg font-semibold lg:text-xl ${warn ? "text-[#92400E]" : "text-ink"}`}
-        >
+        <span className={`text-base font-semibold ${warn ? "text-[#92400E]" : "text-ink"}`}>
           {value}
         </span>
-        {hint && <span className="truncate text-xs text-ink-muted">{hint}</span>}
+        {hint && <span className="text-xs text-ink-muted">{hint}</span>}
       </dd>
     </div>
   );
@@ -37,23 +35,43 @@ export function MetricsBar({ metrics }: MetricsBarProps) {
   const contacted = metrics?.contacted ?? 0;
   const resolved = metrics?.resolved ?? 0;
   const rescued = metrics?.rescued_count ?? 0;
+  const rescuedPct = metrics?.rescued_pct ?? 0;
   const avgCost = metrics?.avg_cost_inr_per_rescue ?? 0;
   const ratesMissing = metrics !== null && !metrics.rates_configured;
   const overTarget = avgCost > TARGET_COST_INR;
 
   return (
-    <section aria-label="Recovery metrics" className="border-b border-rule bg-white">
-      {/* One row that scrolls sideways on a phone, so the queue stays on the first screen. */}
+    <section
+      aria-label="Recovery metrics"
+      className="flex flex-col gap-x-10 gap-y-3 border-b border-rule bg-white px-4 py-3 sm:px-5 lg:flex-row lg:items-center"
+    >
+      {/* The number the desk is judged on; the rest explains it. */}
+      <div className="lg:w-72 lg:shrink-0">
+        <p className="flex items-baseline gap-2 tabular-nums">
+          <span className="text-3xl leading-none font-semibold text-accent">
+            {contacted > 0 ? `${rescuedPct.toFixed(1)}%` : "—"}
+          </span>
+          <span className="text-sm text-ink">
+            {contacted > 0
+              ? `rescued, ${rescued.toLocaleString()} of ${contacted.toLocaleString()} orders`
+              : metrics
+                ? "No customers contacted yet"
+                : "Loading"}
+          </span>
+        </p>
+        <div aria-hidden="true" className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-rule">
+          <div
+            className="h-full rounded-full bg-accent"
+            style={{ width: `${Math.min(rescuedPct, 100)}%` }}
+          />
+        </div>
+      </div>
+
+      {/* Scrolls sideways on a phone, so the queue stays on the first screen. */}
       <dl
         tabIndex={0}
-        className="flex divide-x divide-rule overflow-x-auto focus-visible:-outline-offset-2 lg:grid lg:grid-cols-[repeat(5,minmax(0,1fr))_minmax(0,1.35fr)_minmax(0,1.35fr)] lg:overflow-visible"
+        className="-mx-4 flex gap-7 overflow-x-auto px-4 sm:-mx-5 sm:px-5 lg:mx-0 lg:min-w-0 lg:flex-1 lg:justify-between lg:px-0"
       >
-        <Stat
-          label="Rescued"
-          value={contacted > 0 && metrics ? `${metrics.rescued_pct.toFixed(1)}%` : "—"}
-          hint={rescued > 0 ? `${rescued.toLocaleString()} orders` : undefined}
-        />
-        <Stat label="Contacted" value={count(metrics?.contacted)} />
         <Stat
           label="Resolved"
           value={count(metrics?.resolved)}
