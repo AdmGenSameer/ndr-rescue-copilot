@@ -190,7 +190,7 @@ export function ChatLauncher() {
       <header className="border-b border-rule">
         <div className="mx-auto flex h-14 max-w-2xl items-center justify-between px-4 sm:px-6">
           <div className="flex items-center gap-2.5">
-            <BrandMark className="size-7" />
+            <BrandMark className="size-7 text-accent" />
             <span className="text-[15px] font-semibold">Dellivery</span>
           </div>
           <Link
@@ -362,7 +362,7 @@ export function ChatLauncher() {
             {spawnError && (
               <p
                 role="alert"
-                className="mt-4 rounded-md border border-[#F3C5C5] bg-[#FEF2F2] px-3 py-2 text-sm text-[#991B1B]"
+                className="mt-4 rounded-md border border-bad-line bg-bad-soft px-3 py-2 text-sm text-bad-strong"
               >
                 {spawnError}
               </p>
@@ -407,7 +407,7 @@ export function ChatLauncher() {
             </button>
           </div>
           {existingError && (
-            <p role="alert" className="mt-2 text-sm text-[#B91C1C]">
+            <p role="alert" className="mt-2 text-sm text-bad">
               {existingError}
             </p>
           )}

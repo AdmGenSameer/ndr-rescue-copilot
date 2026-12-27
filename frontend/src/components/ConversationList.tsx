@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { AlertTriangle, ChevronLeft, ChevronRight, Search, SlidersHorizontal, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Search, SlidersHorizontal, X } from "lucide-react";
 import type { ConversationFilters } from "../lib/api";
 import {
   ATTENTION_LABELS,
@@ -79,17 +79,17 @@ export function ConversationList({
   };
 
   const pagerClass =
-    "inline-flex size-8 items-center justify-center rounded-md border border-[#E5E7EB] bg-white text-[#14181F] hover:bg-[#F6F7F8] disabled:opacity-40";
+    "inline-flex size-8 items-center justify-center rounded-md border border-rule bg-white text-ink hover:bg-rail disabled:opacity-40";
   const selectClass =
-    "w-full rounded-md border border-[#E5E7EB] bg-white px-2.5 py-2 text-[13px] text-[#14181F] focus:border-[#0F6E6E] focus:outline-none";
+    "w-full rounded-md border border-rule bg-white px-2.5 py-2 text-[13px] text-ink focus:border-accent focus:outline-none";
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-white">
+    <div className="flex h-full min-h-0 flex-col bg-rail">
       {/* Search and filters */}
-      <div className="border-b border-[#E5E7EB] px-4 py-3">
+      <div className="px-4 pt-4 pb-3">
         <div className="flex items-center justify-between gap-2">
-          <span className="text-sm font-medium text-[#14181F] tabular-nums">
-            Queue <span className="font-normal text-[#5F6B7C]">({total})</span>
+          <span className="text-sm font-medium text-ink tabular-nums">
+            Queue <span className="font-normal text-ink-muted">({total})</span>
           </span>
 
           <div className="flex items-center gap-1.5">
@@ -97,7 +97,7 @@ export function ConversationList({
               <button
                 type="button"
                 onClick={resetFilters}
-                className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-[#5A6577] hover:bg-[#F6F7F8] hover:text-[#14181F]"
+                className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-ink-muted hover:bg-rail hover:text-ink"
               >
                 <X className="size-3" />
                 <span>Clear</span>
@@ -109,14 +109,14 @@ export function ConversationList({
               onClick={() => setFiltersOpen((prev) => !prev)}
               className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs font-medium transition-colors ${
                 filtersOpen || activeFilterCount > 0
-                  ? "border-[#0F6E6E] bg-[#EEF6F6] text-[#0F6E6E]"
-                  : "border-[#E5E7EB] bg-white text-[#5A6577] hover:bg-[#F6F7F8] hover:text-[#14181F]"
+                  ? "border-accent bg-accent-soft text-accent"
+                  : "border-rule bg-white text-ink-muted hover:bg-rail hover:text-ink"
               }`}
             >
               <SlidersHorizontal className="size-3.5" />
               <span>Filters</span>
               {activeFilterCount > 0 && (
-                <span className="rounded bg-[#0F6E6E] px-1 text-[11px] font-semibold text-white tabular-nums">
+                <span className="rounded bg-accent px-1 text-[11px] font-semibold text-white tabular-nums">
                   {activeFilterCount}
                 </span>
               )}
@@ -124,7 +124,7 @@ export function ConversationList({
           </div>
         </div>
 
-        <div className="mt-2.5 grid grid-cols-2 gap-1 rounded-md bg-[#F6F7F8] p-1">
+        <div className="mt-2.5 grid grid-cols-2 gap-1 rounded-md bg-rule p-1">
           {[
             { label: "All chats", attention: false },
             { label: "Needs attention", attention: true },
@@ -136,13 +136,13 @@ export function ConversationList({
               onClick={() => updateFilter("attention", view.attention)}
               className={`inline-flex items-center justify-center gap-1.5 rounded px-2 py-1.5 text-[13px] font-medium ${
                 attentionOnly === view.attention
-                  ? "bg-white text-[#14181F] shadow-sm"
-                  : "text-[#5A6577] hover:text-[#14181F]"
+                  ? "bg-white text-ink shadow-sm"
+                  : "text-ink-muted hover:text-ink"
               }`}
             >
               <span>{view.label}</span>
               {view.attention && attentionTotal > 0 && (
-                <span className="rounded-full bg-[#B45309] px-1.5 text-[11px] font-semibold text-white tabular-nums">
+                <span className="rounded-full bg-marigold px-1.5 text-xs font-semibold text-marigold-ink tabular-nums">
                   {attentionTotal}
                 </span>
               )}
@@ -151,14 +151,14 @@ export function ConversationList({
         </div>
 
         <div className="relative mt-2.5">
-          <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-[#5F6B7C]" />
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-ink-muted" />
           <input
             type="search"
             value={filters.q ?? ""}
             onChange={(e) => updateFilter("q", e.target.value)}
             aria-label="Search by AWB"
             placeholder="Search by AWB"
-            className="w-full rounded-md border border-rule-strong bg-white h-10 pl-8 pr-2.5 text-base sm:h-9 sm:text-[13px] text-[#14181F] placeholder:text-[#5F6B7C] focus:border-[#0F6E6E] focus:bg-white focus:outline-none"
+            className="w-full rounded-md border border-rule-strong bg-white h-10 pl-8 pr-2.5 text-base sm:h-9 sm:text-[13px] text-ink placeholder:text-ink-muted focus:border-accent focus:bg-white focus:outline-none"
           />
         </div>
 
@@ -236,27 +236,27 @@ export function ConversationList({
       </div>
 
       {/* Scrollable Queue Rows */}
-      <div ref={rowsRef} className="flex-1 divide-y divide-rule overflow-y-auto overscroll-contain">
+      <div ref={rowsRef} className="flex-1 space-y-0.5 overflow-y-auto overscroll-contain px-2 pb-2">
         {loading && items.length === 0 ? (
           <div className="space-y-3 p-4">
             {[0, 1, 2].map((n) => (
               <div key={n} className="space-y-2 py-1">
-                <div className="h-3.5 w-32 animate-pulse rounded bg-[#ECEEF0]" />
-                <div className="h-3 w-48 animate-pulse rounded bg-[#F1F3F5]" />
-                <div className="h-3 w-full animate-pulse rounded bg-[#F6F7F8]" />
+                <div className="h-3.5 w-32 animate-pulse rounded bg-rail" />
+                <div className="h-3 w-48 animate-pulse rounded bg-rule" />
+                <div className="h-3 w-full animate-pulse rounded bg-rail" />
               </div>
             ))}
           </div>
         ) : items.length === 0 ? (
           <div className="px-6 py-12 text-center">
-            <p className="text-sm font-medium text-[#14181F]">
+            <p className="text-sm font-medium text-ink">
               {hasAnyFilter
                 ? "No matching conversations"
                 : attentionOnly
                   ? "Nothing needs attention"
                   : "No conversations yet"}
             </p>
-            <p className="mt-1 text-xs text-[#5A6577] text-pretty">
+            <p className="mt-1 text-xs text-ink-muted text-pretty">
               {hasAnyFilter
                 ? "Try clearing your filters to see all shipments."
                 : attentionOnly
@@ -267,7 +267,7 @@ export function ConversationList({
               <button
                 type="button"
                 onClick={resetFilters}
-                className="mt-3 rounded-md border border-[#E5E7EB] px-3 py-1.5 text-xs font-medium text-[#14181F] hover:bg-[#F6F7F8]"
+                className="mt-3 rounded-md border border-rule px-3 py-1.5 text-xs font-medium text-ink hover:bg-rail"
               >
                 Reset filters
               </button>
@@ -282,15 +282,15 @@ export function ConversationList({
                 type="button"
                 onClick={() => onSelect(item.id)}
                 aria-current={isSelected ? "true" : undefined}
-                className={`block w-full border-l-[3px] py-3 pr-4 pl-[13px] text-left ${
+                className={`block w-full rounded-lg px-2.5 py-2.5 text-left ${
                   isSelected
-                    ? "border-l-accent bg-accent-soft"
-                    : "border-l-transparent hover:bg-rail"
+                    ? "bg-white shadow-[0_1px_3px_rgba(11,58,59,0.18)]"
+                    : "hover:bg-white/60"
                 }`}
               >
                 <span className="flex items-baseline justify-between gap-2">
                   <span className="flex min-w-0 items-center gap-1.5">
-                    <span className="truncate font-mono text-sm font-medium text-ink">
+                    <span className="wide truncate text-[15px] font-semibold tabular-nums text-ink">
                       {item.awb}
                     </span>
                     {item.is_eval && (
@@ -318,8 +318,7 @@ export function ConversationList({
 
                 {item.attention_reasons.length > 0 ? (
                   // The reason already tells the state, for example "With the desk".
-                  <span className="mt-1 flex items-start gap-1.5 text-[13px] font-medium text-[#92400E]">
-                    <AlertTriangle aria-hidden="true" className="mt-[3px] size-3.5 shrink-0" />
+                  <span className="mt-1.5 inline-block rounded bg-marigold px-1.5 pt-0.5 text-[13px] font-semibold text-marigold-ink">
                     {item.attention_reasons
                       .map((reason) => formatLabel(ATTENTION_LABELS, reason))
                       .join(", ")}
@@ -342,9 +341,9 @@ export function ConversationList({
       {total > pageSize && (
         <nav
           aria-label="Queue pages"
-          className="flex items-center justify-between gap-2 border-t border-[#E5E7EB] px-4 py-2"
+          className="flex items-center justify-between gap-2 px-4 py-2"
         >
-          <span className="text-xs text-[#5A6577] tabular-nums">
+          <span className="text-xs text-ink-muted tabular-nums">
             {Math.min(offset + 1, total)}–{Math.min(offset + pageSize, total)} of {total}
           </span>
           <div className="flex items-center gap-1.5">

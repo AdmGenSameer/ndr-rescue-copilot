@@ -262,10 +262,10 @@ export function ChatThread({
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-white">
-      <div className="border-b border-rule px-4 py-3 sm:px-5">
+      <div className="px-4 py-4 sm:px-5">
         <div className="flex items-center justify-between gap-3">
           <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-            <h2 className="font-mono text-base font-medium text-ink">{detail.awb}</h2>
+            <h2 className="wide text-xl leading-tight font-semibold text-ink tabular-nums">{detail.awb}</h2>
             <span
               className={`inline-flex items-center gap-1.5 text-[13px] font-medium ${getStateTextColor(
                 detail.state,
@@ -431,16 +431,16 @@ export function ChatThread({
         </div>
 
         {detail.pending_action && !pendingReconcile && (
-          <div className="mt-2 rounded-md border border-[#E5E7EB] bg-[#F6F7F8] px-3 py-1.5 text-xs text-[#14181F]">
+          <div className="mt-2 rounded-md border border-rule bg-rail px-3 py-1.5 text-xs text-ink">
             <span className="font-medium">Pending confirmation: </span>
-            <span className="text-[#5A6577]">
+            <span className="text-ink-muted">
               {formatPending(detail.pending_action)}
             </span>
           </div>
         )}
 
         {rejectedAction !== null && (
-          <div className="mt-2 flex items-start gap-1.5 rounded-md border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-xs text-[#B91C1C]">
+          <div className="mt-2 flex items-start gap-1.5 rounded-md border border-bad-line bg-bad-soft px-3 py-2 text-xs text-bad">
             <AlertTriangle className="mt-px size-3.5 shrink-0" />
             <span>
               The TMS rejected this change ({formatLabel(ACTION_LABELS, rejectedAction)}). Nothing
@@ -450,14 +450,14 @@ export function ChatThread({
         )}
 
         {unknownWrite && (
-          <div className="mt-2 rounded-md border border-[#FDE68A] bg-[#FFFBEB] px-3 py-2 text-xs text-[#92400E]">
+          <div className="mt-2 rounded-md border border-warn-line bg-warn-soft px-3 py-2 text-xs text-warn-strong">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                <AlertTriangle className="size-3.5 shrink-0 text-[#B45309]" />
+                <AlertTriangle className="size-3.5 shrink-0 text-warn" />
                 <span className="font-medium">
                   Not confirmed by the TMS: {formatLabel(ACTION_LABELS, unknownWriteAction)}
                 </span>
-                <span title={unknownWrite.idempotency_key} className="text-[#B45309]">
+                <span title={unknownWrite.idempotency_key} className="text-warn">
                   {unknownWrite.attempts} attempt{unknownWrite.attempts === 1 ? "" : "s"}
                 </span>
               </div>
@@ -469,7 +469,7 @@ export function ChatThread({
                   (unknownWriteNeedsLine1 && retryLine1.trim().length === 0)
                 }
                 onClick={() => void handleRetryUnknownWrite()}
-                className="inline-flex h-9 items-center gap-1 rounded-md border border-[#D97706] bg-white px-3 text-[13px] font-medium text-[#92400E] hover:bg-[#FEF3C7] disabled:cursor-not-allowed disabled:opacity-50"
+                className="inline-flex h-9 items-center gap-1 rounded-md border border-warn bg-white px-3 text-[13px] font-medium text-warn-strong hover:bg-warn-soft disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <RefreshCw className="size-3" />
                 <span>{actionPending ? "Working…" : "Check TMS & retry"}</span>
@@ -486,7 +486,7 @@ export function ChatThread({
                     maxLength={255}
                     aria-label="Type the street address again"
                     placeholder="Type the street address again"
-                    className="rounded border border-[#FCD34D] bg-white px-2 py-1 text-xs text-[#14181F] placeholder:text-[#5F6B7C] focus:border-[#D97706] focus:outline-none"
+                    className="rounded border border-warn-line bg-white px-2 py-1 text-xs text-ink placeholder:text-ink-muted focus:border-warn focus:outline-none"
                   />
                 )}
                 {hiddenLandmark && (
@@ -497,7 +497,7 @@ export function ChatThread({
                     maxLength={255}
                     aria-label="Type the landmark again (optional)"
                     placeholder="Type the landmark again (optional)"
-                    className="rounded border border-[#FCD34D] bg-white px-2 py-1 text-xs text-[#14181F] placeholder:text-[#5F6B7C] focus:border-[#D97706] focus:outline-none"
+                    className="rounded border border-warn-line bg-white px-2 py-1 text-xs text-ink placeholder:text-ink-muted focus:border-warn focus:outline-none"
                   />
                 )}
                 {hiddenNote && (
@@ -508,7 +508,7 @@ export function ChatThread({
                     maxLength={255}
                     aria-label="Type the delivery note again (optional)"
                     placeholder="Type the delivery note again (optional)"
-                    className="rounded border border-[#FCD34D] bg-white px-2 py-1 text-xs text-[#14181F] placeholder:text-[#5F6B7C] focus:border-[#D97706] focus:outline-none"
+                    className="rounded border border-warn-line bg-white px-2 py-1 text-xs text-ink placeholder:text-ink-muted focus:border-warn focus:outline-none"
                   />
                 )}
               </div>
@@ -519,7 +519,7 @@ export function ChatThread({
         {actionError && (
           <div
             role="alert"
-            className="mt-2 rounded-md border border-[#FECACA] bg-[#FEF2F2] px-3 py-1.5 text-xs text-[#B91C1C]"
+            className="mt-2 rounded-md border border-bad-line bg-bad-soft px-3 py-1.5 text-xs text-bad"
           >
             {actionError}
           </div>
@@ -529,10 +529,10 @@ export function ChatThread({
       <div
         ref={feedRef}
         onScroll={onFeedScroll}
-        className="min-h-24 flex-1 space-y-4 overflow-y-auto overscroll-contain bg-[#F9FAFB] px-4 py-5 sm:px-5"
+        className="min-h-24 flex-1 space-y-4 overflow-y-auto overscroll-contain bg-canvas px-4 py-5 sm:px-5"
       >
         {detail.messages.length === 0 ? (
-          <div className="py-12 text-center text-sm text-[#5F6B7C]">
+          <div className="py-12 text-center text-sm text-ink-muted">
             No messages recorded yet.
           </div>
         ) : (
@@ -547,8 +547,8 @@ export function ChatThread({
                 key={msg.id}
                 className={`flex flex-col ${isInbound ? "items-start" : "items-end"}`}
               >
-                <div className="mb-1 flex items-center gap-2 text-xs text-[#5F6B7C]">
-                  <span className="font-medium text-[#5A6577]">
+                <div className="mb-1 flex items-center gap-2 text-xs text-ink-muted">
+                  <span className="font-semibold text-ink">
                     {isInbound
                       ? "Customer"
                       : isOps
@@ -564,10 +564,10 @@ export function ChatThread({
                 <div
                   className={`max-w-[76ch] rounded-lg px-3.5 py-2.5 text-sm leading-relaxed text-pretty whitespace-pre-wrap sm:max-w-[80%] ${
                     isInbound
-                      ? "border border-[#E5E7EB] bg-white text-[#14181F]"
+                      ? "bg-white text-ink"
                       : isOps
-                        ? "bg-[#0F6E6E] text-white"
-                        : "border border-[#CDE3E3] bg-[#EEF6F6] text-[#14181F]"
+                        ? "bg-accent text-white"
+                        : "bg-bubble text-ink"
                   }`}
                 >
                   {displayedBody}
@@ -580,9 +580,9 @@ export function ChatThread({
 
       {/* Ops Write-back Panel (task 5.1 — shown only during HUMAN_TAKEOVER) */}
       {isHumanTakeover && !isOptedOut && (
-        <div className="max-h-[55dvh] shrink-0 overflow-y-auto border-t border-[#E5E7EB] bg-[#F6F7F8] px-4 py-3 sm:px-5">
+        <div className="max-h-[55dvh] shrink-0 overflow-y-auto border-t border-rule bg-white px-4 py-3 sm:px-5">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[13px] font-medium text-[#14181F]">
+            <span className="text-[13px] font-medium text-ink">
               Manual TMS booking
             </span>
             <button
@@ -604,12 +604,12 @@ export function ChatThread({
           </div>
 
           {writebackOpen && (
-            <div className="mt-2.5 space-y-2.5 rounded-md border border-[#E5E7EB] bg-white p-3">
+            <div className="mt-2.5 space-y-2.5 rounded-md border border-rule bg-white p-3">
               <fieldset
                 disabled={wbConfirming}
                 className="grid grid-cols-1 gap-2 disabled:opacity-60 sm:grid-cols-3"
               >
-                <label className="flex flex-col gap-1 text-xs font-medium text-[#5A6577]">
+                <label className="flex flex-col gap-1 text-xs font-medium text-ink-muted">
                   <span>Action</span>
                   <select
                     value={wbAction}
@@ -617,7 +617,7 @@ export function ChatThread({
                       setWbAction(e.target.value as AllowedAction);
                       setWbConfirming(false);
                     }}
-                    className="rounded border border-[#E5E7EB] bg-white px-2.5 py-2 text-[13px] text-[#14181F] focus:border-[#0F6E6E] focus:outline-none"
+                    className="rounded border border-rule bg-white px-2.5 py-2 text-[13px] text-ink focus:border-accent focus:outline-none"
                   >
                     {actionOptions.map(([action, label]) => (
                       <option key={action} value={action}>
@@ -629,12 +629,12 @@ export function ChatThread({
 
                 {wbAction === "reattempt" && (
                   <>
-                    <label className="flex flex-col gap-1 text-xs font-medium text-[#5A6577]">
+                    <label className="flex flex-col gap-1 text-xs font-medium text-ink-muted">
                       <span>Date (IST)</span>
                       <select
                         value={wbDate}
                         onChange={(e) => setWbDate(e.target.value)}
-                        className="rounded border border-[#E5E7EB] bg-white px-2.5 py-2 text-[13px] text-[#14181F] focus:border-[#0F6E6E] focus:outline-none"
+                        className="rounded border border-rule bg-white px-2.5 py-2 text-[13px] text-ink focus:border-accent focus:outline-none"
                       >
                         {reattemptDates.map((d) => (
                           <option key={d.value} value={d.value}>
@@ -643,7 +643,7 @@ export function ChatThread({
                         ))}
                       </select>
                     </label>
-                    <label className="flex flex-col gap-1 text-xs font-medium text-[#5A6577]">
+                    <label className="flex flex-col gap-1 text-xs font-medium text-ink-muted">
                       <span>Slot</span>
                       <select
                         value={wbSlot}
@@ -653,14 +653,14 @@ export function ChatThread({
                           );
                           setWbConfirming(false);
                         }}
-                        className="rounded border border-[#E5E7EB] bg-white px-2.5 py-2 text-[13px] text-[#14181F] focus:border-[#0F6E6E] focus:outline-none"
+                        className="rounded border border-rule bg-white px-2.5 py-2 text-[13px] text-ink focus:border-accent focus:outline-none"
                       >
                         <option value="morning">Morning</option>
                         <option value="afternoon">Afternoon</option>
                         <option value="evening">Evening</option>
                       </select>
                     </label>
-                    <label className="flex flex-col gap-1 text-xs font-medium text-[#5A6577] sm:col-span-3">
+                    <label className="flex flex-col gap-1 text-xs font-medium text-ink-muted sm:col-span-3">
                       <span>Note (optional, masked in logs)</span>
                       <input
                         type="text"
@@ -668,7 +668,7 @@ export function ChatThread({
                         maxLength={255}
                         onChange={(e) => setWbNote(e.target.value)}
                         placeholder="Delivery note…"
-                        className="rounded border border-[#E5E7EB] bg-white px-2.5 py-2 text-[13px] text-[#14181F] placeholder:text-[#677285] focus:border-[#0F6E6E] focus:outline-none"
+                        className="rounded border border-rule bg-white px-2.5 py-2 text-[13px] text-ink placeholder:text-ink-subtle focus:border-accent focus:outline-none"
                       />
                     </label>
                   </>
@@ -676,7 +676,7 @@ export function ChatThread({
 
                 {wbAction === "address_update" && (
                   <>
-                    <label className="flex flex-col gap-1 text-xs font-medium text-[#5A6577] sm:col-span-2">
+                    <label className="flex flex-col gap-1 text-xs font-medium text-ink-muted sm:col-span-2">
                       <span>Street address (line1)</span>
                       <input
                         type="text"
@@ -687,10 +687,10 @@ export function ChatThread({
                           setWbConfirming(false);
                         }}
                         placeholder="Flat / house, street"
-                        className="rounded border border-[#E5E7EB] bg-white px-2.5 py-2 text-[13px] text-[#14181F] placeholder:text-[#677285] focus:border-[#0F6E6E] focus:outline-none"
+                        className="rounded border border-rule bg-white px-2.5 py-2 text-[13px] text-ink placeholder:text-ink-subtle focus:border-accent focus:outline-none"
                       />
                     </label>
-                    <label className="flex flex-col gap-1 text-xs font-medium text-[#5A6577]">
+                    <label className="flex flex-col gap-1 text-xs font-medium text-ink-muted">
                       <span>Pincode (6 digits)</span>
                       <input
                         type="text"
@@ -702,10 +702,10 @@ export function ChatThread({
                           setWbConfirming(false);
                         }}
                         placeholder="411021"
-                        className="rounded border border-[#E5E7EB] bg-white px-2.5 py-2 font-mono text-[13px] text-[#14181F] placeholder:text-[#677285] focus:border-[#0F6E6E] focus:outline-none"
+                        className="rounded border border-rule bg-white px-2.5 py-2 text-[13px] tabular-nums text-ink placeholder:text-ink-subtle focus:border-accent focus:outline-none"
                       />
                     </label>
-                    <label className="flex flex-col gap-1 text-xs font-medium text-[#5A6577]">
+                    <label className="flex flex-col gap-1 text-xs font-medium text-ink-muted">
                       <span>Landmark (optional)</span>
                       <input
                         type="text"
@@ -713,10 +713,10 @@ export function ChatThread({
                         maxLength={255}
                         onChange={(e) => setWbLandmark(e.target.value)}
                         placeholder="Near…"
-                        className="rounded border border-[#E5E7EB] bg-white px-2.5 py-2 text-[13px] text-[#14181F] placeholder:text-[#677285] focus:border-[#0F6E6E] focus:outline-none"
+                        className="rounded border border-rule bg-white px-2.5 py-2 text-[13px] text-ink placeholder:text-ink-subtle focus:border-accent focus:outline-none"
                       />
                     </label>
-                    <label className="flex flex-col gap-1 text-xs font-medium text-[#5A6577]">
+                    <label className="flex flex-col gap-1 text-xs font-medium text-ink-muted">
                       <span>City (optional)</span>
                       <input
                         type="text"
@@ -724,14 +724,14 @@ export function ChatThread({
                         maxLength={128}
                         onChange={(e) => setWbCity(e.target.value)}
                         placeholder="City"
-                        className="rounded border border-[#E5E7EB] bg-white px-2.5 py-2 text-[13px] text-[#14181F] placeholder:text-[#677285] focus:border-[#0F6E6E] focus:outline-none"
+                        className="rounded border border-rule bg-white px-2.5 py-2 text-[13px] text-ink placeholder:text-ink-subtle focus:border-accent focus:outline-none"
                       />
                     </label>
                   </>
                 )}
 
                 {wbAction === "rto" && (
-                  <label className="flex flex-col gap-1 text-xs font-medium text-[#5A6577] sm:col-span-2">
+                  <label className="flex flex-col gap-1 text-xs font-medium text-ink-muted sm:col-span-2">
                     <span>Reason</span>
                     <input
                       type="text"
@@ -742,13 +742,13 @@ export function ChatThread({
                         setWbConfirming(false);
                       }}
                       placeholder="ops_confirmed"
-                      className="rounded border border-[#E5E7EB] bg-white px-2.5 py-2 text-[13px] text-[#14181F] focus:border-[#0F6E6E] focus:outline-none"
+                      className="rounded border border-rule bg-white px-2.5 py-2 text-[13px] text-ink focus:border-accent focus:outline-none"
                     />
                   </label>
                 )}
 
                 {wbAction === "prepaid" && (
-                  <div className="flex items-end text-xs text-[#5A6577] sm:col-span-2">
+                  <div className="flex items-end text-xs text-ink-muted sm:col-span-2">
                     Requests a prepaid payment link from TMS for {detail.awb}.
                   </div>
                 )}
@@ -759,7 +759,7 @@ export function ChatThread({
                   <button
                     type="button"
                     onClick={() => setWritebackOpen(false)}
-                    className="h-9 rounded-md border border-[#E5E7EB] bg-white px-3 text-[13px] font-medium text-[#5A6577] hover:bg-[#F6F7F8]"
+                    className="h-9 rounded-md border border-rule bg-white px-3 text-[13px] font-medium text-ink-muted hover:bg-rail"
                   >
                     Cancel
                   </button>
@@ -767,18 +767,18 @@ export function ChatThread({
                     type="button"
                     disabled={!writebackValid || actionPending}
                     onClick={() => setWbConfirming(true)}
-                    className="h-9 rounded-md bg-[#0F6E6E] px-3 text-[13px] font-medium text-white hover:bg-[#0B5656] disabled:cursor-not-allowed disabled:opacity-45"
+                    className="h-9 rounded-md bg-accent px-3 text-[13px] font-medium text-white hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-45"
                   >
                     Review booking
                   </button>
                 </div>
               ) : (
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[#CDE3E3] bg-[#EEF6F6] px-3 py-2 text-xs text-[#14181F]">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-accent-line bg-accent-soft px-3 py-2 text-xs text-ink">
                   <span>
-                    Confirm TMS write for <strong className="font-mono">{detail.awb}</strong>:{" "}
+                    Confirm TMS write for <strong>{detail.awb}</strong>:{" "}
                     <strong>{writebackSummary}</strong>
                     <span
-                      className={`mt-0.5 block ${wbOverReturn ? "font-medium text-[#B91C1C]" : "text-[#5A6577]"}`}
+                      className={`mt-0.5 block ${wbOverReturn ? "font-medium text-bad" : "text-ink-muted"}`}
                     >
                       {wbOverReturn
                         ? "This parcel is being returned. Confirming may cancel the return."
@@ -793,7 +793,7 @@ export function ChatThread({
                         setWbConfirming(false);
                         setWbOverReturn(false);
                       }}
-                      className="h-9 rounded-md border border-[#E5E7EB] bg-white px-3 text-[13px] font-medium text-[#5A6577] hover:bg-[#F6F7F8]"
+                      className="h-9 rounded-md border border-rule bg-white px-3 text-[13px] font-medium text-ink-muted hover:bg-rail"
                     >
                       Back
                     </button>
@@ -801,7 +801,7 @@ export function ChatThread({
                       type="button"
                       disabled={actionPending}
                       onClick={() => void handleConfirmWriteback()}
-                      className="h-9 rounded-md bg-[#0F6E6E] px-3 text-[13px] font-medium text-white hover:bg-[#0B5656] disabled:opacity-45"
+                      className="h-9 rounded-md bg-accent px-3 text-[13px] font-medium text-white hover:bg-accent-hover disabled:opacity-45"
                     >
                       {actionPending
                         ? "Writing…"
@@ -818,9 +818,9 @@ export function ChatThread({
       )}
 
       {/* Composer */}
-      <div className="shrink-0 border-t border-[#E5E7EB] bg-white px-4 py-3 sm:px-5">
+      <div className="shrink-0 border-t border-rule bg-white px-4 py-3 sm:px-5">
         {isOptedOut ? (
-          <div className="flex items-center gap-2 text-xs text-[#B91C1C]">
+          <div className="flex items-center gap-2 text-xs text-bad">
             <ShieldOff className="size-4 shrink-0" />
             <span>
               Customer opted out. Outbound messages and voice calls are permanently
@@ -836,12 +836,12 @@ export function ChatThread({
               disabled={actionPending}
               placeholder="Write a manual ops reply…"
               aria-label="Reply to the customer"
-              className="h-10 min-w-0 flex-1 rounded-md border border-rule-strong bg-white px-3 text-base sm:text-sm text-[#14181F] placeholder:text-[#5F6B7C] focus:border-[#0F6E6E] focus:bg-white focus:outline-none disabled:opacity-60"
+              className="h-10 min-w-0 flex-1 rounded-md border border-rule-strong bg-white px-3 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:border-accent focus:bg-white focus:outline-none disabled:opacity-60"
             />
             <button
               type="submit"
               disabled={!replyText.trim() || actionPending}
-              className="inline-flex h-10 items-center gap-1.5 rounded-md bg-[#0F6E6E] px-3.5 text-sm font-medium text-white hover:bg-[#0B5656] disabled:cursor-not-allowed disabled:opacity-45"
+              className="inline-flex h-10 items-center gap-1.5 rounded-md bg-accent px-3.5 text-sm font-medium text-white hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-45"
             >
               <Send className="size-3.5" />
               <span>Send</span>

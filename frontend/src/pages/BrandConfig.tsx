@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
-import { Check, Save } from "lucide-react";
+import { Check, ChevronDown } from "lucide-react";
 import { LoginGate } from "../components/LoginGate";
 import { ApiError, UnauthorizedError, listBrands, updateBrand } from "../lib/api";
-import { ACTION_LABELS, LANGUAGE_LABELS } from "../lib/format";
+import { ACTION_LABELS, LANGUAGE_LABELS, formatLabel, formatTimestamp } from "../lib/format";
 import type { AllowedAction, BrandConfig, LanguageCode } from "../lib/types";
 
 const ALL_ACTIONS: AllowedAction[] = ["reattempt", "address_update", "prepaid", "rto"];
@@ -14,6 +14,44 @@ interface BrandDraft {
   languages: LanguageCode[];
   escalation_contact: string;
 }
+
+const toDraft = (brand: BrandConfig): BrandDraft => ({
+  tone: brand.tone,
+  allowed_actions: [...brand.allowed_actions],
+  languages: [...brand.languages],
+  escalation_contact: brand.escalation_contact || "",
+});
+
+const sameSet = (a: string[], b: string[]) =>
+  a.length === b.length && a.every((item) => b.includes(item));
+
+/** Alphabetical whatever the capitals, with the fallback for all other brands last. */
+const byName = (a: BrandConfig, b: BrandConfig) =>
+  Number(a.brand_name === "__default__") - Number(b.brand_name === "__default__") ||
+  a.brand_name.localeCompare(b.brand_name, "en", { sensitivity: "base" });
+
+function isChanged(brand: BrandConfig, draft: BrandDraft): boolean {
+  return (
+    draft.tone.trim() !== brand.tone ||
+    draft.escalation_contact.trim() !== (brand.escalation_contact || "") ||
+    !sameSet(draft.allowed_actions, brand.allowed_actions) ||
+    !sameSet(draft.languages, brand.languages)
+  );
+}
+
+/** "All" when nothing is held back, otherwise what is allowed, in a fixed order. */
+function summarize(all: string[], chosen: string[], labels: Record<string, string>): string {
+  if (all.every((item) => chosen.includes(item))) return "All";
+  return all
+    .filter((item) => chosen.includes(item))
+    .map((item) => labels[item] ?? item)
+    .join(", ");
+}
+
+const FIELD_CLASS =
+  "h-11 w-full rounded-md border border-rule-strong bg-white px-3 text-base text-ink placeholder:text-ink-subtle focus:border-accent focus:outline-none sm:text-[15px]";
+const ROW_GRID =
+  "lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)_minmax(0,1.6fr)_minmax(0,1.1fr)_1.25rem]";
 
 interface BrandConfigPageProps {
   onAuthChanged?: (authenticated: boolean) => void;
@@ -28,6 +66,7 @@ export function BrandConfigPage({ onAuthChanged }: BrandConfigPageProps) {
   const [statusByBrand, setStatusByBrand] = useState<
     Record<string, { ok: boolean; text: string }>
   >({});
+  const [openBrand, setOpenBrand] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const fetchBrands = useCallback(async () => {
@@ -37,15 +76,10 @@ export function BrandConfigPage({ onAuthChanged }: BrandConfigPageProps) {
       const data = await listBrands();
       setAuthRequired(false);
       onAuthChanged?.(true);
-      setBrands(data);
+      setBrands([...data].sort(byName));
       const nextDrafts: Record<string, BrandDraft> = {};
       for (const b of data) {
-        nextDrafts[b.brand_name] = {
-          tone: b.tone,
-          allowed_actions: [...b.allowed_actions],
-          languages: [...b.languages],
-          escalation_contact: b.escalation_contact || "",
-        };
+        nextDrafts[b.brand_name] = toDraft(b);
       }
       setDrafts(nextDrafts);
     } catch (err) {
@@ -137,6 +171,7 @@ export function BrandConfigPage({ onAuthChanged }: BrandConfigPageProps) {
       setBrands((prev) =>
         prev.map((b) => (b.brand_name === updated.brand_name ? updated : b)),
       );
+      setDrafts((prev) => ({ ...prev, [brandName]: toDraft(updated) }));
       setStatusByBrand((prev) => ({
         ...prev,
         [brandName]: { ok: true, text: "Saved" },
@@ -173,183 +208,208 @@ export function BrandConfigPage({ onAuthChanged }: BrandConfigPageProps) {
     );
   }
 
+  const setField = (brandName: string, patch: Partial<BrandDraft>) =>
+    setDrafts((prev) => ({ ...prev, [brandName]: { ...prev[brandName], ...patch } }));
+
+  const clearStatus = (brandName: string) =>
+    setStatusByBrand((prev) => {
+      const { [brandName]: _removed, ...rest } = prev;
+      return rest;
+    });
+
   return (
-    <div className="space-y-6">
-      <header className="border-b border-[#E5E7EB] pb-4">
-        <h1 className="text-lg font-semibold text-[#14181F] text-balance">
-          Brand rules
-        </h1>
-        <p className="mt-1 text-sm text-[#5A6577] text-pretty">
-          Set tone, permitted delivery actions, languages, and escalation contact for
-          each brand. Changes apply on the next customer turn.
-        </p>
-      </header>
+    <div>
+      <h1 className="text-2xl font-semibold text-ink">Brand rules</h1>
+      <p className="mt-1 max-w-prose text-[15px] text-ink-muted text-pretty">
+        What the agent may offer for each brand, and how it speaks. A change applies from the
+        customer's next message.
+      </p>
 
       {loadError && (
-        <div className="rounded-md border border-[#FECACA] bg-[#FEF2F2] px-4 py-3 text-xs text-[#B91C1C]">
+        <p role="alert" className="mt-5 rounded-md bg-bad-soft px-4 py-3 text-sm text-bad">
           {loadError}
-        </div>
+        </p>
       )}
 
       {loading ? (
-        <div className="space-y-3 py-4">
-          {[0, 1, 2].map((n) => (
-            <div key={n} className="h-24 animate-pulse rounded-md bg-[#F6F7F8]" />
+        <div className="mt-6 space-y-2">
+          {[0, 1, 2, 3].map((n) => (
+            <div key={n} className="h-14 animate-pulse rounded-lg bg-rail" />
           ))}
         </div>
       ) : (
-        <div className="divide-y divide-[#E5E7EB] border-y border-[#E5E7EB]">
-          {brands.map((brand) => {
-            const draft = drafts[brand.brand_name];
-            const feedback = statusByBrand[brand.brand_name];
-            if (!draft) return null;
+        <div className="mt-6">
+          <div
+            aria-hidden="true"
+            className={`hidden gap-4 px-4 pb-2 text-[13px] text-ink-muted lg:grid ${ROW_GRID}`}
+          >
+            <span>Brand</span>
+            <span>Tone</span>
+            <span>Allowed actions</span>
+            <span>Languages</span>
+          </div>
 
-            return (
-              <div key={brand.id} className="py-5">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <h2 className="text-sm font-semibold text-[#14181F]">
-                      {brand.brand_name === "__default__"
-                        ? "Default fallback"
-                        : brand.brand_name}
-                    </h2>
-                    <p className="text-xs text-[#5F6B7C] tabular-nums">
-                      Updated{" "}
-                      {brand.updated_at
-                        ? new Date(brand.updated_at).toLocaleString()
-                        : "—"}
-                    </p>
-                  </div>
+          <ul className="space-y-1.5">
+            {brands.map((brand) => {
+              const name = brand.brand_name;
+              const draft = drafts[name];
+              if (!draft) return null;
+              const open = openBrand === name;
+              const changed = isChanged(brand, draft);
+              const saving = savingBrand === name;
+              const feedback = statusByBrand[name];
+              const panelId = `brand-${brand.id}`;
 
-                  <div className="flex items-center gap-3">
-                    {feedback && (
-                      <span
-                        className={`inline-flex items-center gap-1 text-xs font-medium ${
-                          feedback.ok ? "text-[#15803D]" : "text-[#B91C1C]"
-                        }`}
-                      >
-                        {feedback.ok && <Check className="size-3.5" />}
-                        <span>{feedback.text}</span>
-                      </span>
-                    )}
+              return (
+                <li key={brand.id} className={`rounded-lg ${open ? "bg-accent-soft" : "bg-rail"}`}>
+                  <button
+                    type="button"
+                    aria-expanded={open}
+                    aria-controls={panelId}
+                    onClick={() => setOpenBrand(open ? null : name)}
+                    className={`grid w-full grid-cols-[minmax(0,1fr)_1.25rem] items-center gap-x-4 gap-y-0.5 rounded-lg px-4 py-3 text-left text-[15px] text-ink hover:bg-accent-soft ${ROW_GRID}`}
+                  >
+                    <span className="flex flex-wrap items-center gap-2 font-semibold">
+                      {name === "__default__" ? "Any other brand" : name}
+                      {changed && (
+                        <span className="rounded bg-marigold px-1.5 pt-0.5 text-xs font-semibold text-marigold-ink">
+                          Not saved
+                        </span>
+                      )}
+                    </span>
+                    <span className="col-start-1 text-sm text-ink-muted lg:col-start-auto lg:text-[15px]">
+                      {formatLabel({}, brand.tone)}
+                    </span>
+                    <span className="col-start-1 text-sm text-ink-muted lg:col-start-auto lg:text-[15px]">
+                      {summarize(ALL_ACTIONS, brand.allowed_actions, ACTION_LABELS)}
+                      <span className="lg:hidden"> actions</span>
+                    </span>
+                    <span className="col-start-1 text-sm text-ink-muted lg:col-start-auto lg:text-[15px]">
+                      {summarize(ALL_LANGUAGES, brand.languages, LANGUAGE_LABELS)}
+                      <span className="lg:hidden"> languages</span>
+                    </span>
+                    <ChevronDown
+                      aria-hidden="true"
+                      className={`col-start-2 row-start-1 size-5 text-ink-muted transition-transform lg:col-start-auto lg:row-start-auto ${
+                        open ? "rotate-180" : ""
+                      }`}
+                    />
+                  </button>
 
-                    <button
-                      type="button"
-                      disabled={savingBrand === brand.brand_name}
-                      onClick={() => void handleSave(brand.brand_name)}
-                      className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[#0F6E6E] px-3 text-xs font-medium text-white hover:bg-[#0B5656] disabled:opacity-50"
+                  {open && (
+                    <form
+                      id={panelId}
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        void handleSave(name);
+                      }}
+                      className="px-4 pt-2 pb-5"
                     >
-                      <Save className="size-3.5" />
-                      <span>
-                        {savingBrand === brand.brand_name ? "Saving…" : "Save changes"}
-                      </span>
-                    </button>
-                  </div>
-                </div>
+                      <div className="grid grid-cols-1 gap-x-8 gap-y-5 md:grid-cols-2">
+                        <label className="block text-sm font-medium text-ink">
+                          Tone
+                          <input
+                            type="text"
+                            value={draft.tone}
+                            onChange={(e) => setField(name, { tone: e.target.value })}
+                            className={`mt-1.5 font-normal ${FIELD_CLASS}`}
+                          />
+                        </label>
+                        <label className="block text-sm font-medium text-ink">
+                          Contact for upset customers
+                          <input
+                            type="text"
+                            value={draft.escalation_contact}
+                            onChange={(e) => setField(name, { escalation_contact: e.target.value })}
+                            placeholder="ndr-ops@brand.example"
+                            className={`mt-1.5 font-normal ${FIELD_CLASS}`}
+                          />
+                        </label>
+                        <fieldset>
+                          <legend className="text-sm font-medium text-ink">Allowed actions</legend>
+                          <div className="mt-1 grid grid-cols-2">
+                            {ALL_ACTIONS.map((action) => (
+                              <label
+                                key={action}
+                                className="flex min-h-10 cursor-pointer items-center gap-2.5 text-[15px] text-ink"
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={draft.allowed_actions.includes(action)}
+                                  onChange={() => toggleAction(name, action)}
+                                  className="size-[18px] accent-accent"
+                                />
+                                {ACTION_LABELS[action] || action}
+                              </label>
+                            ))}
+                          </div>
+                        </fieldset>
+                        <fieldset>
+                          <legend className="text-sm font-medium text-ink">Languages</legend>
+                          <div className="mt-1 grid grid-cols-2">
+                            {ALL_LANGUAGES.map((lang) => (
+                              <label
+                                key={lang}
+                                className="flex min-h-10 cursor-pointer items-center gap-2.5 text-[15px] text-ink"
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={draft.languages.includes(lang)}
+                                  onChange={() => toggleLanguage(name, lang)}
+                                  className="size-[18px] accent-accent"
+                                />
+                                {LANGUAGE_LABELS[lang] || lang}
+                              </label>
+                            ))}
+                          </div>
+                        </fieldset>
+                      </div>
 
-                <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-12">
-                  <div className="lg:col-span-3">
-                    <label className="mb-1 block text-xs font-medium text-[#5A6577]">
-                      Tone
-                    </label>
-                    <input
-                      type="text"
-                      value={draft.tone}
-                      onChange={(e) =>
-                        setDrafts((prev) => ({
-                          ...prev,
-                          [brand.brand_name]: {
-                            ...draft,
-                            tone: e.target.value,
-                          },
-                        }))
-                      }
-                      className="w-full rounded-md border border-[#E5E7EB] bg-[#F6F7F8] px-2.5 py-1.5 text-xs text-[#14181F] focus:border-[#0F6E6E] focus:bg-white focus:outline-none"
-                    />
-                  </div>
-
-                  <div className="lg:col-span-3">
-                    <label className="mb-1 block text-xs font-medium text-[#5A6577]">
-                      Escalation contact
-                    </label>
-                    <input
-                      type="text"
-                      value={draft.escalation_contact}
-                      onChange={(e) =>
-                        setDrafts((prev) => ({
-                          ...prev,
-                          [brand.brand_name]: {
-                            ...draft,
-                            escalation_contact: e.target.value,
-                          },
-                        }))
-                      }
-                      placeholder="ndr-ops@brand.example"
-                      className="w-full rounded-md border border-[#E5E7EB] bg-[#F6F7F8] px-2.5 py-1.5 text-xs text-[#14181F] focus:border-[#0F6E6E] focus:bg-white focus:outline-none"
-                    />
-                  </div>
-
-                  <div className="lg:col-span-3">
-                    <span className="mb-1.5 block text-xs font-medium text-[#5A6577]">
-                      Allowed actions
-                    </span>
-                    <div className="flex flex-wrap gap-1.5">
-                      {ALL_ACTIONS.map((action) => {
-                        const checked = draft.allowed_actions.includes(action);
-                        return (
-                          <label
-                            key={action}
-                            className={`inline-flex cursor-pointer items-center rounded-md border px-2 py-1 text-xs font-medium transition-colors ${
-                              checked
-                                ? "border-[#0F6E6E] bg-[#EEF6F6] text-[#0F6E6E]"
-                                : "border-[#E5E7EB] bg-white text-[#5A6577] hover:bg-[#F6F7F8]"
+                      <div className="mt-5 flex flex-wrap items-center gap-3">
+                        <button
+                          type="submit"
+                          disabled={!changed || saving}
+                          className="h-10 rounded-md bg-accent px-4 text-[15px] font-medium text-white hover:bg-accent-hover disabled:bg-rule disabled:text-ink-muted"
+                        >
+                          {saving ? "Saving…" : "Save changes"}
+                        </button>
+                        {changed && (
+                          <button
+                            type="button"
+                            disabled={saving}
+                            onClick={() => {
+                              setField(name, toDraft(brand));
+                              clearStatus(name);
+                            }}
+                            className="h-10 rounded-md px-3 text-[15px] font-medium text-accent hover:underline disabled:opacity-50"
+                          >
+                            Undo changes
+                          </button>
+                        )}
+                        {feedback && !(feedback.ok && changed) ? (
+                          <p
+                            role={feedback.ok ? "status" : "alert"}
+                            className={`inline-flex items-center gap-1.5 text-sm font-medium ${
+                              feedback.ok ? "text-good" : "text-bad"
                             }`}
                           >
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              onChange={() => toggleAction(brand.brand_name, action)}
-                              className="sr-only"
-                            />
-                            <span>{ACTION_LABELS[action] || action}</span>
-                          </label>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  <div className="lg:col-span-3">
-                    <span className="mb-1.5 block text-xs font-medium text-[#5A6577]">
-                      Languages
-                    </span>
-                    <div className="flex flex-wrap gap-1.5">
-                      {ALL_LANGUAGES.map((lang) => {
-                        const checked = draft.languages.includes(lang);
-                        return (
-                          <label
-                            key={lang}
-                            className={`inline-flex cursor-pointer items-center rounded-md border px-2 py-1 text-xs font-medium transition-colors ${
-                              checked
-                                ? "border-[#0F6E6E] bg-[#EEF6F6] text-[#0F6E6E]"
-                                : "border-[#E5E7EB] bg-white text-[#5A6577] hover:bg-[#F6F7F8]"
-                            }`}
-                          >
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              onChange={() => toggleLanguage(brand.brand_name, lang)}
-                              className="sr-only"
-                            />
-                            <span>{LANGUAGE_LABELS[lang] || lang}</span>
-                          </label>
-                        );
-                      })}
-                    </div>
-                  </div>
-                </div>
-              </div>
-            );
-          })}
+                            {feedback.ok && <Check aria-hidden="true" className="size-4" />}
+                            {feedback.text}
+                          </p>
+                        ) : (
+                          !changed && (
+                            <p className="text-sm text-ink-muted tabular-nums">
+                              Last changed {formatTimestamp(brand.updated_at)}
+                            </p>
+                          )
+                        )}
+                      </div>
+                    </form>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
         </div>
       )}
     </div>

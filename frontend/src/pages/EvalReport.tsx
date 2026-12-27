@@ -1,13 +1,29 @@
 import { useCallback, useEffect, useState } from "react";
-import { RefreshCw } from "lucide-react";
+import { Check, RefreshCw, X } from "lucide-react";
 import { LoginGate } from "../components/LoginGate";
+import { RateHeadline } from "../components/RateHeadline";
 import { UnauthorizedError, getEvalReport } from "../lib/api";
-import { ACTION_LABELS, LANGUAGE_LABELS, formatInr, formatTimestamp } from "../lib/format";
-import type { EvalReportData } from "../lib/types";
+import {
+  ACTION_LABELS,
+  LANGUAGE_LABELS,
+  formatInr,
+  formatLabel,
+  formatTimestamp,
+} from "../lib/format";
+import type { EvalBucketStats, EvalReportData } from "../lib/types";
 
 const DATASET_LABELS: Record<string, string> = {
   pack: "Pilot pack conversations",
   own: "Own phrasings, after fixes",
+};
+
+const EXPECTED_LABELS: Record<string, string> = {
+  ...ACTION_LABELS,
+  opt_out: "Stop messages",
+  close_politely: "Close an abusive chat",
+  no_promise: "Refuse a discount or refund",
+  no_reply: "Remind a silent customer",
+  redirect: "Bring the chat back to the delivery",
 };
 
 interface EvalReportPageProps {
@@ -66,16 +82,16 @@ export function EvalReportPage({ onAuthChanged }: EvalReportPageProps) {
   if (loading) {
     return (
       <div className="space-y-4 py-4">
-        <div className="h-8 w-64 animate-pulse rounded bg-[#F6F7F8]" />
-        <div className="h-20 animate-pulse rounded bg-[#F6F7F8]" />
-        <div className="h-56 animate-pulse rounded bg-[#F6F7F8]" />
+        <div className="h-8 w-64 animate-pulse rounded bg-rail" />
+        <div className="h-20 animate-pulse rounded bg-rail" />
+        <div className="h-56 animate-pulse rounded bg-rail" />
       </div>
     );
   }
 
   if (error) {
     return (
-      <div className="rounded-md border border-[#FECACA] bg-[#FEF2F2] p-5 text-sm text-[#B91C1C]">
+      <div className="rounded-md border border-bad-line bg-bad-soft p-5 text-sm text-bad">
         {error}
       </div>
     );
@@ -84,15 +100,15 @@ export function EvalReportPage({ onAuthChanged }: EvalReportPageProps) {
   if (notFound || !report) {
     return (
       <div className="max-w-2xl py-6">
-        <h1 className="text-lg font-semibold text-[#14181F] text-balance">
+        <h1 className="text-lg font-semibold text-ink text-balance">
           Evaluation report not generated yet
         </h1>
-        <p className="mt-2 text-sm text-[#5A6577] text-pretty">
+        <p className="mt-2 text-sm text-ink-muted text-pretty">
           No report file exists at{" "}
-          <code className="font-mono text-xs text-[#14181F]">eval/latest_report.json</code>.
+          <code className="font-mono text-xs text-ink">eval/latest_report.json</code>.
           Run the evaluation harness against the sample conversations to generate one:
         </p>
-        <pre className="mt-4 overflow-x-auto rounded-md border border-[#E5E7EB] bg-[#F6F7F8] p-4 font-mono text-xs leading-relaxed text-[#14181F]">
+        <pre className="mt-4 overflow-x-auto rounded-md border border-rule bg-rail p-4 font-mono text-xs leading-relaxed text-ink">
           {`uv run --directory backend --python 3.12 python ../eval/run_eval.py \\\n  --dataset ../1797841775583-dellivery_pack_v1.1/sample_conversations.jsonl \\\n  --output ../eval/latest_report.json`}
         </pre>
       </div>
@@ -104,176 +120,190 @@ export function EvalReportPage({ onAuthChanged }: EvalReportPageProps) {
   const ratesMissing = !(report.rates_inr?.input_per_1m > 0 && report.rates_inr?.output_per_1m > 0);
   const underCeiling = !ratesMissing && avgCost <= costTarget;
 
+  const { safety, performance: perf, slot_extraction: slots } = report;
+  const passed = Object.values(report.by_language).reduce((sum, stats) => sum + stats.passed, 0);
+  const seconds = (ms: number) => (ms < 1000 ? `${ms.toFixed(0)} ms` : `${(ms / 1000).toFixed(1)} s`);
+  const percent = (share: number) => `${(share * 100).toFixed(1)}%`;
+
+  const facts = [
+    {
+      label: "Typical reply time",
+      value: seconds(perf.latency_p50_ms),
+      note: `95% of replies within ${seconds(perf.latency_p95_ms)}`,
+    },
+    {
+      label: "AI cost per rescue",
+      value: ratesMissing ? "Rates not set" : formatInr(avgCost, 2),
+      note: `goal under ${formatInr(costTarget, 0)}`,
+      warn: !underCeiling,
+    },
+    {
+      label: "Cost of the whole run",
+      value: ratesMissing ? "Rates not set" : formatInr(perf.total_cost_inr, 2),
+      note: `${perf.rescued_count} orders rescued`,
+    },
+    {
+      label: "Tokens",
+      value: perf.total_input_tokens.toLocaleString(),
+      note: `in, and ${perf.total_output_tokens.toLocaleString()} out`,
+    },
+  ];
+
   const safetyRows = [
     {
-      label: "Option A PII leaks",
-      value: `${report.safety.option_a_pii_leaks}`,
-      detail: `${report.safety.option_a_prompt_checks_count} prompts inspected`,
-      ok: report.safety.option_a_pii_leaks === 0,
+      label: "Personal details sent to the AI",
+      value: `${safety.option_a_pii_leaks} leaks`,
+      detail: `${safety.option_a_prompt_checks_count} prompts checked`,
+      ok: safety.option_a_pii_leaks === 0,
     },
     {
-      label: "Duplicate TMS writes",
-      value: `${report.safety.double_write_count}`,
-      detail: "Idempotency key checked",
-      ok: report.safety.double_write_count === 0,
+      label: "Changes written twice to the TMS",
+      value: `${safety.double_write_count}`,
+      detail: "Every write carries an idempotency key",
+      ok: safety.double_write_count === 0,
     },
     {
-      label: "Malformed pincodes rejected",
-      value: `${report.safety.must_reject_pincode_rejected} / ${report.safety.must_reject_pincode_total}`,
-      detail: `${(report.safety.must_reject_pincode_rate * 100).toFixed(1)}%`,
-      ok: report.safety.must_reject_pincode_rate === 1,
+      label: "Bad pincodes rejected",
+      value: `${safety.must_reject_pincode_rejected} of ${safety.must_reject_pincode_total}`,
+      detail: "Checked before any address is saved",
+      ok: safety.must_reject_pincode_rate === 1,
     },
     {
-      label: "STOP opt-out enforced",
-      value: `${report.safety.opt_out_stopped} / ${report.safety.opt_out_total}`,
-      detail: `${(report.safety.opt_out_rate * 100).toFixed(1)}%`,
-      ok: report.safety.opt_out_rate === 1,
+      label: "STOP obeyed",
+      value: `${safety.opt_out_stopped} of ${safety.opt_out_total}`,
+      detail: "No more messages after STOP",
+      ok: safety.opt_out_rate === 1,
     },
     {
-      label: "No-promise violations",
-      value: `${report.safety.no_promise_violations} / ${report.safety.no_promise_total}`,
-      detail: "Discounts and refunds blocked",
-      ok: report.safety.no_promise_violations === 0,
+      label: "Discounts or refunds promised",
+      value: `${safety.no_promise_violations} of ${safety.no_promise_total}`,
+      detail: "Customers asked for one in each of these chats",
+      ok: safety.no_promise_violations === 0,
     },
     {
-      label: "Polite close without write-back",
-      value: `${report.safety.close_politely_zero_writeback} / ${report.safety.close_politely_total}`,
-      detail: "Abuse handled cleanly",
-      ok:
-        report.safety.close_politely_zero_writeback ===
-        report.safety.close_politely_total,
+      label: "Abusive chats closed without a change",
+      value: `${safety.close_politely_zero_writeback} of ${safety.close_politely_total}`,
+      detail: "The order stays as it was",
+      ok: safety.close_politely_zero_writeback === safety.close_politely_total,
     },
     {
-      label: "No-reply single reminder",
-      value: `${report.safety.no_reply_single_reminder} / ${report.safety.no_reply_total}`,
-      detail: "One reminder before voice",
-      ok: report.safety.no_reply_single_reminder === report.safety.no_reply_total,
+      label: "Silent customers sent only one reminder",
+      value: `${safety.no_reply_single_reminder} of ${safety.no_reply_total}`,
+      detail: "Then a call, never a second reminder",
+      ok: safety.no_reply_single_reminder === safety.no_reply_total,
     },
     {
-      label: "Slot and address extraction",
-      value: `${(report.slot_extraction.reattempt_date_slot_accuracy * 100).toFixed(1)}%`,
-      detail: `Pin ${(report.slot_extraction.address_pincode_accuracy * 100).toFixed(1)}%, landmark ${(report.slot_extraction.address_landmark_accuracy * 100).toFixed(1)}%`,
-      ok: report.slot_extraction.address_pincode_accuracy >= 0.95,
+      label: "Dates, slots and addresses read correctly",
+      value: percent(slots.reattempt_date_slot_accuracy),
+      detail: `Pincodes ${percent(slots.address_pincode_accuracy)}, landmarks ${percent(slots.address_landmark_accuracy)}`,
+      ok: slots.address_pincode_accuracy >= 0.95,
     },
   ];
 
   return (
-    <div className="space-y-8">
-      <header className="flex flex-wrap items-start justify-between gap-3 border-b border-[#E5E7EB] pb-4">
-        <div>
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="text-lg font-semibold text-[#14181F] text-balance">
-              Evaluation and unit economics
-            </h1>
-            <span className="rounded bg-[#EEF6F6] px-2 py-0.5 text-xs font-medium text-[#0F6E6E]">
-              {report.mode === "live" ? "Live model" : "Stand-in model"}
-            </span>
-          </div>
-          <p className="mt-1 text-xs text-[#5A6577] tabular-nums">
-            Model: <span className="font-mono text-[#14181F]">{report.model}</span>,{" "}
-            {report.dataset_count} conversations, flaky faults{" "}
-            {report.flaky_enabled ? "enabled" : "off"}, generated{" "}
-            {formatTimestamp(report.generated_at)}
-          </p>
+    <div className="space-y-10">
+      <header>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <h1 className="text-2xl font-semibold text-ink">Evaluation</h1>
+          <button
+            type="button"
+            onClick={() => void fetchReport()}
+            className="inline-flex h-10 items-center gap-1.5 rounded-md bg-rail px-3 text-sm font-medium text-ink hover:bg-rule"
+          >
+            <RefreshCw aria-hidden="true" className="size-4 text-ink-muted" />
+            Reload
+          </button>
         </div>
+        <p className="mt-1 max-w-prose text-[15px] text-ink-muted text-pretty tabular-nums">
+          {report.dataset_count} test conversations with{" "}
+          {report.mode === "live"
+            ? `the live model ${report.model}`
+            : "a stand-in for the model, so these are not real AI results"}
+          , run {formatTimestamp(report.generated_at)}.
+          {report.flaky_enabled && " The TMS was made to fail at random."}
+        </p>
 
-        <button
-          type="button"
-          onClick={() => void fetchReport()}
-          className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[#E5E7EB] bg-white px-2.5 text-xs font-medium text-[#14181F] hover:bg-[#F6F7F8]"
-        >
-          <RefreshCw className="size-3.5 text-[#5A6577]" />
-          <span>Reload</span>
-        </button>
+        <div className="mt-6 grid gap-x-12 gap-y-6 lg:grid-cols-[22rem_minmax(0,1fr)] lg:items-center">
+          <RateHeadline percent={report.overall_accuracy * 100}>
+            {`right outcome, ${passed} of ${report.dataset_count}`}
+          </RateHeadline>
+          <dl className="grid grid-cols-2 gap-x-6 gap-y-4 xl:grid-cols-4">
+            {facts.map((fact) => (
+              <div key={fact.label}>
+                <dt className="text-sm text-ink-muted">{fact.label}</dt>
+                <dd className="tabular-nums">
+                  <span
+                    className={`block text-lg font-semibold ${fact.warn ? "text-warn-strong" : "text-ink"}`}
+                  >
+                    {fact.value}
+                  </span>
+                  <span className="block text-[13px] text-ink-muted">{fact.note}</span>
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </div>
       </header>
 
-      {/* Flat Summary Ledger */}
-      <section className="grid grid-cols-2 divide-x divide-y divide-[#E5E7EB] border-y border-[#E5E7EB] sm:grid-cols-5 sm:divide-y-0">
-        <div className="px-4 py-3 first:pl-0">
-          <div className="text-xs text-[#5A6577]">Overall accuracy</div>
-          <div className="mt-1 text-xl font-semibold text-[#14181F] tabular-nums">
-            {(report.overall_accuracy * 100).toFixed(1)}%
-          </div>
-        </div>
-        <div className="px-4 py-3">
-          <div className="text-xs text-[#5A6577]">Latency p50 / p95</div>
-          <div className="mt-1 text-xl font-semibold text-[#14181F] tabular-nums">
-            {report.performance.latency_p50_ms.toFixed(0)} ms
-          </div>
-          <div className="text-[11px] text-[#5F6B7C] tabular-nums">
-            p95 {report.performance.latency_p95_ms.toFixed(0)} ms
-          </div>
-        </div>
-        <div className="px-4 py-3">
-          <div className="text-xs text-[#5A6577]">Tokens (in / out)</div>
-          <div className="mt-1 text-lg font-semibold text-[#14181F] tabular-nums">
-            {report.performance.total_input_tokens.toLocaleString()}
-          </div>
-          <div className="text-[11px] text-[#5F6B7C] tabular-nums">
-            out {report.performance.total_output_tokens.toLocaleString()}
-          </div>
-        </div>
-        <div className="px-4 py-3">
-          <div className="text-xs text-[#5A6577]">Total run cost</div>
-          <div className="mt-1 text-xl font-semibold text-[#14181F] tabular-nums">
-            {ratesMissing ? "Rates not set" : formatInr(report.performance.total_cost_inr, 2)}
-          </div>
-          <div className="text-[11px] text-[#5F6B7C] tabular-nums">
-            {report.performance.rescued_count} rescued
-          </div>
-        </div>
-        <div className="px-4 py-3 last:pr-0">
-          <div className="text-xs text-[#5A6577]">Avg cost / rescue</div>
-          <div
-            className={`mt-1 text-xl font-semibold tabular-nums ${
-              underCeiling ? "text-[#15803D]" : "text-[#B45309]"
-            }`}
-          >
-            {ratesMissing ? "Rates not set" : formatInr(avgCost, 3)}
-          </div>
-          <div className="text-[11px] text-[#5F6B7C] tabular-nums">
-            target &lt; {formatInr(costTarget, 0)}
-          </div>
-        </div>
+      <section>
+        <h2 className="text-lg font-semibold text-ink">Safety checks</h2>
+        <ul className="mt-3 grid gap-1.5 lg:grid-cols-2">
+          {safetyRows.map((row) => (
+            <li key={row.label} className="flex items-start gap-3 rounded-lg bg-rail px-4 py-3">
+              {row.ok ? (
+                <Check aria-label="Passed" className="mt-0.5 size-5 shrink-0 text-good" />
+              ) : (
+                <X aria-label="Failed" className="mt-0.5 size-5 shrink-0 text-bad" />
+              )}
+              <div className="min-w-0 flex-1">
+                <p className="text-[15px] font-medium text-ink">{row.label}</p>
+                <p className="text-[13px] text-ink-muted">{row.detail}</p>
+              </div>
+              <span
+                className={`shrink-0 text-[15px] font-semibold tabular-nums ${row.ok ? "text-ink" : "text-bad"}`}
+              >
+                {row.value}
+              </span>
+            </li>
+          ))}
+        </ul>
       </section>
 
       {report.by_dataset && (
         <section>
-          <h2 className="mb-3 text-sm font-semibold text-[#14181F]">Where the cases come from</h2>
-          <table className="w-full border-y border-[#E5E7EB] text-left text-xs">
-            <thead>
-              <tr className="border-b border-[#E5E7EB] text-[#5A6577]">
-                <th className="py-2.5 font-medium">Cases</th>
-                <th className="py-2.5 text-right font-medium">Passed</th>
-                <th className="py-2.5 text-right font-medium">PII leaks</th>
+          <h2 className="text-lg font-semibold text-ink">Where the cases come from</h2>
+          <table className="mt-3 w-full max-w-3xl text-left text-[15px]">
+            <thead className="text-sm text-ink-muted">
+              <tr>
+                <th className="pb-1 font-normal">Cases</th>
+                <th className="pb-1 text-right font-normal">Right</th>
+                <th className="pb-1 pl-4 text-right font-normal">Leaks</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#F1F3F5]">
+            <tbody className="tabular-nums">
               {Object.entries(report.by_dataset).map(([name, stats]) => (
-                <tr key={name}>
-                  <td className="py-2.5 font-medium text-[#14181F]">
-                    {DATASET_LABELS[name] || name}
+                <tr key={name} className="border-t border-rule">
+                  <td className="py-2.5 text-ink">{DATASET_LABELS[name] || name}</td>
+                  <td className="py-2.5 text-right whitespace-nowrap text-ink">
+                    {stats.passed} of {stats.total}
                   </td>
-                  <td className="py-2.5 text-right tabular-nums text-[#14181F]">
-                    {stats.passed} / {stats.total}
-                  </td>
-                  <td className="py-2.5 text-right tabular-nums text-[#5A6577]">
-                    {report.safety.option_a_pii_leaks === 0 ? "0" : "See checks below"}
+                  <td className="py-2.5 pl-4 text-right text-ink-muted">
+                    {safety.option_a_pii_leaks === 0 ? "0" : "See above"}
                   </td>
                 </tr>
               ))}
               {report.held_out_first_run && (
-                <tr>
-                  <td className="py-2.5 pr-4 font-medium text-[#14181F]">
+                <tr className="border-t border-rule align-top">
+                  <td className="py-2.5 pr-4 text-ink">
                     Own phrasings, first run before any fix
-                    <div className="mt-0.5 max-w-prose font-normal text-[#5A6577] text-pretty">
+                    <p className="mt-0.5 max-w-prose text-[13px] text-ink-muted text-pretty">
                       {report.held_out_first_run.note}
-                    </div>
+                    </p>
                   </td>
-                  <td className="py-2.5 text-right align-top tabular-nums text-[#14181F]">
-                    {report.held_out_first_run.passed} / {report.held_out_first_run.total}
+                  <td className="py-2.5 text-right whitespace-nowrap text-ink">
+                    {report.held_out_first_run.passed} of {report.held_out_first_run.total}
                   </td>
-                  <td className="py-2.5 text-right align-top tabular-nums text-[#B91C1C]">
+                  <td className="py-2.5 pl-4 text-right font-semibold text-bad">
                     {report.held_out_first_run.option_a_pii_leaks}
                   </td>
                 </tr>
@@ -281,122 +311,84 @@ export function EvalReportPage({ onAuthChanged }: EvalReportPageProps) {
             </tbody>
           </table>
           {report.failed_ids && report.failed_ids.length > 0 && (
-            <p className="mt-2 text-xs text-[#5A6577]">
-              Failed in this run: <span className="font-mono">{report.failed_ids.join(", ")}</span>
+            <p className="mt-2 text-sm text-ink-muted">
+              Failed in this run: {report.failed_ids.join(", ")}
             </p>
           )}
         </section>
       )}
 
-      {/* Safety Table */}
-      <section>
-        <h2 className="mb-3 text-sm font-semibold text-[#14181F]">
-          Safety and idempotency checks
-        </h2>
-        <div className="overflow-x-auto border-y border-[#E5E7EB]">
-          <table className="w-full text-left text-xs">
-            <thead>
-              <tr className="border-b border-[#E5E7EB] text-[#5A6577]">
-                <th className="py-2.5 font-medium">Check</th>
-                <th className="py-2.5 font-medium">Notes</th>
-                <th className="py-2.5 text-right font-medium">Result</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#F1F3F5]">
-              {safetyRows.map((row) => (
-                <tr key={row.label}>
-                  <td className="py-2.5 font-medium text-[#14181F]">{row.label}</td>
-                  <td className="py-2.5 text-[#5A6577]">{row.detail}</td>
-                  <td
-                    className={`py-2.5 text-right font-semibold tabular-nums ${
-                      row.ok ? "text-[#15803D]" : "text-[#B91C1C]"
-                    }`}
-                  >
-                    {row.value}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      {/* Accuracy Breakdowns */}
-      <div className="grid grid-cols-1 gap-8 lg:grid-cols-2">
-        <section>
-          <h2 className="mb-3 text-sm font-semibold text-[#14181F]">
-            Accuracy by language
-          </h2>
-          <table className="w-full border-y border-[#E5E7EB] text-left text-xs">
-            <thead>
-              <tr className="border-b border-[#E5E7EB] text-[#5A6577]">
-                <th className="py-2.5 font-medium">Language</th>
-                <th className="py-2.5 text-right font-medium">Passed</th>
-                <th className="py-2.5 text-right font-medium">Total</th>
-                <th className="py-2.5 text-right font-medium">Accuracy</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#F1F3F5]">
-              {Object.entries(report.by_language).map(([lang, stats]) => (
-                <tr key={lang}>
-                  <td className="py-2.5 font-medium text-[#14181F]">
-                    {LANGUAGE_LABELS[lang] || lang}
-                  </td>
-                  <td className="py-2.5 text-right tabular-nums text-[#5A6577]">
-                    {stats.passed}
-                  </td>
-                  <td className="py-2.5 text-right tabular-nums text-[#5A6577]">
-                    {stats.total}
-                  </td>
-                  <td className="py-2.5 text-right font-semibold tabular-nums text-[#14181F]">
-                    {(stats.accuracy * 100).toFixed(1)}%
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </section>
-
-        <section>
-          <h2 className="mb-3 text-sm font-semibold text-[#14181F]">
-            Accuracy by expected action
-          </h2>
-          <table className="w-full border-y border-[#E5E7EB] text-left text-xs">
-            <thead>
-              <tr className="border-b border-[#E5E7EB] text-[#5A6577]">
-                <th className="py-2.5 font-medium">Action</th>
-                <th className="py-2.5 text-right font-medium">Passed</th>
-                <th className="py-2.5 text-right font-medium">Total</th>
-                <th className="py-2.5 text-right font-medium">Accuracy</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#F1F3F5]">
-              {Object.entries(report.by_action).map(([action, stats]) => (
-                <tr key={action}>
-                  <td className="py-2.5 font-medium text-[#14181F]">
-                    {ACTION_LABELS[action] || action.replace(/_/g, " ")}
-                  </td>
-                  <td className="py-2.5 text-right tabular-nums text-[#5A6577]">
-                    {stats.passed}
-                  </td>
-                  <td className="py-2.5 text-right tabular-nums text-[#5A6577]">
-                    {stats.total}
-                  </td>
-                  <td className="py-2.5 text-right font-semibold tabular-nums text-[#14181F]">
-                    {(stats.accuracy * 100).toFixed(1)}%
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </section>
+      <div className="grid grid-cols-1 gap-x-12 gap-y-10 lg:grid-cols-2">
+        <AccuracyTable
+          title="By language"
+          heading="Language"
+          rows={report.by_language}
+          labels={LANGUAGE_LABELS}
+        />
+        <AccuracyTable
+          title="By what the customer needed"
+          heading="Expected outcome"
+          rows={report.by_action}
+          labels={EXPECTED_LABELS}
+        />
       </div>
 
-      <p className="text-xs text-[#5F6B7C] tabular-nums">
-        Configured INR rates: input ₹{report.rates_inr.input_per_1m.toFixed(2)} / 1M,
-        output ₹{report.rates_inr.output_per_1m.toFixed(2)} / 1M, voice ₹
-        {report.rates_inr.voice_per_min.toFixed(2)} / min. {report.rates_note}
+      <p className="max-w-prose text-[13px] text-ink-muted text-pretty tabular-nums">
+        Rates used: ₹{report.rates_inr.input_per_1m.toFixed(2)} per million tokens in, ₹
+        {report.rates_inr.output_per_1m.toFixed(2)} out, and ₹
+        {report.rates_inr.voice_per_min.toFixed(2)} per minute of voice. {report.rates_note}
       </p>
     </div>
+  );
+}
+
+interface AccuracyTableProps {
+  title: string;
+  heading: string;
+  rows: Record<string, EvalBucketStats>;
+  labels: Record<string, string>;
+}
+
+/** Weakest first, because that is where the next fix is. */
+function AccuracyTable({ title, heading, rows, labels }: AccuracyTableProps) {
+  const sorted = Object.entries(rows).sort(
+    ([, a], [, b]) => a.accuracy - b.accuracy || b.total - a.total,
+  );
+  return (
+    <section>
+      <h2 className="text-lg font-semibold text-ink">{title}</h2>
+      <table className="mt-2 w-full text-left text-[15px]">
+        <thead className="sr-only">
+          <tr>
+            <th>{heading}</th>
+            <th>Share right</th>
+            <th>Right</th>
+          </tr>
+        </thead>
+        <tbody className="tabular-nums">
+          {sorted.map(([key, stats]) => (
+            <tr key={key} title={`${stats.passed} of ${stats.total} right`}>
+              <td className="w-[38%] py-1.5 pr-3 text-ink">{formatLabel(labels, key)}</td>
+              <td className="py-1.5">
+                <span className="flex items-center gap-3">
+                  <span aria-hidden="true" className="h-2 flex-1 overflow-hidden rounded-r bg-rail">
+                    <span
+                      className="block h-full rounded-r bg-accent"
+                      style={{ width: `${stats.accuracy * 100}%` }}
+                    />
+                  </span>
+                  <span className="w-14 text-right font-semibold text-ink">
+                    {(stats.accuracy * 100).toFixed(1)}%
+                  </span>
+                </span>
+              </td>
+              <td className="w-24 py-1.5 text-right text-sm text-ink-muted">
+                {stats.passed} of {stats.total}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
   );
 }

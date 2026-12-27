@@ -1,5 +1,6 @@
 import { formatDurationSeconds, formatInr } from "../lib/format";
 import type { MetricsResponse } from "../lib/types";
+import { RateHeadline } from "./RateHeadline";
 
 interface MetricsBarProps {
   metrics: MetricsResponse | null;
@@ -20,7 +21,7 @@ function Stat({ label, value, hint, warn = false }: StatProps) {
     <div className="shrink-0">
       <dt className="text-[13px] whitespace-nowrap text-ink-muted">{label}</dt>
       <dd className="mt-0.5 flex items-baseline gap-1.5 whitespace-nowrap tabular-nums">
-        <span className={`text-base font-semibold ${warn ? "text-[#92400E]" : "text-ink"}`}>
+        <span className={`text-base font-semibold ${warn ? "text-warn-strong" : "text-ink"}`}>
           {value}
         </span>
         {hint && <span className="text-xs text-ink-muted">{hint}</span>}
@@ -43,28 +44,17 @@ export function MetricsBar({ metrics }: MetricsBarProps) {
   return (
     <section
       aria-label="Recovery metrics"
-      className="flex flex-col gap-x-10 gap-y-3 border-b border-rule bg-white px-4 py-3 sm:px-5 lg:flex-row lg:items-center"
+      className="flex flex-col gap-x-10 gap-y-3 bg-white px-4 pt-2 pb-4 sm:px-5 lg:flex-row lg:items-center"
     >
       {/* The number the desk is judged on; the rest explains it. */}
-      <div className="lg:w-72 lg:shrink-0">
-        <p className="flex items-baseline gap-2 tabular-nums">
-          <span className="text-3xl leading-none font-semibold text-accent">
-            {contacted > 0 ? `${rescuedPct.toFixed(1)}%` : "—"}
-          </span>
-          <span className="text-sm text-ink">
-            {contacted > 0
-              ? `rescued, ${rescued.toLocaleString()} of ${contacted.toLocaleString()} orders`
-              : metrics
-                ? "No customers contacted yet"
-                : "Loading"}
-          </span>
-        </p>
-        <div aria-hidden="true" className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-rule">
-          <div
-            className="h-full rounded-full bg-accent"
-            style={{ width: `${Math.min(rescuedPct, 100)}%` }}
-          />
-        </div>
+      <div className="lg:w-80 lg:shrink-0">
+        <RateHeadline percent={contacted > 0 ? rescuedPct : null}>
+          {contacted > 0
+            ? `rescued, ${rescued.toLocaleString()} of ${contacted.toLocaleString()} orders`
+            : metrics
+              ? "No customers contacted yet"
+              : "Loading"}
+        </RateHeadline>
       </div>
 
       {/* Scrolls sideways on a phone, so the queue stays on the first screen. */}

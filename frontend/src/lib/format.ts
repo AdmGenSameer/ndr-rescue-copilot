@@ -163,37 +163,37 @@ export function formatLabel(map: Record<string, string>, key: string | null | un
 export function getStateDotColor(state: string): string {
   switch (state) {
     case "RESOLVED":
-      return "bg-[#15803D]";
+      return "bg-good";
     case "RTO_CONFIRMED":
-      return "bg-[#B45309]";
+      return "bg-warn";
     case "OPTED_OUT":
-      return "bg-[#B91C1C]";
+      return "bg-bad";
     case "HUMAN_TAKEOVER":
     case "VOICE_ESCALATED":
-      return "bg-[#0F6E6E]";
+      return "bg-accent";
     case "AWAITING_CONFIRMATION":
     case "REMINDER_SENT":
-      return "bg-[#475569]";
+      return "bg-ink-muted";
     case "CLOSED_POLITE":
-      return "bg-[#94A3B8]";
+      return "bg-ink-subtle";
     default:
-      return "bg-[#64748B]";
+      return "bg-ink-subtle";
   }
 }
 
 export function getStateTextColor(state: string): string {
   switch (state) {
     case "RESOLVED":
-      return "text-[#15803D]";
+      return "text-good";
     case "RTO_CONFIRMED":
-      return "text-[#B45309]";
+      return "text-warn";
     case "OPTED_OUT":
-      return "text-[#B91C1C]";
+      return "text-bad";
     case "HUMAN_TAKEOVER":
     case "VOICE_ESCALATED":
-      return "text-[#0F6E6E]";
+      return "text-accent";
     default:
-      return "text-[#5A6577]";
+      return "text-ink-muted";
   }
 }
 

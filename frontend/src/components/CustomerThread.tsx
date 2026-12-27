@@ -204,8 +204,8 @@ export function CustomerThread({ conversationId }: { conversationId: string }) {
 
   return (
     <div className="flex h-dvh flex-col bg-canvas-deep sm:py-4" lang={text.lang}>
-      <div className="mx-auto flex h-full w-full max-w-xl flex-col overflow-hidden bg-white sm:rounded-2xl sm:shadow-[0_8px_32px_rgba(11,60,60,0.14)]">
-        <header className="bg-accent text-white">
+      <div className="mx-auto flex h-full w-full max-w-xl flex-col overflow-hidden bg-white sm:rounded-2xl sm:shadow-[0_8px_32px_rgba(11,58,59,0.18)]">
+        <header className="bg-deep text-white">
           <div className="flex items-center gap-2 px-2 py-2.5 sm:px-3">
             <Link
               to="/chat"
@@ -216,7 +216,7 @@ export function CustomerThread({ conversationId }: { conversationId: string }) {
             </Link>
             <div
               aria-hidden="true"
-              className="flex size-10 shrink-0 items-center justify-center rounded-full bg-white text-base font-semibold text-accent"
+              className="flex size-10 shrink-0 items-center justify-center rounded-full bg-white pt-0.5 text-lg font-semibold text-deep"
             >
               {(chat?.brand_name ?? "D").charAt(0).toUpperCase()}
             </div>
@@ -231,28 +231,32 @@ export function CustomerThread({ conversationId }: { conversationId: string }) {
               )}
             </div>
           </div>
-        </header>
 
-        {chat && progress && (
-          <div className="border-b border-rule bg-white px-4 pt-3 pb-2.5">
-            <div aria-hidden="true" className="flex gap-1">
-              {[1, 2, 3].map((part) => (
-                <span
-                  key={part}
-                  className={`h-1 flex-1 rounded-full transition-colors duration-500 ${
-                    part <= progress.step ? "bg-accent" : "bg-rule"
-                  }`}
-                />
-              ))}
+          {chat && progress && (
+            <div className="px-4 pt-1 pb-3">
+              <div aria-hidden="true" className="flex gap-1">
+                {[1, 2, 3].map((part) => (
+                  <span
+                    key={part}
+                    className={`h-1.5 flex-1 rounded-full transition-colors duration-500 ${
+                      part > progress.step
+                        ? "bg-white/25"
+                        : part === progress.step && part < 3
+                          ? "bg-marigold"
+                          : "bg-white"
+                    }`}
+                  />
+                ))}
+              </div>
+              <div className="mt-2 flex flex-wrap items-baseline justify-between gap-x-3 text-[13px]">
+                <span className="text-white/85">{text.reasons[chat.reason_code] ?? ""}</span>
+                <span role="status" className="font-semibold text-white">
+                  {progress.label}
+                </span>
+              </div>
             </div>
-            <div className="mt-2 flex flex-wrap items-baseline justify-between gap-x-3 text-[13px]">
-              <span className="text-ink-muted">{text.reasons[chat.reason_code] ?? ""}</span>
-              <span role="status" className="font-semibold text-accent">
-                {progress.label}
-              </span>
-            </div>
-          </div>
-        )}
+          )}
+        </header>
 
         {chat && (
           <CustomerCall
@@ -380,7 +384,7 @@ export function CustomerThread({ conversationId }: { conversationId: string }) {
           {sendError && (
             <p
               role="alert"
-              className="mt-3 rounded-xl border border-[#F3C5C5] bg-[#FEF2F2] px-4 py-2.5 text-[13px] leading-relaxed text-[#991B1B]"
+              className="mt-3 rounded-xl border border-bad-line bg-bad-soft px-4 py-2.5 text-[13px] leading-relaxed text-bad-strong"
             >
               {text[sendError]}
             </p>
@@ -413,7 +417,7 @@ export function CustomerThread({ conversationId }: { conversationId: string }) {
                       setStopAsked(false);
                       void send("STOP");
                     }}
-                    className="min-h-11 flex-1 rounded-full bg-[#B91C1C] px-4 text-[15px] font-medium text-white hover:bg-[#991B1B] disabled:opacity-50"
+                    className="min-h-11 flex-1 rounded-full bg-bad px-4 text-[15px] font-medium text-white hover:bg-bad-strong disabled:opacity-50"
                   >
                     {text.stopConfirm}
                   </button>

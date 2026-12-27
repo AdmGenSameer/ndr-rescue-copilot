@@ -290,19 +290,19 @@ export function OpsConsole({ onAuthChanged }: OpsConsoleProps) {
 
   return (
     <div className="flex min-h-dvh flex-col lg:h-dvh lg:overflow-hidden">
-      <header className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-[#E5E7EB] bg-white px-4 py-2.5 sm:px-5">
+      <header className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 bg-white px-4 py-2.5 sm:px-5">
         <div className="flex items-center gap-2 sm:gap-3">
-          <h1 className="text-base font-semibold text-[#14181F] sm:text-lg">
+          <h1 className="text-base font-semibold text-ink sm:text-xl">
             Operations queue
           </h1>
-          <span className="inline-flex items-center gap-1.5 text-[13px] text-[#5A6577]">
+          <span className="inline-flex items-center gap-1.5 text-[13px] text-ink-muted">
             <span
               className={`size-1.5 rounded-full ${
                 wsStatus === "connected"
-                  ? "bg-[#15803D]"
+                  ? "bg-good"
                   : wsStatus === "reconnecting" || wsStatus === "connecting"
-                    ? "bg-[#B45309]"
-                    : "bg-[#94A3B8]"
+                    ? "bg-warn"
+                    : "bg-ink-subtle"
               }`}
             />
             {wsStatus === "connected"
@@ -316,12 +316,12 @@ export function OpsConsole({ onAuthChanged }: OpsConsoleProps) {
         </div>
 
         <div className="flex items-center gap-2 sm:gap-3">
-          <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs sm:gap-2 sm:text-[13px] text-[#5A6577]">
+          <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs sm:gap-2 sm:text-[13px] text-ink-muted">
             <input
               type="checkbox"
               checked={includeEval}
               onChange={(e) => handleToggleIncludeEval(e.target.checked)}
-              className="size-4 rounded border-[#CBD5E1] accent-[#0F6E6E]"
+              className="size-4 rounded border-rule-strong accent-accent"
             />
             <span>Include eval runs</span>
           </label>
@@ -332,23 +332,23 @@ export function OpsConsole({ onAuthChanged }: OpsConsoleProps) {
               void loadDashboard();
               if (selectedId) void loadDetail(selectedId);
             }}
-            className="inline-flex h-9 items-center gap-1.5 rounded-md border border-rule-strong bg-white px-2.5 text-[13px] font-medium text-[#14181F] hover:bg-[#F6F7F8]"
+            className="inline-flex h-9 items-center gap-1.5 rounded-md border border-rule-strong bg-white px-2.5 text-[13px] font-medium text-ink hover:bg-rail"
           >
-            <RefreshCw className={`size-3.5 text-[#5A6577] ${loadingList ? "animate-spin" : ""}`} />
+            <RefreshCw className={`size-3.5 text-ink-muted ${loadingList ? "animate-spin" : ""}`} />
             <span className="sr-only sm:not-sr-only">Refresh</span>
           </button>
         </div>
       </header>
 
       {loadError && (
-        <div className="border-b border-[#FECACA] bg-[#FEF2F2] px-5 py-2 text-xs text-[#B91C1C]">
+        <div className="border-b border-bad-line bg-bad-soft px-5 py-2 text-xs text-bad">
           {loadError}
         </div>
       )}
 
       <MetricsBar metrics={metrics} />
 
-      <div className="grid flex-1 grid-cols-1 divide-y divide-[#E5E7EB] lg:min-h-0 lg:grid-cols-[320px_minmax(0,1fr)] lg:divide-x lg:divide-y-0 xl:grid-cols-[320px_minmax(0,1fr)_312px]">
+      <div className="grid flex-1 grid-cols-1 lg:min-h-0 lg:grid-cols-[320px_minmax(0,1fr)] xl:grid-cols-[320px_minmax(0,1fr)_312px]">
         <div className={`min-h-[280px] lg:block lg:min-h-0 ${mobileChatOpen ? "hidden" : ""}`}>
           <ConversationList
             items={conversations}
@@ -373,11 +373,11 @@ export function OpsConsole({ onAuthChanged }: OpsConsoleProps) {
           ref={chatPaneRef}
           className={`h-dvh min-h-0 flex-col lg:flex lg:h-auto ${mobileChatOpen ? "flex" : "hidden"}`}
         >
-          <div className="border-b border-[#E5E7EB] bg-white px-4 lg:hidden">
+          <div className="border-b border-rule bg-white px-4 lg:hidden">
             <button
               type="button"
               onClick={() => setMobileChatOpen(false)}
-              className="inline-flex h-11 items-center gap-1.5 text-sm font-medium text-[#0F6E6E] hover:underline"
+              className="inline-flex h-11 items-center gap-1.5 text-sm font-medium text-accent hover:underline"
             >
               <ArrowLeft className="size-3.5" />
               <span>Back to queue</span>
@@ -387,11 +387,11 @@ export function OpsConsole({ onAuthChanged }: OpsConsoleProps) {
             {detail ? (
               compactAuditOpen ? (
                 <div className="flex h-full min-h-0 flex-col bg-white xl:hidden">
-                  <div className="border-b border-[#E5E7EB] px-4 py-2.5">
+                  <div className="border-b border-rule px-4 py-2.5">
                     <button
                       type="button"
                       onClick={() => setCompactAuditOpen(false)}
-                      className="inline-flex items-center gap-1.5 text-xs font-medium text-[#0F6E6E] hover:underline"
+                      className="inline-flex items-center gap-1.5 text-xs font-medium text-accent hover:underline"
                     >
                       <ArrowLeft className="size-3.5" />
                       <span>Back to conversation</span>
@@ -431,7 +431,7 @@ export function OpsConsole({ onAuthChanged }: OpsConsoleProps) {
                 />
               )
             ) : (
-              <div className="flex h-full min-h-[320px] items-center justify-center bg-[#FAFBFC] p-6 text-center text-sm text-[#5A6577]">
+              <div className="flex h-full min-h-[320px] items-center justify-center bg-rail p-6 text-center text-sm text-ink-muted">
                 {loadingDetail
                   ? "Loading conversation…"
                   : "Select a shipment from the queue to view messages and take action."}
@@ -445,7 +445,7 @@ export function OpsConsole({ onAuthChanged }: OpsConsoleProps) {
           {detail ? (
             <ShipmentTimeline awb={detail.awb} events={detail.timeline_events} />
           ) : (
-            <div className="flex h-full items-center justify-center bg-white p-6 text-center text-xs text-[#5F6B7C]">
+            <div className="flex h-full items-center justify-center bg-white p-6 text-center text-xs text-ink-muted">
               Audit trail appears when a shipment is selected.
             </div>
           )}

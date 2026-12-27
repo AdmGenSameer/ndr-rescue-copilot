@@ -4,7 +4,7 @@ interface BrandMarkProps {
 
 /**
  * Dellivery geometric brand mark ("Waybill Wing D" on a 48x48 grid).
- * Uses currentColor and defaults to deep teal (#0F6E6E).
+ * Takes the colour of the text around it.
  */
 export function BrandMark({ className = "size-7" }: BrandMarkProps) {
   return (
@@ -13,7 +13,7 @@ export function BrandMark({ className = "size-7" }: BrandMarkProps) {
       viewBox="0 0 48 48"
       fill="none"
       aria-hidden="true"
-      className={`shrink-0 text-[#0F6E6E] ${className}`}
+      className={`shrink-0 ${className}`}
     >
       <path
         fill="currentColor"
