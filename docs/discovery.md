@@ -15,7 +15,7 @@
 | **Gurugram NDR Desk (40 ops agents)** | Cut manual calling backlog; handle only escalations, exceptions, and VIP takeovers with full audit history. | Ops Console (`/`) with live WebSocket queue, takeover/reply/release, and masked/raw PII toggle. |
 | **Ops Head (Ritu Malhotra)** | Reduce COD RTOs, protect unit economics, enforce strict compliance (no false promises, `STOP` opt-outs, zero PII leakage). | Metrics bar, append-only shipment timeline, G1 Eval Report (`/eval`). |
 | **TMS Engineering Team** | Resilient integration respecting the `30 req/min` rate cap, random `5xx` errors, and lost write responses without duplicate reschedules. | Shared Postgres rate limiter, `Idempotency-Key` ledger, polling, plus an opt-in webhook. |
-| **2,000 D2C Brands** | Brand-specific tone, allowed recovery actions (`reattempt`, `address_update`, `prepaid`, `rto`), and regional language coverage. | Brand Config UI (`/brands`) backed by `brand_configs` table. |
+| **D2C Brands** (10 in the pilot data) | Brand-specific tone, allowed recovery actions (`reattempt`, `address_update`, `prepaid`, `rto`), and regional language coverage. | Brand Config UI (`/brands`) backed by `brand_configs` table. |
 | **COD Buyers (`en`, `hi`, `hinglish`, `ta`)** | Fast, frictionless redelivery or address correction on WhatsApp-style chat or voice callback in their preferred language. | Customer Chat (`/chat/:id`) + Gemini Live outbound voice bridge. |
 
 ---
@@ -47,7 +47,7 @@
 | First-turn intent & language accuracy | ≥90% on `en`/`hi`/`hinglish`/`ta` | Audit G1 eval confusion matrix & local keyword rules |
 | TMS write-back reconciliation rate | 100% (0 stuck `UNKNOWN_TIMEOUT`) | Check `idempotency_ledger` and TMS `Retry-After` pressure |
 | Human takeover / escalation rate | <20% of contacted NDRs | Inspect top escalated `reason_code`s and edge-case phrasing |
-| Cost per rescued shipment | <₹10 (median) | Review token usage, prompt size, and voice escalation frequency |
+| Cost per rescued shipment | <₹10 (total spend / rescues) | Review token usage, prompt size, and voice escalation frequency |
 | Customer `STOP` opt-out rate | <3% | Verify reminder cadence (strict max 1 reminder) and copy tone |
 
 **Limit on the 30-minute target:** The worker contacts the newest failed attempts first; NDRs over the conversation caps (`MAX_NEW_CONVERSATIONS_PER_CYCLE`, `MAX_OPEN_CONVERSATIONS`) are held and not contacted, so a backlog misses it. The dashboard does not report this measure; it can be computed from each shipment's `attempted_at` and first outbound message.
