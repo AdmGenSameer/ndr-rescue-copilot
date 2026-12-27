@@ -1,4 +1,5 @@
 import { istReattemptDates } from "./dates";
+import type { CustomerChatState } from "./types";
 
 interface CustomerText {
   /** Page language, for screen readers and fonts. */
@@ -306,18 +307,17 @@ export interface CustomerProgress {
 }
 
 export function customerProgress(
-  state: string,
-  optedOut: boolean,
+  chat: Pick<CustomerChatState, "state" | "opted_out" | "call_waiting">,
   text: CustomerText,
 ): CustomerProgress | null {
-  if (optedOut || state === "OPTED_OUT" || state === "CLOSED_POLITE") return null;
+  const { state } = chat;
+  if (chat.opted_out || state === "OPTED_OUT" || state === "CLOSED_POLITE") return null;
+  if (chat.call_waiting) return { label: text.status.calling, step: 1 };
   switch (state) {
     case "AWAITING_CONFIRMATION":
       return { label: text.status.confirm, step: 2 };
     case "HUMAN_TAKEOVER":
       return { label: text.status.support, step: 2 };
-    case "VOICE_ESCALATED":
-      return { label: text.status.calling, step: 1 };
     case "RESOLVED":
       return { label: text.status.done, step: 3 };
     case "RTO_CONFIRMED":

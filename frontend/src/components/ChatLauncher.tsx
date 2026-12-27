@@ -81,12 +81,12 @@ const LABEL_CLASS = "mb-1.5 block text-[13px] font-medium text-ink";
 export function ChatLauncher() {
   const navigate = useNavigate();
 
-  const [brandName, setBrandName] = useState("The Souled Store");
-  const [reasonCode, setReasonCode] = useState<string>("CUSTOMER_NOT_REACHABLE");
-  const [language, setLanguage] = useState("en");
-  const [city, setCity] = useState("Bengaluru");
-  const [pincode, setPincode] = useState("560001");
-  const [codAmount, setCodAmount] = useState("999.00");
+  const [brandName, setBrandName] = useState(SCENARIO_PRESETS[0].brandName);
+  const [reasonCode, setReasonCode] = useState(SCENARIO_PRESETS[0].reasonCode);
+  const [language, setLanguage] = useState(SCENARIO_PRESETS[0].language);
+  const [city, setCity] = useState(SCENARIO_PRESETS[0].city);
+  const [pincode, setPincode] = useState(SCENARIO_PRESETS[0].pincode);
+  const [codAmount, setCodAmount] = useState(SCENARIO_PRESETS[0].codAmount);
   const [spawning, setSpawning] = useState(false);
   const [spawnError, setSpawnError] = useState<string | null>(null);
   const [spawnAuthNeeded, setSpawnAuthNeeded] = useState(false);

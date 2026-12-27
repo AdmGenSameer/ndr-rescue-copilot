@@ -24,7 +24,10 @@ import { useStickToBottom } from "../lib/useStickToBottom";
 
 const CHAT_REFRESH_MS = 5000;
 const MAX_COMPOSER_PX = 132;
-/** States in which the agent is waiting for the customer to choose something. */
+/**
+ * States in which the opening question may still be unanswered. The suggestions answer only that
+ * one: after the first reply the agent may be asking something else, such as "save this address?".
+ */
 const CHOOSING_STATES = ["OPEN", "AWAITING_REPLY", "REMINDER_SENT", "VOICE_ESCALATED"];
 
 function dayLabel(iso: string, locale: string, today: string, yesterday: string): string {
@@ -75,6 +78,9 @@ export function CustomerThread({ conversationId }: { conversationId: string }) {
       if (sendsBefore !== sendCountRef.current) return;
       setChat(data);
       setLoadFailed(false);
+      if (data.messages.at(-1)?.direction === "outbound") {
+        setSendError((prev) => (prev === "noReply" ? null : prev));
+      }
     } catch {
       // The next round tries again.
     }
@@ -182,9 +188,12 @@ export function CustomerThread({ conversationId }: { conversationId: string }) {
   const withSupport = chat?.state === "HUMAN_TAKEOVER";
   const settled = chat?.state === "RESOLVED" || chat?.state === "RTO_CONFIRMED";
   const confirming = chat?.state === "AWAITING_CONFIRMATION";
-  const progress = chat ? customerProgress(chat.state, optedOut, text) : null;
+  const progress = chat ? customerProgress(chat, text) : null;
   const suggestions =
-    chat && !optedOut && CHOOSING_STATES.includes(chat.state)
+    chat &&
+    !optedOut &&
+    CHOOSING_STATES.includes(chat.state) &&
+    !chat.messages.some((m) => m.direction === "inbound")
       ? suggestedReplies(chat.language, chat.reason_code)
       : [];
   const placeholder = settled
