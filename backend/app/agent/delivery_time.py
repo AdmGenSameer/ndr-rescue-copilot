@@ -50,6 +50,8 @@ _FILLERS = frozenset(
     "வையுங்கள் வாருங்கள் வரவும் செய்யுங்கள் செய்யவும் அன்று தயவுசெய்து மற்றும் நேரத்தில் மணிக்கு "
     "kizhamai kilamai kizhama annikku panna pannunga manikku".split()
 )
+_DIRECTION_WORDS = frozenset({"to", "at"})
+_HOUSE_WORDS = frozenset("flat house plot door room shop no h.no new my old".split())
 _CLOCK_WORDS = frozenset({"am", "pm", "baje", "बजे", "மணிக்கு", "manikku"})
 _TOKEN_RE = re.compile(r"[A-Za-z0-9\u0900-\u0963\u0966-\u097F\u0B80-\u0BFF][^\s,.;:!?।()]*")
 _BREAK_RE = re.compile(r"[,.;:!?।()\n]")
@@ -82,6 +84,21 @@ def _is_time_word(words: list[str], i: int) -> bool:
 
 def _names_a_time(words: list[str]) -> bool:
     return any(word in _DAYS or word in _SLOT_WORDS for word in words)
+
+
+def _place_start(words: list[str], lead: int) -> int:
+    """Where the place begins: "deliver to Morning Star ..." names one, "to Monday Flat 12" doesn't."""
+    after = max((i + 1 for i in range(lead) if words[i] in _DIRECTION_WORDS), default=lead)
+    named = words[after:lead]
+    if (
+        not named
+        or not all(word in _DAYS or word in _SLOT_WORDS for word in named)
+        or (any(word in _DAYS for word in named) and any(word in _SLOT_WORDS for word in named))
+        or words[lead] in _HOUSE_WORDS
+        or words[lead][0].isdigit()
+    ):
+        return lead
+    return after
 
 
 def _is_separate(run: list[str], follows_pincode: bool) -> bool:
@@ -130,6 +147,7 @@ def split_delivery_time(text: str) -> tuple[str, DeliveryTime | None]:
         if lead == len(words):
             runs = [(0, lead)] if _names_a_time(words) else []
         else:
+            lead = _place_start(words, lead)
             runs = [
                 (a, b)
                 for a, b in ((0, lead), (tail, len(words)))

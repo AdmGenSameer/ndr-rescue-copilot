@@ -57,6 +57,25 @@ def test_street_names_with_such_words_are_kept(line1: str) -> None:
     assert split_delivery_time(text) == (text, None)
 
 
+@pytest.mark.parametrize(
+    ("text", "line1", "day", "slot"),
+    [
+        ("Please deliver to Morning Star Apartments, Rose Street, 560038", "Morning Star Apartments, Rose Street", None, None),
+        ("Send it to Sunday Market Road, 560038", "Sunday Market Road", None, None),
+        ("Deliver Monday to Morning Star Apartments, Rose Street, 560038", "Morning Star Apartments, Rose Street", ("weekday", _MON), None),
+        ("Deliver tomorrow evening at Sunday Market Road, 560038", "Sunday Market Road", ("offset", 1), "evening"),
+        ("Please reschedule to Monday Flat 12, Rose Street, 560038", None, ("weekday", _MON), None),
+        ("Reschedule to Monday morning Rose Street, 560038", None, ("weekday", _MON), "morning"),
+    ],
+)
+def test_a_place_named_after_to_keeps_its_first_word(text, line1, day, slot) -> None:
+    rest, said = split_delivery_time(text)
+    assert ((said.day, said.slot) if said else (None, None)) == (day, slot)
+    if line1 is not None:
+        assert line1 in rest
+        assert line1 in parse_address_locally(text).line1
+
+
 def test_two_different_days_are_not_guessed() -> None:
     _, said = split_delivery_time("Flat 12, Rose Street, 411021, send tomorrow, send Monday")
     assert said is None or said.day is None
