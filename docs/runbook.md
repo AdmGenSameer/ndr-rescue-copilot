@@ -93,6 +93,7 @@ Skipped by default. It creates its own sandbox tenant and makes about 20 request
    ```
 2. In **Dokploy**, redeploy the previous working commit/image (or revert via `git revert <bad-sha> && git push origin main` on a tracked branch).
 3. If a migration changed schema, review downgrade impact **before** running `alembic downgrade -1` (take a DB snapshot first with `pg_dump`).
+   **Going back past `0002_messaging_channels`** (to `b8f4312` or older) needs the downgrade first: the old image doesn't know that revision, so its API won't start. In the *current* `api` container run `uv run --no-sync alembic downgrade 0001_initial`, then redeploy the old commit straight away. This drops `channel_links`, `message_deliveries` and `inbound_events`; chats and bookings stay.
 4. Re-run Section 2 health checks and verify one active thread in Ops Console.
 
 ---

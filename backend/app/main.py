@@ -27,7 +27,7 @@ from app.voice.gemini_live import router as voice_router
 from app.core.config import Settings, get_settings
 from app.core.db import get_db, get_session_factory
 from app.core.logging import configure_logging, scrub_pii
-from app.messaging.inbound import drain, resume_unanswered, spawn
+from app.messaging.inbound import drain, flag_interrupted, resume_unanswered, spawn
 from app.messaging.providers import enabled_providers
 from app.models.seed import seed_default_brands
 from app.services.orchestrator import Orchestrator
@@ -108,6 +108,12 @@ def create_app(
                     type(exc).__name__,
                 )
             if enabled_providers(effective_settings):
+                try:
+                    await flag_interrupted(_app, effective_settings)
+                except Exception as exc:
+                    logger.warning(
+                        "startup_messaging_recovery_failed error_type=%s", type(exc).__name__
+                    )
                 spawn(_app, resume_unanswered(_app, effective_settings))
         yield
         await drain(_app, timeout_seconds=8)

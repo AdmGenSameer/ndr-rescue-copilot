@@ -338,7 +338,9 @@ async def receive_message(app: FastAPI, settings: Settings, message: IncomingMes
                     session, settings, message, start.group(1).lower()
                 )
         else:
-            conversation_id, notice = None, "need_link"
+            async with factory() as session:
+                known = await _find_link(session, settings, message)
+            conversation_id, notice = None, "connected" if known else "need_link"
         spawn(app, _after_connect(app, settings, message, conversation_id, notice))
         return
 
@@ -566,6 +568,30 @@ async def apply_statuses(app: FastAPI, updates: list[StatusUpdate]) -> None:
         for update in early:
             async with factory() as session:
                 await apply_status(session, update)
+
+
+async def flag_interrupted(app: FastAPI, settings: Settings) -> None:
+    """At startup, hand over messages the previous process was answering when it stopped.
+
+    The API is a single process, so nothing else can still be working on them. They would
+    otherwise hold up everything queued behind them, even a STOP.
+    """
+    if not enabled_providers(settings):
+        return
+    async with session_factory_for(app)() as session:
+        rows = (
+            await session.execute(
+                select(InboundEvent, Conversation)
+                .join(Conversation, Conversation.id == InboundEvent.conversation_id)
+                .where(InboundEvent.status == InboundStatus.PROCESSING.value)
+                .with_for_update()
+            )
+        ).all()
+        for event, conv in rows:
+            event.status = InboundStatus.FAILED.value
+            event.text_enc = None
+            flag_for_desk(session, conv, conv.shipment_id, "inbound_message_failed")
+        await session.commit()
 
 
 async def resume_unanswered(app: FastAPI, settings: Settings) -> None:

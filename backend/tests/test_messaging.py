@@ -19,11 +19,11 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sqlalchemy.pool import NullPool
 
 from app.core.config import get_settings
-from app.core.crypto import hash_phone, hash_tms_key
+from app.core.crypto import encrypt_secret, hash_phone, hash_tms_key
 from app.core.db import get_db
 from app.core.logging import scrub_pii
 from app.main import create_app
-from app.messaging.inbound import drain, resume_unanswered
+from app.messaging.inbound import drain, flag_interrupted, resume_unanswered
 from app.messaging.outbound import deliver_pending
 from app.messaging.providers import telegram_webhook_secret
 from app.messaging.templates import templates_to_submit
@@ -515,6 +515,27 @@ async def test_message_interrupted_by_a_restart(env: _Env, api: Any) -> None:
     assert len(api.whatsapp.calls) == 2
 
 
+async def test_stop_behind_a_turn_killed_by_a_restart_still_counts(env: _Env, api: Any) -> None:
+    conv_id = await env.ingest()
+    await env.deliver()
+    async with env.factory() as session:
+        (await session.get_one(ChannelLink, conv_id)).last_inbound_at = datetime.now(UTC)
+        for name, status, text in (("half", "processing", "hi"), ("stop", "received", "STOP")):
+            session.add(InboundEvent(
+                provider="whatsapp", external_id=f"{name}-{conv_id}", is_text=True, status=status,
+                conversation_id=conv_id, updated_at=datetime.now(UTC),
+                text_enc=encrypt_secret(text, env.settings.DATA_ENCRYPTION_KEY)))
+            await session.flush()
+        await session.commit()
+    await flag_interrupted(env.app, env.settings)
+    await resume_unanswered(env.app, env.settings)
+    events = sorted(await env.rows(InboundEvent, conv_id), key=lambda e: e.id)
+    assert [(e.status, e.text_enc) for e in events] == [("failed", None), ("done", None)]
+    assert await env.flags(conv_id) == ["inbound_message_failed"]
+    assert (await env.rows(Conversation, conv_id))[0].opted_out
+    assert len(api.whatsapp.calls) == 2
+
+
 # --- Telegram ---------------------------------------------------------------------------------
 
 
@@ -535,11 +556,13 @@ async def test_telegram_link_moves_the_chat_and_sends_only_the_open_question(
     assert "42" not in (link.address_enc, link.address_hash)
     assert (await env.client.get(f"/api/chat/{conv_id}")).json()["continue_links"] == {}
 
+    await env.telegram("/start", number=9)
+    assert "You're connected" in _sent(api.telegram)[1]["text"]
     await env.telegram("/stop", number=2)
     assert (await env.rows(Conversation, conv_id))[0].opted_out
-    assert len(api.telegram.calls) == 2
+    assert len(api.telegram.calls) == 3
     await env.telegram("hello", number=3)
-    assert len(api.telegram.calls) == 2
+    assert len(api.telegram.calls) == 3
 
 
 async def test_the_link_belongs_to_the_first_chat_that_used_it(env: _Env, api: Any) -> None:
