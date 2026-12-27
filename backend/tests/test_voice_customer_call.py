@@ -331,3 +331,16 @@ async def test_a_dropped_call_can_be_joined_again(line: _Line, ending: str, ring
         assert client.post(f"{line.chat}/call-pass").status_code == (200 if rings_again else 409)
     conv = await line.conversation()
     assert conv.pending_action["action"] == "prepaid"  # a yes in the chat still works
+
+
+async def test_text_typed_during_a_call_reaches_the_model_without_the_stored_name(line: _Line) -> None:
+    await line.open()
+    with TestClient(line.app) as client:
+        client.post(f"{line.chat}/call-pass")
+        with client.websocket_connect(line.ws) as ws:
+            ws.send_json({"type": "text", "text": "Yes, Aarav here, what now"})
+            while len(line.live.texts) < 2:
+                await asyncio.sleep(0.01)
+            ws.send_json({"type": "hangup"})
+            list(_frames(ws))
+    assert "what now" in line.live.texts[1] and "Aarav" not in line.live.texts[1]

@@ -1401,6 +1401,7 @@ async def _run_voice_call(
         system_instruction = build_masked_voice_system_instruction(shipment, conv, brand)
         live_config = build_live_connect_config(system_instruction)
 
+        name, address = decrypt_shipment_pii(shipment, settings.DATA_ENCRYPTION_KEY)
         turns = CallTurns()
         end_reason = "completed"
         started_monotonic = time.monotonic()
@@ -1565,7 +1566,7 @@ async def _run_voice_call(
                                 return "hangup"
                             if frame_type == "text":
                                 text_val = str(frame.get("text") or "").strip()[:_MAX_TEXT_INPUT_CHARS]
-                                safe_text = _mask_transcript_text(text_val) if text_val else ""
+                                safe_text = _mask_transcript_text(text_val, name, address) if text_val else ""
                                 if safe_text:
                                     turns.add("customer", f"{safe_text} ")
                                     heard += f" {text_val}"
