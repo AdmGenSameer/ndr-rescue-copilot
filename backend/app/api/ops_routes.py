@@ -10,7 +10,7 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import func, select, union
+from sqlalchemy import func, or_, select, union
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.validators import (
@@ -41,6 +41,7 @@ from app.models.schema import (
     TimelineActor,
     TimelineEvent,
 )
+from app.services.attention import attention_conditions
 from app.services.brands import get_brand_config
 from app.tms.client import TmsError
 from app.tms.writeback import (
@@ -281,6 +282,7 @@ def _resolve_eval_report_path() -> Path:
 
 @router.get("/conversations")
 async def list_conversations(
+    request: Request,
     state: str | None = Query(default=None),
     reason_code: str | None = Query(default=None),
     language: str | None = Query(default=None),
@@ -288,11 +290,16 @@ async def list_conversations(
     channel: str | None = Query(default=None),
     q: str | None = Query(default=None),
     include_eval: bool | None = Query(default=None),
+    attention: bool = Query(default=False),
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
     session: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
-    """List conversations with filtering, pagination, and masked message preview."""
+    """List conversations with filtering, pagination, and masked message preview.
+
+    ``attention=true`` keeps only chats that need a person; ``attention_total`` counts them
+    under the other filters either way.
+    """
     filters = []
     if state:
         filters.append(Conversation.state == state.strip())
@@ -309,12 +316,21 @@ async def list_conversations(
     if include_eval is False:
         filters.append(Conversation.is_eval.is_(False))
 
-    total_stmt = (
-        select(func.count(Conversation.id))
-        .join(Shipment, Conversation.shipment_id == Shipment.id)
-        .where(*filters)
-    )
-    total = int((await session.execute(total_stmt)).scalar_one() or 0)
+    reasons = await attention_conditions(session, get_app_settings(request))
+    needs_attention = or_(*reasons.values())
+    total, attention_total = (
+        await session.execute(
+            select(
+                func.count(Conversation.id),
+                func.count(Conversation.id).filter(needs_attention),
+            )
+            .join(Shipment, Conversation.shipment_id == Shipment.id)
+            .where(*filters)
+        )
+    ).one()
+    if attention:
+        filters.append(needs_attention)
+        total = attention_total
 
     preview_sq = (
         select(Message.body_masked)
@@ -326,19 +342,36 @@ async def list_conversations(
     )
 
     stmt = (
-        select(Conversation, Shipment, preview_sq.label("preview_masked"))
+        select(
+            Conversation,
+            Shipment,
+            preview_sq.label("preview_masked"),
+            *(condition.label(name) for name, condition in reasons.items()),
+        )
         .join(Shipment, Conversation.shipment_id == Shipment.id)
         .where(*filters)
-        .order_by(Conversation.updated_at.desc(), Conversation.created_at.desc())
+        # The id settles ties, or a row could show on two pages or on none.
+        .order_by(
+            Conversation.updated_at.desc(), Conversation.created_at.desc(), Conversation.id.desc()
+        )
         .limit(limit)
         .offset(offset)
     )
     rows = (await session.execute(stmt)).all()
     items = [
-        _serialize_conversation_summary(conv, shipment, preview)
-        for conv, shipment, preview in rows
+        {
+            **_serialize_conversation_summary(conv, shipment, preview),
+            "attention_reasons": [name for name, hit in zip(reasons, hits) if hit],
+        }
+        for conv, shipment, preview, *hits in rows
     ]
-    return {"items": items, "total": total, "limit": limit, "offset": offset}
+    return {
+        "items": items,
+        "total": total,
+        "attention_total": attention_total,
+        "limit": limit,
+        "offset": offset,
+    }
 
 
 def _resolve_tenant_tms_key(request: Request, shipment: Shipment) -> str:

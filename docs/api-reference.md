@@ -88,7 +88,7 @@ Returns customer-facing chat metadata and message history (no raw PII or ops-int
 
 | Method | Path | Purpose |
 |---|---|---|
-| `GET` | `/api/conversations` | Filterable queue. Query params: `state`, `reason_code`, `language`, `brand`, `channel`, `q` (matches AWB case-insensitively), `include_eval`, `limit`, `offset`. |
+| `GET` | `/api/conversations` | Filterable queue. Query params: `state`, `reason_code`, `language`, `brand`, `channel`, `q` (matches AWB case-insensitively), `include_eval`, `attention` (only chats that need a person), `limit`, `offset`. Each row lists its `attention_reasons`; `attention_total` counts them under the same filters. |
 | `GET` | `/api/conversations/{id}` | Full thread detail including masked/raw messages, shipment summary, `pending_action`, cost totals, and timeline events. |
 | `POST` | `/api/conversations/{id}/takeover` | Transitions active thread to `HUMAN_TAKEOVER` and disarms silence timers. Optional body: `{"actor": "ops"}`. |
 | `POST` | `/api/conversations/{id}/release` | Returns `HUMAN_TAKEOVER` thread back to AI (`AWAITING_REPLY`). |
