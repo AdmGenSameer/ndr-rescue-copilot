@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { KeyRound, Lock, ShieldAlert } from "lucide-react";
+import { ShieldAlert } from "lucide-react";
 import { ApiError, opsLogin } from "../lib/api";
 
 interface LoginGateProps {
@@ -44,16 +44,10 @@ export function LoginGate({
   };
 
   return (
-    <div className="flex min-h-[420px] items-center justify-center p-6">
-      <div className="w-full max-w-sm rounded-lg border border-[#E5E7EB] bg-white p-6">
-        <div className="mb-4 flex items-center gap-3">
-          <div className="flex size-9 items-center justify-center rounded-md bg-[#EEF6F6] text-[#0F6E6E]">
-            <Lock className="size-4" />
-          </div>
-          <h2 className="text-base font-semibold text-[#14181F] text-balance">{title}</h2>
-        </div>
-
-        <p className="mb-5 text-sm leading-relaxed text-[#5A6577] text-pretty">
+    <div className="flex justify-center px-0 py-8 sm:px-6 sm:pt-[14vh]">
+      <div className="w-full max-w-sm">
+        <h2 className="text-xl font-semibold text-ink text-balance">{title}</h2>
+        <p className="mt-1.5 mb-6 text-[15px] leading-relaxed text-[#5A6577] text-pretty">
           {subtitle}
         </p>
 
@@ -61,12 +55,11 @@ export function LoginGate({
           <div>
             <label
               htmlFor="ops-token-input"
-              className="mb-1.5 block text-xs font-medium text-[#14181F]"
+              className="mb-1.5 block text-[13px] font-medium text-[#14181F]"
             >
               Ops API token
             </label>
-            <div className="relative">
-              <KeyRound className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-[#5F6B7C]" />
+            <div>
               <input
                 id="ops-token-input"
                 type="password"
@@ -75,7 +68,7 @@ export function LoginGate({
                 value={token}
                 onChange={(e) => setToken(e.target.value)}
                 placeholder="Paste OPS_API_TOKEN"
-                className="w-full rounded-md border border-[#E5E7EB] bg-[#F6F7F8] h-11 pl-9 pr-3 text-base sm:text-sm text-[#14181F] placeholder:text-[#5F6B7C] focus:border-[#0F6E6E] focus:bg-white focus:outline-none"
+                className="w-full rounded-md border border-rule-strong bg-white h-11 px-3 text-base sm:text-sm text-[#14181F] placeholder:text-[#5F6B7C] focus:border-[#0F6E6E] focus:bg-white focus:outline-none"
               />
             </div>
           </div>
@@ -87,12 +80,12 @@ export function LoginGate({
             </div>
           )}
 
-          <div className="flex items-center justify-end gap-2 pt-1">
+          <div className="flex flex-row-reverse gap-2 pt-1">
             {onCancel && (
               <button
                 type="button"
                 onClick={onCancel}
-                className="rounded-md border border-[#E5E7EB] px-3 py-2 text-sm font-medium text-[#5A6577] hover:bg-[#F6F7F8] hover:text-[#14181F]"
+                className="h-11 rounded-md border border-rule-strong px-4 text-sm font-medium text-[#5A6577] hover:bg-[#F6F7F8] hover:text-[#14181F]"
               >
                 Cancel
               </button>
@@ -100,7 +93,7 @@ export function LoginGate({
             <button
               type="submit"
               disabled={submitting}
-              className="inline-flex items-center justify-center rounded-md bg-[#0F6E6E] px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-[#0B5656] disabled:cursor-not-allowed disabled:opacity-60"
+              className="inline-flex h-11 flex-1 items-center justify-center rounded-md bg-[#0F6E6E] px-4 text-sm font-medium text-white transition-colors hover:bg-[#0B5656] disabled:cursor-not-allowed disabled:opacity-60"
             >
               {submitting ? "Signing in…" : "Sign in"}
             </button>

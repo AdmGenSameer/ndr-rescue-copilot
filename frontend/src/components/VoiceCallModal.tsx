@@ -5,12 +5,20 @@ import {
   Mic,
   MicOff,
   PhoneOff,
-  Radio,
   Send,
   Wrench,
   X,
 } from "lucide-react";
 import { useVoiceCall } from "../lib/useVoiceCall";
+
+const STATUS_LABELS: Record<string, string> = {
+  idle: "Not connected",
+  connecting: "Connecting…",
+  connected: "On call",
+  interrupted: "You interrupted the agent",
+  ended: "Call ended",
+  error: "Call failed",
+};
 
 interface VoiceCallModalProps {
   conversationId: string | null;
@@ -58,51 +66,30 @@ export function VoiceCallModal({
     onClose();
   };
 
-  const statusBadge = () => {
-    switch (status) {
-      case "connected":
-        return "bg-emerald-50 text-emerald-700 border-emerald-200";
-      case "connecting":
-        return "bg-amber-50 text-amber-700 border-amber-200";
-      case "interrupted":
-        return "bg-sky-50 text-sky-700 border-sky-200";
-      case "error":
-        return "bg-rose-50 text-rose-700 border-rose-200";
-      default:
-        return "bg-slate-100 text-ink border-rule";
-    }
-  };
-
   return (
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Gemini Live Voice Call"
+      aria-label="Test the voice agent"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
     >
-      <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-lg border border-rule bg-white shadow-xl">
+      <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-md border border-rule bg-white shadow-xl">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-rule bg-white px-5 py-4 text-ink">
-          <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-full bg-accent-soft text-accent">
-              <Radio className="h-5 w-5" />
-            </div>
-            <div>
-              <h2 className="text-sm font-semibold">
-                Test the voice agent
-              </h2>
-              <p className="text-[13px] text-ink-muted">
-                {brandName ? `${brandName}, ` : ""}
-                <span className="font-mono">{awb || conversationId}</span>. Google processes the audio.
-              </p>
-            </div>
+          <div>
+            <h2 className="text-lg font-semibold">Test the voice agent</h2>
+            <p className="mt-0.5 text-[13px] text-ink-muted">
+              {brandName ? `${brandName}, ` : ""}
+              <span className="font-mono">{awb || conversationId}</span>. Google processes the
+              audio.
+            </p>
           </div>
 
           <button
             type="button"
             onClick={handleHangupAndClose}
             aria-label="Close voice modal"
-            className="rounded-lg p-1.5 text-ink-muted hover:bg-rail hover:text-ink"
+            className="rounded-md p-1.5 text-ink-muted hover:bg-rail hover:text-ink"
           >
             <X className="h-5 w-5" />
           </button>
@@ -112,18 +99,22 @@ export function VoiceCallModal({
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-rule bg-rail px-5 py-3">
           <div className="flex items-center gap-2">
             <span
-              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold capitalize ${statusBadge()}`}
+              role="status"
+              className={`inline-flex items-center gap-2 text-sm font-medium ${
+                status === "error" ? "text-[#B91C1C]" : "text-ink"
+              }`}
             >
               <span
-                className={`h-2 w-2 rounded-full ${
+                aria-hidden="true"
+                className={`size-2 rounded-full ${
                   status === "connected"
-                    ? "animate-pulse bg-accent"
+                    ? "bg-[#15803D]"
                     : status === "error"
-                      ? "bg-rose-500"
-                      : "bg-slate-400"
+                      ? "bg-[#B91C1C]"
+                      : "bg-ink-subtle"
                 }`}
               />
-              {status}
+              {STATUS_LABELS[status] ?? status}
             </span>
 
             {micActive && (
@@ -138,7 +129,7 @@ export function VoiceCallModal({
               type="button"
               disabled={!micActive || status !== "connected"}
               onClick={() => setMicMuted((prev) => !prev)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-rule bg-white px-3 py-1.5 text-xs font-medium text-ink hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-md border border-rule bg-white h-9 px-3 text-[13px] font-medium text-ink hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {micMuted ? (
                 <>
@@ -156,7 +147,7 @@ export function VoiceCallModal({
             <button
               type="button"
               onClick={handleHangupAndClose}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-700"
+              className="inline-flex items-center gap-1.5 rounded-md bg-[#B91C1C] h-9 px-3 text-[13px] font-semibold text-white hover:bg-[#991B1B]"
             >
               <PhoneOff className="h-3.5 w-3.5" />
               <span>Hang up</span>
@@ -166,7 +157,7 @@ export function VoiceCallModal({
 
         {/* Notices */}
         {errorCode === "voice_not_configured" ? (
-          <div className="m-4 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+          <div className="m-4 rounded-md border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
             <div className="flex items-start gap-2.5">
               <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
               <div>
@@ -179,14 +170,14 @@ export function VoiceCallModal({
             </div>
           </div>
         ) : errorMessage ? (
-          <div className="m-4 rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700">
+          <div className="m-4 rounded-md border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700">
             <strong>Error ({errorCode || "voice"}): </strong>
             {errorMessage}
           </div>
         ) : null}
 
         {micWarning && (
-          <div className="mx-5 mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+          <div className="mx-5 mt-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
             {micWarning}
           </div>
         )}
@@ -204,7 +195,7 @@ export function VoiceCallModal({
                 return (
                   <div
                     key={tool.id}
-                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs ${
+                    className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs ${
                       ok
                         ? "border-emerald-200 bg-emerald-50 text-emerald-800"
                         : "border-rose-200 bg-rose-50 text-rose-800"
@@ -240,7 +231,7 @@ export function VoiceCallModal({
                 className={`flex ${t.role === "customer" ? "justify-end" : "justify-start"}`}
               >
                 <div
-                  className={`max-w-[82%] rounded-lg border px-3.5 py-2 text-sm ${
+                  className={`max-w-[82%] rounded-md border px-3.5 py-2 text-sm ${
                     t.role === "customer"
                       ? "border-rule bg-white text-ink"
                       : "border-[#CDE3E3] bg-accent-soft text-ink"
@@ -268,14 +259,14 @@ export function VoiceCallModal({
             onChange={(e) => setTextInput(e.target.value)}
             disabled={status !== "connected" && status !== "interrupted"}
             placeholder="Type instead of speaking…"
-            className="flex-1 rounded-lg border border-rule bg-white px-3 py-2 text-sm text-ink placeholder:text-ink-subtle focus:border-accent focus:outline-none disabled:opacity-50"
+            className="flex-1 rounded-md border border-rule bg-white px-3 py-2 text-sm text-ink placeholder:text-ink-subtle focus:border-accent focus:outline-none disabled:opacity-50"
           />
           <button
             type="submit"
             disabled={
               !textInput.trim() || (status !== "connected" && status !== "interrupted")
             }
-            className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3.5 py-2 text-xs font-semibold text-white hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3.5 py-2 text-xs font-semibold text-white hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Send className="h-3.5 w-3.5" />
             <span>Send text</span>
