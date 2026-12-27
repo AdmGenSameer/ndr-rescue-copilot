@@ -1982,7 +1982,12 @@ class Orchestrator:
             )
 
         wanted = outcome.already_booked
-        if wanted and await was_changed_elsewhere(tms_client, snap.awb, "reattempt", wanted):
+        if wanted and await self._is_being_returned(session, shipment, tms_client):
+            handoff = _return_change_outcome(snap, outcome.language or snap.language, "reattempt")
+            outcome.reply_text, outcome.reply_masked = handoff.reply_text, handoff.reply_masked
+            outcome.new_state = handoff.new_state
+            outcome.timeline_events += handoff.timeline_events
+        elif wanted and await was_changed_elsewhere(tms_client, snap.awb, "reattempt", wanted):
             outcome.reply_text, outcome.reply_masked = _render_confirmation(
                 snap, outcome.language or snap.language, wanted
             )

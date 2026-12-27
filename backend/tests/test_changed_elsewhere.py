@@ -4,10 +4,11 @@ import httpx
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
-from app.models.schema import ConversationState
+from app.agent.templates import render_template
+from app.models.schema import ConversationState, Language
 from app.tms.client import TmsRetryableError
 from app.tms.writeback import TmsWriteUnknownOutcomeError
-from tests.test_followups import _attempt, _booked, _propose
+from tests.test_followups import _DESK, _attempt, _booked, _propose
 from tests.test_ops_retry_guards import _AUTH, _posts, _setup, _slot, _write
 from tests.test_api_eval import _make_async_client
 from tests.test_perk_questions import _TOMORROW_MORNING, _chat
@@ -147,6 +148,20 @@ async def test_chat_asks_instead_of_saying_already_booked(db_session: AsyncSessi
         await chat.say("Yes")
         assert _attempt(chat) == wanted
         assert chat.conv.state == ConversationState.RESOLVED.value
+
+
+async def test_chat_does_not_say_booked_when_the_brand_started_a_return(db_session: AsyncSession) -> None:
+    async with _chat(db_session) as chat:
+        await _booked(chat)
+        _move(chat.fake, chat.api_key, chat.awb, status="RTO_CONFIRMED")
+        tokens = chat.conv.input_tokens
+        reply = await chat.say("tomorrow morning please", _propose(**_TOMORROW_MORNING))
+        assert reply == render_template(
+            "return_change_handoff", Language.EN, awb=chat.awb, escalation_contact=_DESK
+        )
+        assert chat.conv.state == ConversationState.HUMAN_TAKEOVER.value
+        assert chat.conv.input_tokens > tokens  # the model turn is still paid for
+        assert len(chat.writes()) == 1
 
 
 async def test_a_different_slot_is_still_one_write_each(db_session: AsyncSession) -> None:
